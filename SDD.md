@@ -1,0 +1,156 @@
+# MediaCrawler Desktop — 软件设计说明（SDD）
+
+> 状态：V1 设计基线
+>
+> 更新日期：2026-08-18
+>
+> 产品边界：MediaCrawler 是可替换的采集引擎；GUI 只通过本地 API 使用它。
+
+产品代码位于本仓库。相邻的 `../MediaCrawler-main/` 是调用和查看用的只读上游本体；桌面软件的新代码、测试和文档均放在本仓库。
+
+## 1. 目标与范围
+
+V1 将现有 MediaCrawler CLI 包装成本地可视化采集软件，使用户可以创建、停止和查看采集任务，而无需接触 Python、uv、Playwright 或 CLI 参数。
+
+首个完整闭环只覆盖 Windows + 小红书；闭环稳定后再接入抖音和 Bilibili。V1 同一时间只运行一个采集进程。
+
+不在 V1 范围：多任务并发、远程/SaaS 部署、数据分析、定时任务、自动更新、验证码或风控绕过。
+
+## 2. 现状基线
+
+只读本体 `../MediaCrawler-main/` 已经具备：
+
+- `../MediaCrawler-main/main.py`：CLI 入口；
+- `../MediaCrawler-main/cmd_arg/arg.py`：CLI 参数定义；
+- `../MediaCrawler-main/api/main.py`：FastAPI 入口；
+- `../MediaCrawler-main/api/schemas/crawler.py`：API 请求与状态模型；
+- `../MediaCrawler-main/api/services/crawler_manager.py`：单进程启动、停止、日志读取；
+- `../MediaCrawler-main/api/routers/crawler.py`：`/api/crawler/start|stop|status|logs`。
+
+当前限制：状态仅在内存中；没有任务 ID、队列、历史记录、结果归属和桌面 GUI；日志包含原始命令，可能暴露 Cookie。
+
+## 3. 架构与边界
+
+```text
+Desktop UI → localhost FastAPI → TaskService → CrawlerGateway
+                                                ↓
+                                      MediaCrawler CLI subprocess
+                                                ↓
+                                       task 独立结果目录
+```
+
+强制边界：
+
+- UI 不导入或调用 `media_platform/*`；
+- `../MediaCrawler-main/` 保持只读，平台采集 core 不感知 GUI；
+- CLI 参数只由后端构建；
+- TaskService 管业务状态，CrawlerGateway 只管命令和进程；
+- stdout 是日志来源，不是任务状态数据库；
+- Cookie、令牌和完整命令不得进入普通日志、任务 JSON 或 API 响应。
+
+## 4. V1 核心契约
+
+### 4.1 创建任务输入
+
+```json
+{
+  "platform": "xhs",
+  "crawlerType": "search",
+  "input": "人工智能",
+  "loginType": "qrcode",
+  "maxItems": 100,
+  "comments": true,
+  "subComments": false,
+  "saveOption": "excel",
+  "headless": false
+}
+```
+
+校验规则：`search` 必须有关键词，`detail` 必须有内容 ID/URL，`creator` 必须有作者 ID/URL；数量必须在 API 上限内；二级评论开启时必须同时开启一级评论。
+
+### 4.2 CLI 映射
+
+| API 字段 | CLI 参数 |
+| --- | --- |
+| `platform` | `--platform` |
+| `crawlerType` | `--type` |
+| `loginType` | `--lt` |
+| search input | `--keywords` |
+| detail input | `--specified_id` |
+| creator input | `--creator_id` |
+| `maxItems` | `--crawler_max_notes_count` |
+| `comments` | `--get_comment` |
+| `subComments` | `--get_sub_comment` |
+| `saveOption` | `--save_data_option` |
+| `headless` | `--headless` |
+
+相同输入必须生成相同参数列表。启动进程时使用参数数组，不拼接 shell 字符串。
+
+### 4.3 任务模型
+
+最小字段：`id`、`platform`、`crawler_type`、`input`、`status`、`created_at`、`started_at`、`finished_at`、`output_directory`、`pid`、`exit_code`、`error_message`。
+
+状态：`pending → starting → waiting_login|running → completed|failed`；停止路径为 `running|waiting_login → stopping → cancelled`。程序异常退出后，残留的活动状态在下次启动时标记为 `failed`。
+
+### 4.4 API
+
+```text
+POST   /api/tasks
+POST   /api/tasks/{id}/start
+POST   /api/tasks/{id}/stop
+GET    /api/tasks
+GET    /api/tasks/{id}
+GET    /api/tasks/{id}/logs
+WS     /api/tasks/{id}/events
+GET    /api/tasks/{id}/results
+```
+
+已有 `/api/crawler/*` 在任务 API 完成前保留；迁移完成后删除，避免维护两套控制面。
+
+## 5. 持久化与文件布局
+
+任务元数据使用 SQLite。采集产物仍由 MediaCrawler 生成，但每个任务必须指定独立目录：
+
+```text
+data/tasks/<task-id>/
+├── task.json
+├── logs/crawler.log
+├── raw/
+├── exports/
+└── media/
+```
+
+SQLite 是任务列表的事实来源；`task.json` 用于导出和故障恢复。删除任务不得默认删除结果文件，文件删除需单独明确操作。
+
+## 6. 进程、日志与错误
+
+- 只允许一个活动进程，其余任务保持 `pending`；
+- 应用退出时先终止采集进程，再清理其浏览器子进程；
+- 日志分为用户日志与原始日志；原始日志落到任务目录，API 默认返回脱敏日志；
+- 无可靠总量时只显示计数，不伪造百分比；
+- 后端错误统一映射为 `AUTH_REQUIRED`、`AUTH_EXPIRED`、`NETWORK_ERROR`、`PLATFORM_LIMIT`、`BROWSER_ERROR`、`PROXY_ERROR`、`INVALID_INPUT`、`PROCESS_CRASH`、`OUTPUT_ERROR`、`UNKNOWN`。
+
+Phase 2 已实现 `asyncio.create_subprocess_exec` 运行时：stdout/stderr 并行独立消费，合并日志使用有界队列；停止时用 `psutil` 仅递归处理当前 crawler 的进程树，超时后强杀残留。开发环境由 `RuntimeResolver` 定位相邻引擎或 `MEDIACRAWLER_ENGINE_ROOT` 覆盖值，并使用 `uv` 启动。
+
+## 7. 安全、合规与许可
+
+- 仅采集用户有权访问的公开或授权数据；
+- 不实现登录、验证码、风控、访问控制或付费内容绕过；
+- 对 Cookie、代理凭据、浏览器 Profile 和日志进行最小暴露；
+- 保留数量上限、停止能力、请求间隔和错误退避；
+- 项目使用 `NON-COMMERCIAL LEARNING LICENSE 1.1`，商业化前必须另行完成授权审查。
+
+## 8. 实施顺序与验收
+
+1. 在外层新代码中固化并测试 `CrawlerRequest → CLI args`，本体仅作为 CLI 契约参考。
+2. 补齐进程退出码、停止和子进程清理。
+3. 加入 TaskService、SQLite 历史和单任务队列。
+4. 提供 `/api/tasks` 控制面与实时事件。
+5. 完成小红书最小 GUI 闭环。
+6. 加入结果中心，再扩展平台。
+
+每阶段至少通过：确定性命令单测、进程启停测试、API 测试；真实平台 smoke test 只采集 1–3 条数据。
+
+## 9. 设计变更规则
+
+实现与本文不一致时，不静默偏离：在同一变更中更新本文件，并在 `HANDOFF.md` 记录当前阶段和未决事项。未进入当前阶段的目录和抽象不提前创建。
