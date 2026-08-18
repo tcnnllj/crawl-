@@ -10,15 +10,16 @@
 
 ## 当前真实状态
 
-- `CURRENT_PHASE: Phase 2 complete`；
+- `CURRENT_PHASE: Phase 3 complete`；
 - 产品仓库已实现 Phase 1 CLI Contract：`backend/contract.py` 提供 `CrawlerRequest`、确定性命令构建和 Cookie 脱敏；
 - `tests/test_contract.py` 覆盖 search/detail/creator、布尔值、数量边界、组合校验和 Cookie 脱敏；
 - Phase 2 已实现 `ProcessManager`、`CrawlerGateway`、`MediaCrawlerCliEngine`、`RuntimeResolver`、stdout/stderr 独立捕获、有界脱敏日志和 Windows 进程树清理；
+- Phase 3 已实现 `CrawlerTask`、集中状态转换、`SQLiteTaskRepository`、`TaskScheduler`、`TaskService`、启动恢复、任务快照和脱敏日志落盘；
 - 已有 FastAPI 和单例 `CrawlerManager`，可启动/停止一个 CLI 进程并读取日志；
 - 已有接口：`/api/crawler/start`、`stop`、`status`、`logs`，以及 WebSocket 和数据路由；
 - API 请求模型位于 `../MediaCrawler-main/api/schemas/crawler.py`，CLI 构建位于 `../MediaCrawler-main/api/services/crawler_manager.py::_build_command`；
 - CLI 的真实参数定义位于 `../MediaCrawler-main/cmd_arg/arg.py`；
-- 尚无 TaskService、任务 ID/队列、SQLite 历史、任务独立结果目录和桌面 GUI；
+- 尚无 FastAPI 产品控制面、结果路由和桌面 GUI；
 - 产品 Git 仓库位于 `E:\crawl\MediaCrawler-Desktop`；`../MediaCrawler-main/` 本体没有改动。
 
 ## 已确定决策
@@ -34,7 +35,7 @@
 
 ## 下一步（只做这一项）
 
-Phase 3 — Task Domain / SQLite Persistence / Scheduler。不要在未明确开始 Phase 3 前实现。
+Phase 4 — FastAPI Task Control Plane / WebSocket Events。不要在未明确开始 Phase 4 前实现。
 
 ## 关键文件
 
@@ -44,11 +45,16 @@ HANDOFF.md                                            当前接手状态
 backend/contract.py                                   产品请求校验、CLI 构建与日志脱敏
 backend/runtime.py                                    异步进程、日志、退出结果与进程树清理
 backend/engine.py                                     Gateway 与单实例 CLI Engine
+backend/task.py                                       任务领域模型与合法状态转换
+backend/task_repository.py                            SQLite schema v1 与任务查询
+backend/task_service.py                               Service、FIFO Scheduler、恢复与日志
 tests/test_contract.py                                Phase 1 测试
 tests/test_runtime.py                                 Phase 2 生命周期测试
 tests/test_smoke.py                                   真实 CLI help Gateway smoke
+tests/test_tasks.py                                   Phase 3 持久化与生命周期测试
 tests/fixtures/fake_process.py                        可控测试子进程
 docs/PROCESS_RUNTIME.md                               Phase 2 运行时说明
+docs/TASK_RUNTIME.md                                  Phase 3 任务运行时说明
 pyproject.toml                                        Python 项目与测试配置
 ../MediaCrawler-main/api/main.py                         FastAPI 入口与环境检查（只读）
 ../MediaCrawler-main/api/routers/crawler.py              当前控制 API（只读）
@@ -94,6 +100,8 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-08-18：`uv run python -m compileall -q backend tests`，Phase 3 通过。
+- 2026-08-18：`uv run pytest -q`，32 passed（Phase 1 + Phase 2 + Phase 3）。
 - 2026-08-18：`uv run python -m compileall -q backend tests`，通过。
 - 2026-08-18：`uv run pytest -q`，23 passed（Phase 1 + Phase 2）。
 - 2026-08-18：通过 `CrawlerGateway.start_help()` 与 `ProcessManager` 运行真实 `uv run python main.py --help`，PASS；未访问平台。
@@ -122,9 +130,37 @@ NEXT:
 Phase 3 — Task Domain / SQLite Persistence / Scheduler
 ```
 
+## Phase 3 交付摘要
+
+```text
+IMPLEMENTED:
+- CrawlerTask / TaskRepository / SQLiteTaskRepository
+- TaskScheduler / TaskService / startup recovery
+- task.json snapshot / task-specific redacted crawler log
+
+SQLITE:
+- default path: data/app.db (constructor override supported)
+- schema version: 1
+- tables: crawler_tasks
+- authority: SQLite; task.json is diagnostic only
+
+TASK STATES:
+- pending / queued / starting / waiting_login / running / stopping
+- completed / failed / cancelled
+
+DEPENDENCIES ADDED:
+- none
+
+MEDIA_CRAWLER_MAIN_MODIFIED:
+NO
+
+NEXT:
+Phase 4 — FastAPI Task Control Plane / WebSocket Events
+```
+
 ## 未决事项
 
 - Windows Job Object 尚未引入；如果打包验证发现浏览器子进程会在树发现前脱离，再在打包阶段处理。
 - 桌面壳最终采用 Tauri + React，还是先沿用现有 WebUI 做 MVP；在后端黑箱链路稳定前无需决定。
-- 任务 SQLite schema 与迁移方式留到 Phase 3 决定。
+- SQLite schema v1 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
 - 操作系统安全存储方案留到账号中心阶段决定。

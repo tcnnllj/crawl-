@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Protocol
+
+from .task import ACTIVE_STATUSES, CrawlerTask, TaskStatus
+
+
+class TaskNotFoundError(KeyError):
+    pass
+
+
+class TaskRepository(Protocol):
+    def create(self, task: CrawlerTask) -> None: ...
+    def update(self, task: CrawlerTask) -> None: ...
+    def get(self, task_id: str) -> CrawlerTask: ...
+    def list_all(self) -> list[CrawlerTask]: ...
+    def list_by_status(self, *statuses: TaskStatus) -> list[CrawlerTask]: ...
+    def get_active_tasks(self) -> list[CrawlerTask]: ...
+    def get_pending_tasks(self) -> list[CrawlerTask]: ...
+    def oldest_queued(self) -> CrawlerTask | None: ...
+
+
+class SQLiteTaskRepository:
+    SCHEMA_VERSION = 1
+
+    def __init__(self, path: Path | None = None):
+        self.path = Path(path or Path(__file__).resolve().parents[1] / "data" / "app.db")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._initialize()
+
+    def _connect(self):
+        connection = sqlite3.connect(self.path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def _initialize(self) -> None:
+        with self._connect() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS crawler_tasks (
+                    id TEXT PRIMARY KEY,
+                    platform TEXT NOT NULL,
+                    crawler_type TEXT NOT NULL,
+                    input TEXT NOT NULL,
+                    configuration_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    started_at TEXT,
+                    finished_at TEXT,
+                    updated_at TEXT NOT NULL,
+                    output_directory TEXT NOT NULL,
+                    run_id TEXT,
+                    pid INTEGER,
+                    exit_code INTEGER,
+                    error_code TEXT,
+                    error_message TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_crawler_tasks_status ON crawler_tasks(status);
+                CREATE INDEX IF NOT EXISTS idx_crawler_tasks_created_at ON crawler_tasks(created_at);
+                PRAGMA user_version = 1;
+                """
+            )
+
+    @staticmethod
+    def _values(task: CrawlerTask) -> tuple:
+        return (
+            task.id,
+            task.platform,
+            task.crawler_type,
+            task.input,
+            json.dumps(task.configuration, ensure_ascii=False, sort_keys=True),
+            task.status.value,
+            task.created_at.isoformat(),
+            task.started_at.isoformat() if task.started_at else None,
+            task.finished_at.isoformat() if task.finished_at else None,
+            task.updated_at.isoformat(),
+            str(task.output_directory),
+            task.run_id,
+            task.pid,
+            task.exit_code,
+            task.error_code,
+            task.error_message,
+        )
+
+    def create(self, task: CrawlerTask) -> None:
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                "INSERT INTO crawler_tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                self._values(task),
+            )
+
+    def update(self, task: CrawlerTask) -> None:
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute(
+                """UPDATE crawler_tasks SET
+                    platform=?, crawler_type=?, input=?, configuration_json=?, status=?, created_at=?,
+                    started_at=?, finished_at=?, updated_at=?, output_directory=?, run_id=?, pid=?,
+                    exit_code=?, error_code=?, error_message=? WHERE id=?""",
+                self._values(task)[1:] + (task.id,),
+            )
+            if cursor.rowcount != 1:
+                raise TaskNotFoundError(task.id)
+
+    @staticmethod
+    def _task(row: sqlite3.Row) -> CrawlerTask:
+        return CrawlerTask(
+            id=row["id"],
+            platform=row["platform"],
+            crawler_type=row["crawler_type"],
+            input=row["input"],
+            configuration=json.loads(row["configuration_json"]),
+            status=TaskStatus(row["status"]),
+            created_at=datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.fromisoformat(row["updated_at"]),
+            output_directory=Path(row["output_directory"]),
+            started_at=datetime.fromisoformat(row["started_at"]) if row["started_at"] else None,
+            finished_at=datetime.fromisoformat(row["finished_at"]) if row["finished_at"] else None,
+            run_id=row["run_id"],
+            pid=row["pid"],
+            exit_code=row["exit_code"],
+            error_code=row["error_code"],
+            error_message=row["error_message"],
+        )
+
+    def _query(self, sql: str, parameters: tuple = ()) -> list[CrawlerTask]:
+        with self._connect() as connection:
+            return [self._task(row) for row in connection.execute(sql, parameters).fetchall()]
+
+    def get(self, task_id: str) -> CrawlerTask:
+        tasks = self._query("SELECT * FROM crawler_tasks WHERE id=?", (task_id,))
+        if not tasks:
+            raise TaskNotFoundError(task_id)
+        return tasks[0]
+
+    def list_all(self) -> list[CrawlerTask]:
+        return self._query("SELECT * FROM crawler_tasks ORDER BY created_at, rowid")
+
+    def list_by_status(self, *statuses: TaskStatus) -> list[CrawlerTask]:
+        if not statuses:
+            return []
+        placeholders = ",".join("?" for _ in statuses)
+        return self._query(
+            f"SELECT * FROM crawler_tasks WHERE status IN ({placeholders}) ORDER BY created_at, rowid",
+            tuple(status.value for status in statuses),
+        )
+
+    def get_active_tasks(self) -> list[CrawlerTask]:
+        return self.list_by_status(*ACTIVE_STATUSES)
+
+    def get_pending_tasks(self) -> list[CrawlerTask]:
+        return self.list_by_status(TaskStatus.PENDING, TaskStatus.QUEUED)
+
+    def oldest_queued(self) -> CrawlerTask | None:
+        tasks = self._query(
+            "SELECT * FROM crawler_tasks WHERE status=? ORDER BY created_at, rowid LIMIT 1",
+            (TaskStatus.QUEUED.value,),
+        )
+        return tasks[0] if tasks else None

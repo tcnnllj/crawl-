@@ -8,7 +8,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
 import psutil
 
@@ -62,6 +62,7 @@ class ProcessSpec:
     env: Mapping[str, str] | None = None
     encoding: str = "utf-8"
     errors: str = "replace"
+    log_sink: Callable[[LogLine], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,7 @@ class LogLine:
     timestamp: datetime
     source: str
     text: str
+    sequence: int = 0
 
 
 @dataclass
@@ -131,22 +133,37 @@ class ProcessManager:
         stdout_buffer: deque[LogLine] = deque(maxlen=self.buffer_size)
         stderr_buffer: deque[LogLine] = deque(maxlen=self.buffer_size)
         logs: deque[LogLine] = deque(maxlen=self.buffer_size)
+        sequence = [0]
         tasks = (
-            asyncio.create_task(self._read(process.stdout, "stdout", stdout_buffer, logs, spec)),
-            asyncio.create_task(self._read(process.stderr, "stderr", stderr_buffer, logs, spec)),
+            asyncio.create_task(self._read(process.stdout, "stdout", stdout_buffer, logs, sequence, spec)),
+            asyncio.create_task(self._read(process.stderr, "stderr", stderr_buffer, logs, sequence, spec)),
         )
-        return ProcessHandle(process, datetime.now(timezone.utc), stdout_buffer, stderr_buffer, logs, tasks)
+        return ProcessHandle(
+            process,
+            datetime.now(timezone.utc),
+            stdout_buffer,
+            stderr_buffer,
+            logs,
+            tasks,
+        )
 
-    async def _read(self, stream, source, target, logs, spec: ProcessSpec) -> None:
+    async def _read(self, stream, source, target, logs, sequence, spec: ProcessSpec) -> None:
         assert stream is not None
         while line := await stream.readline():
+            sequence[0] += 1
             entry = LogLine(
                 datetime.now(timezone.utc),
                 source,
                 redact_text(line.decode(spec.encoding, errors=spec.errors).rstrip("\r\n")),
+                sequence[0],
             )
             target.append(entry)
             logs.append(entry)
+            if spec.log_sink:
+                try:
+                    spec.log_sink(entry)
+                except Exception:
+                    pass
 
     def is_running(self, handle: ProcessHandle) -> bool:
         return handle.process.returncode is None

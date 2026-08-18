@@ -40,7 +40,7 @@ def test_graceful_stop_and_forced_kill():
         manager = ProcessManager()
         gateway = CrawlerGateway(manager, RuntimeResolver())
         engine = MediaCrawlerCliEngine(gateway, graceful_timeout=0.1)
-        gateway.start = lambda _: manager.start(spec("sleep"))
+        gateway.start = lambda *_: manager.start(spec("sleep"))
         run = await engine.start(CrawlerRequest(platform="xhs", crawlerType="search", input="x"))
         result = await engine.stop(run.id)
         assert result.was_terminated and not result.was_killed
@@ -73,7 +73,7 @@ def test_single_instance_ring_buffer_and_redaction():
         manager = ProcessManager(buffer_size=3)
         gateway = CrawlerGateway(manager, RuntimeResolver())
         engine = MediaCrawlerCliEngine(gateway)
-        gateway.start = lambda _: manager.start(spec("sleep"))
+        gateway.start = lambda *_: manager.start(spec("sleep"))
         run = await engine.start(CrawlerRequest(platform="xhs", crawlerType="search", input="x"))
         with pytest.raises(CrawlerAlreadyRunningError):
             await engine.start(CrawlerRequest(platform="xhs", crawlerType="search", input="y"))

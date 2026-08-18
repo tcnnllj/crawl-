@@ -90,7 +90,7 @@ Desktop UI → localhost FastAPI → TaskService → CrawlerGateway
 
 最小字段：`id`、`platform`、`crawler_type`、`input`、`status`、`created_at`、`started_at`、`finished_at`、`output_directory`、`pid`、`exit_code`、`error_message`。
 
-状态：`pending → starting → waiting_login|running → completed|failed`；停止路径为 `running|waiting_login → stopping → cancelled`。程序异常退出后，残留的活动状态在下次启动时标记为 `failed`。
+状态：`pending → queued → starting → waiting_login|running → completed|failed`；`pending` 表示尚未请求启动，`queued` 表示已进入 FIFO。停止路径为 `running|waiting_login → stopping → cancelled`。程序异常退出后，残留的活动状态在下次启动时标记为 `failed / APP_INTERRUPTED`；正常关闭取消活动任务并保留队列。
 
 ### 4.4 API
 
@@ -121,6 +121,8 @@ data/tasks/<task-id>/
 ```
 
 SQLite 是任务列表的事实来源；`task.json` 用于导出和故障恢复。删除任务不得默认删除结果文件，文件删除需单独明确操作。
+
+Phase 3 使用标准库 SQLite schema v1，状态和运行元数据按关键转换即时提交。含 Cookie 的配置只在当前进程内存中保留明文；持久层仅保存脱敏值，因此这类排队任务重启后以 `MISSING_RUNTIME_SECRET` 失败。
 
 ## 6. 进程、日志与错误
 

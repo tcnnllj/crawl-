@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from enum import Enum
+from typing import Callable
 from uuid import uuid4
 
 from .contract import CrawlerRequest, build_command, build_help_command
@@ -37,14 +38,16 @@ class CrawlerGateway:
         self.manager = manager
         self.resolver = resolver
 
-    def _spec(self, argv: list[str]) -> ProcessSpec:
+    def _spec(self, argv: list[str], log_sink: Callable[[LogLine], None] | None = None) -> ProcessSpec:
         runtime = self.resolver.resolve()
         argv = argv.copy()
         argv[0] = runtime.launcher
-        return ProcessSpec(argv=argv, cwd=runtime.engine_root, env=runtime.env)
+        return ProcessSpec(argv=argv, cwd=runtime.engine_root, env=runtime.env, log_sink=log_sink)
 
-    async def start(self, config: CrawlerRequest) -> ProcessHandle:
-        return await self.manager.start(self._spec(build_command(config)))
+    async def start(
+        self, config: CrawlerRequest, log_sink: Callable[[LogLine], None] | None = None
+    ) -> ProcessHandle:
+        return await self.manager.start(self._spec(build_command(config), log_sink))
 
     async def start_help(self) -> ProcessHandle:
         return await self.manager.start(self._spec(build_help_command()))
@@ -69,12 +72,14 @@ class MediaCrawlerCliEngine:
         self._active_id: str | None = None
         self._start_lock = asyncio.Lock()
 
-    async def start(self, config: CrawlerRequest) -> CrawlerRun:
+    async def start(
+        self, config: CrawlerRequest, log_sink: Callable[[LogLine], None] | None = None
+    ) -> CrawlerRun:
         async with self._start_lock:
             if self._active_id and self.is_running(self._active_id):
                 raise CrawlerAlreadyRunningError("a crawler is already running")
             run_id = uuid4().hex
-            process = await self.gateway.start(config)
+            process = await self.gateway.start(config, log_sink)
             run = CrawlerRun(run_id, process, RunStatus.RUNNING)
             self._runs[run_id] = run
             self._active_id = run_id
