@@ -1,0 +1,255 @@
+from __future__ import annotations
+
+import asyncio
+import os
+import secrets
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+
+import uvicorn
+from fastapi import Depends, FastAPI, Query, Request, WebSocket
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.websockets import WebSocketDisconnect
+
+from .contract import CrawlerRequest
+from .engine import CrawlerGateway, MediaCrawlerCliEngine
+from .events import TaskEvent, TaskEventBroker, TaskEventType
+from .runtime import ProcessManager, RuntimeResolver
+from .task import CrawlerTask, TaskStateError
+from .task_repository import SQLiteTaskRepository, TaskNotFoundError
+from .task_service import TaskService
+
+
+MAX_LOG_LINES = 1000
+bearer = HTTPBearer(auto_error=False)
+
+
+class APIError(Exception):
+    def __init__(self, status_code: int, code: str, message: str):
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+class TaskResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    platform: str
+    crawler_type: str = Field(alias="crawlerType")
+    input: str
+    status: str
+    created_at: datetime = Field(alias="createdAt")
+    started_at: datetime | None = Field(alias="startedAt")
+    finished_at: datetime | None = Field(alias="finishedAt")
+    output_directory: str = Field(alias="outputDirectory")
+    pid: int | None
+    exit_code: int | None = Field(alias="exitCode")
+    error_code: str | None = Field(alias="errorCode")
+    error_message: str | None = Field(alias="errorMessage")
+
+    @classmethod
+    def from_task(cls, task: CrawlerTask):
+        return cls(
+            id=task.id,
+            platform=task.platform,
+            crawler_type=task.crawler_type,
+            input=task.input,
+            status=task.status.value,
+            created_at=task.created_at,
+            started_at=task.started_at,
+            finished_at=task.finished_at,
+            output_directory=str(task.output_directory),
+            pid=task.pid,
+            exit_code=task.exit_code,
+            error_code=task.error_code,
+            error_message=task.error_message,
+        )
+
+
+class LogResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    task_id: str = Field(alias="taskId")
+    lines: list[str]
+
+
+def create_default_task_service() -> TaskService:
+    product_root = Path(__file__).resolve().parents[1]
+    data_root = Path(os.environ.get("MEDIACRAWLER_DATA_ROOT", product_root / "data")).resolve()
+    manager = ProcessManager()
+    gateway = CrawlerGateway(manager, RuntimeResolver(product_root))
+    engine = MediaCrawlerCliEngine(gateway)
+    return TaskService(SQLiteTaskRepository(data_root / "app.db"), engine, data_root)
+
+
+def create_app(task_service: TaskService | None = None, token: str | None = None) -> FastAPI:
+    service = task_service or create_default_task_service()
+    api_token = token or os.environ.get("MEDIACRAWLER_API_TOKEN") or secrets.token_urlsafe(32)
+    broker = TaskEventBroker()
+
+    def publish(event_type: str, task_id: str, timestamp: datetime, data: dict) -> None:
+        broker.publish(TaskEvent(TaskEventType(event_type), task_id, timestamp, data))
+
+    service.set_event_sink(publish)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        await service.startup()
+        yield
+        await service.shutdown()
+
+    app = FastAPI(title="MediaCrawler Desktop API", version="0.1.0", lifespan=lifespan)
+    app.state.task_service = service
+    app.state.event_broker = broker
+    app.state.api_token = api_token
+
+    @app.exception_handler(APIError)
+    async def api_error_handler(_request: Request, exc: APIError):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": exc.message}},
+            status_code=exc.status_code,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(_request: Request, _exc: RequestValidationError):
+        return JSONResponse(
+            {"error": {"code": "INVALID_INPUT", "message": "Invalid request."}},
+            status_code=400,
+        )
+
+    @app.exception_handler(TaskNotFoundError)
+    async def not_found_handler(_request: Request, _exc: TaskNotFoundError):
+        return JSONResponse(
+            {"error": {"code": "TASK_NOT_FOUND", "message": "Task not found."}},
+            status_code=404,
+        )
+
+    @app.exception_handler(TaskStateError)
+    async def state_error_handler(_request: Request, _exc: TaskStateError):
+        return JSONResponse(
+            {"error": {"code": "INVALID_TASK_STATE", "message": "Invalid task state."}},
+            status_code=409,
+        )
+
+    @app.exception_handler(Exception)
+    async def internal_error_handler(_request: Request, _exc: Exception):
+        return JSONResponse(
+            {"error": {"code": "INTERNAL_ERROR", "message": "Internal server error."}},
+            status_code=500,
+        )
+
+    def require_token(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> None:
+        if not credentials or not secrets.compare_digest(credentials.credentials, api_token):
+            raise APIError(401, "UNAUTHORIZED", "Authentication required.")
+
+    @app.get("/api/health")
+    async def health():
+        return {
+            "status": "ok",
+            "scheduler": "running" if service.scheduler.is_running else "stopped",
+            "activeTaskId": service.scheduler.active_task_id,
+        }
+
+    @app.post("/api/tasks", response_model=TaskResponse, dependencies=[Depends(require_token)])
+    async def create_task(request: CrawlerRequest):
+        return TaskResponse.from_task(await service.create_task(request))
+
+    @app.get("/api/tasks", response_model=list[TaskResponse], dependencies=[Depends(require_token)])
+    async def list_tasks():
+        return [TaskResponse.from_task(task) for task in reversed(await service.list_tasks())]
+
+    @app.get("/api/tasks/{task_id}", response_model=TaskResponse, dependencies=[Depends(require_token)])
+    async def get_task(task_id: str):
+        return TaskResponse.from_task(await service.get_task(task_id))
+
+    @app.post("/api/tasks/{task_id}/start", response_model=TaskResponse, dependencies=[Depends(require_token)])
+    async def start_task(task_id: str):
+        try:
+            return TaskResponse.from_task(await service.start_task(task_id))
+        except (TaskNotFoundError, TaskStateError):
+            raise
+        except Exception as exc:
+            raise APIError(500, "TASK_START_FAILED", "Task could not start.") from exc
+
+    @app.post("/api/tasks/{task_id}/stop", response_model=TaskResponse, dependencies=[Depends(require_token)])
+    async def stop_task(task_id: str):
+        try:
+            return TaskResponse.from_task(await service.stop_task(task_id))
+        except TaskNotFoundError:
+            raise
+        except Exception as exc:
+            raise APIError(500, "TASK_STOP_FAILED", "Task could not stop.") from exc
+
+    @app.get("/api/tasks/{task_id}/logs", response_model=LogResponse, dependencies=[Depends(require_token)])
+    async def task_logs(task_id: str, limit: int = Query(200, ge=1, le=MAX_LOG_LINES)):
+        return LogResponse(task_id=task_id, lines=await service.get_logs(task_id, limit))
+
+    def valid_websocket_token(websocket: WebSocket) -> bool:
+        protocols = [item.strip() for item in websocket.headers.get("sec-websocket-protocol", "").split(",")]
+        return "mediacrawler" in protocols and any(
+            secrets.compare_digest(item, api_token) for item in protocols if item != "mediacrawler"
+        )
+
+    @app.websocket("/api/tasks/{task_id}/events")
+    async def task_events(websocket: WebSocket, task_id: str):
+        if not valid_websocket_token(websocket):
+            await websocket.close(code=4401, reason="Authentication required")
+            return
+        try:
+            await service.get_task(task_id)
+        except TaskNotFoundError:
+            await websocket.close(code=4404, reason="Task not found")
+            return
+        queue = broker.subscribe(task_id)
+        await websocket.accept(subprotocol="mediacrawler")
+        try:
+            task = await service.get_task(task_id)
+            await websocket.send_json(
+                TaskEvent(
+                    TaskEventType.TASK_SNAPSHOT,
+                    task.id,
+                    task.updated_at,
+                    TaskResponse.from_task(task).model_dump(by_alias=True, mode="json"),
+                ).as_dict()
+            )
+            while True:
+                event_task = asyncio.create_task(queue.get())
+                receive_task = asyncio.create_task(websocket.receive())
+                done, pending = await asyncio.wait(
+                    {event_task, receive_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+                for pending_task in pending:
+                    pending_task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                if receive_task in done:
+                    if receive_task.result().get("type") == "websocket.disconnect":
+                        break
+                    continue
+                event = event_task.result()
+                if event is None:
+                    await websocket.close(code=1013, reason="Client too slow")
+                    break
+                await websocket.send_json(event.as_dict())
+        except WebSocketDisconnect:
+            pass
+        finally:
+            broker.unsubscribe(task_id, queue)
+
+    return app
+
+
+def main() -> None:
+    host = os.environ.get("MEDIACRAWLER_API_HOST", "127.0.0.1")
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        raise RuntimeError("MEDIACRAWLER_API_HOST must be loopback")
+    port = int(os.environ.get("MEDIACRAWLER_API_PORT", "8765"))
+    uvicorn.run("backend.api:create_app", factory=True, host=host, port=port, access_log=False)
+
+
+if __name__ == "__main__":
+    main()

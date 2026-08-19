@@ -2,7 +2,7 @@
 
 > 状态：V1 设计基线
 >
-> 更新日期：2026-08-18
+> 更新日期：2026-08-20
 >
 > 产品边界：MediaCrawler 是可替换的采集引擎；GUI 只通过本地 API 使用它。
 
@@ -102,10 +102,9 @@ GET    /api/tasks
 GET    /api/tasks/{id}
 GET    /api/tasks/{id}/logs
 WS     /api/tasks/{id}/events
-GET    /api/tasks/{id}/results
 ```
 
-已有 `/api/crawler/*` 在任务 API 完成前保留；迁移完成后删除，避免维护两套控制面。
+本地控制面默认只监听 `127.0.0.1:8765`。`/api/health` 无需认证；其余 HTTP 接口使用 Bearer token，WebSocket 通过 `Sec-WebSocket-Protocol` 传递 token，避免把凭据写入 URL。API 只调用 `TaskService`，SQLite 仍是任务状态事实来源；WebSocket 事件是有界、可丢弃的实时通知，客户端重连后必须重新读取任务详情。
 
 ## 5. 持久化与文件布局
 
@@ -133,6 +132,8 @@ Phase 3 使用标准库 SQLite schema v1，状态和运行元数据按关键转�
 - 后端错误统一映射为 `AUTH_REQUIRED`、`AUTH_EXPIRED`、`NETWORK_ERROR`、`PLATFORM_LIMIT`、`BROWSER_ERROR`、`PROXY_ERROR`、`INVALID_INPUT`、`PROCESS_CRASH`、`OUTPUT_ERROR`、`UNKNOWN`。
 
 Phase 2 已实现 `asyncio.create_subprocess_exec` 运行时：stdout/stderr 并行独立消费，合并日志使用有界队列；停止时用 `psutil` 仅递归处理当前 crawler 的进程树，超时后强杀残留。开发环境由 `RuntimeResolver` 定位相邻引擎或 `MEDIACRAWLER_ENGINE_ROOT` 覆盖值，并使用 `uv` 启动。
+
+Phase 4 的 HTTP 错误统一为 `{ "error": { "code": "...", "message": "..." } }`。任务响应是显式投影，不返回持久化配置、Cookie 或运行时凭据；日志从任务目录按尾部行数读取，并在 API 边界再次脱敏。
 
 ## 7. 安全、合规与许可
 

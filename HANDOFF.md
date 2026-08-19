@@ -2,7 +2,7 @@
 
 > 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 是只读参考，不得向其中新增或修改文件。
 >
-> 最后更新：2026-08-18
+> 最后更新：2026-08-20
 
 ## 当前目标
 
@@ -10,16 +10,16 @@
 
 ## 当前真实状态
 
-- `CURRENT_PHASE: Phase 3 complete`；
+- `CURRENT_PHASE: Phase 4 complete`；
 - 产品仓库已实现 Phase 1 CLI Contract：`backend/contract.py` 提供 `CrawlerRequest`、确定性命令构建和 Cookie 脱敏；
 - `tests/test_contract.py` 覆盖 search/detail/creator、布尔值、数量边界、组合校验和 Cookie 脱敏；
 - Phase 2 已实现 `ProcessManager`、`CrawlerGateway`、`MediaCrawlerCliEngine`、`RuntimeResolver`、stdout/stderr 独立捕获、有界脱敏日志和 Windows 进程树清理；
 - Phase 3 已实现 `CrawlerTask`、集中状态转换、`SQLiteTaskRepository`、`TaskScheduler`、`TaskService`、启动恢复、任务快照和脱敏日志落盘；
-- 已有 FastAPI 和单例 `CrawlerManager`，可启动/停止一个 CLI 进程并读取日志；
-- 已有接口：`/api/crawler/start`、`stop`、`status`、`logs`，以及 WebSocket 和数据路由；
-- API 请求模型位于 `../MediaCrawler-main/api/schemas/crawler.py`，CLI 构建位于 `../MediaCrawler-main/api/services/crawler_manager.py::_build_command`；
+- Phase 4 已实现产品 FastAPI composition root、任务 HTTP API、本地令牌认证、统一错误响应、脱敏日志读取和有界 WebSocket 事件；
+- 产品接口：`/api/health`、`/api/tasks`、`/api/tasks/{id}`、`start`、`stop`、`logs`、`events`；
+- 上游本体自带的 `/api/crawler/*` 仅是只读参考，不属于产品调用链；
 - CLI 的真实参数定义位于 `../MediaCrawler-main/cmd_arg/arg.py`；
-- 尚无 FastAPI 产品控制面、结果路由和桌面 GUI；
+- 尚无结果路由和桌面 GUI；
 - 产品 Git 仓库位于 `E:\crawl\MediaCrawler-Desktop`；`../MediaCrawler-main/` 本体没有改动。
 
 ## 已确定决策
@@ -35,7 +35,7 @@
 
 ## 下一步（只做这一项）
 
-Phase 4 — FastAPI Task Control Plane / WebSocket Events。不要在未明确开始 Phase 4 前实现。
+Phase 5 — Desktop Scaffold。不要在未明确开始 Phase 5 前实现。
 
 ## 关键文件
 
@@ -48,13 +48,17 @@ backend/engine.py                                     Gateway 与单实例 CLI E
 backend/task.py                                       任务领域模型与合法状态转换
 backend/task_repository.py                            SQLite schema v1 与任务查询
 backend/task_service.py                               Service、FIFO Scheduler、恢复与日志
+backend/events.py                                     有界任务事件 broker
+backend/api.py                                        FastAPI composition、HTTP/WS、本地认证
 tests/test_contract.py                                Phase 1 测试
 tests/test_runtime.py                                 Phase 2 生命周期测试
 tests/test_smoke.py                                   真实 CLI help Gateway smoke
 tests/test_tasks.py                                   Phase 3 持久化与生命周期测试
+tests/test_api.py                                     Phase 4 API、认证、事件与 lifespan 测试
 tests/fixtures/fake_process.py                        可控测试子进程
 docs/PROCESS_RUNTIME.md                               Phase 2 运行时说明
 docs/TASK_RUNTIME.md                                  Phase 3 任务运行时说明
+docs/API_CONTROL_PLANE.md                             Phase 4 本地控制面说明
 pyproject.toml                                        Python 项目与测试配置
 ../MediaCrawler-main/api/main.py                         FastAPI 入口与环境检查（只读）
 ../MediaCrawler-main/api/routers/crawler.py              当前控制 API（只读）
@@ -72,6 +76,15 @@ pyproject.toml                                        Python 项目与测试配�
 ```powershell
 uv run pytest -q
 ```
+
+本地 API（令牌示例必须替换，且不得提交真实值）：
+
+```powershell
+$env:MEDIACRAWLER_API_TOKEN = "replace-with-a-random-local-token"
+uv run python -m backend.api
+```
+
+默认监听 `127.0.0.1:8765`。HTTP 使用 Bearer token；WebSocket 以 `mediacrawler` 和 token 两个子协议值认证，不使用 query token。
 
 需要验证本体时，从工作区进入其目录执行；只允许运行，不修改文件：
 
@@ -100,6 +113,10 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-08-20：`uv run python -m compileall -q backend tests`，Phase 4 通过。
+- 2026-08-20：`uv run pytest -q`，39 passed（Phase 1 + Phase 2 + Phase 3 + Phase 4）；仅有 Starlette TestClient 的上游弃用警告。
+- 2026-08-20：启动真实 loopback API，`GET /api/health` 返回 `status=ok`、`scheduler=running`；未启动 crawler。
+- 引擎核验：Phase 4 前后均为 12088 个文件、603108407 字节，最新写入时间未变化；`MEDIA_CRAWLER_MAIN_MODIFIED: NO`。
 - 2026-08-18：`uv run python -m compileall -q backend tests`，Phase 3 通过。
 - 2026-08-18：`uv run pytest -q`，32 passed（Phase 1 + Phase 2 + Phase 3）。
 - 2026-08-18：`uv run python -m compileall -q backend tests`，通过。
@@ -158,9 +175,40 @@ NEXT:
 Phase 4 — FastAPI Task Control Plane / WebSocket Events
 ```
 
+## Phase 4 交付摘要
+
+```text
+IMPLEMENTED:
+- FastAPI app / lifespan / composition root
+- authenticated task CRUD/start/stop/log routes
+- bounded WebSocket task events
+- stable error envelope / response secret omission
+
+AUTH:
+- HTTP: Authorization: Bearer <token>
+- WebSocket: Sec-WebSocket-Protocol values `mediacrawler`, `<token>`
+- health: unauthenticated
+
+RUNTIME:
+- bind: 127.0.0.1
+- port: 8765
+- overrides: MEDIACRAWLER_API_HOST / MEDIACRAWLER_API_PORT / MEDIACRAWLER_API_TOKEN
+
+DEPENDENCIES ADDED:
+- fastapi, uvicorn, websockets (runtime)
+- httpx (test)
+
+MEDIA_CRAWLER_MAIN_MODIFIED:
+NO
+
+NEXT:
+Phase 5 — Desktop Scaffold
+```
+
 ## 未决事项
 
 - Windows Job Object 尚未引入；如果打包验证发现浏览器子进程会在树发现前脱离，再在打包阶段处理。
 - 桌面壳最终采用 Tauri + React，还是先沿用现有 WebUI 做 MVP；在后端黑箱链路稳定前无需决定。
 - SQLite schema v1 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
-- 操作系统安全存储方案留到账号中心阶段决定。
+- WebSocket 事件不重放；慢客户端收到 1013 后从 SQLite 任务详情恢复。
+- API token 当前由桌面宿主注入或环境变量提供；OS 安全存储仍留到账号中心阶段。

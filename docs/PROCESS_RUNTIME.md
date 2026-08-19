@@ -13,10 +13,10 @@ The engine requests termination for the root and recursively discovered children
 
 ## Logging
 
-stdout and stderr have distinct buffers and are consumed concurrently. A combined `deque(maxlen=1000)` provides recent ordered events. Every line is redacted before entering memory; complete file logging is deferred.
+stdout and stderr have distinct buffers and are consumed concurrently. A combined `deque(maxlen=1000)` provides recent ordered events. Every line is redacted before entering memory; TaskService persists the task-specific log.
 
 ## Limitations
 
 - Descendants that detach before tree discovery may escape cleanup; Windows Job Objects are deferred until packaging proves they are needed.
-- Runs and logs are memory-only. Task persistence belongs to Phase 3.
+- Process runs remain memory-only; TaskService owns persisted task state and logs.
 - A process that starts and immediately exits nonzero is represented by `ProcessResult.success == False`; higher-level error classification is deferred to TaskService.

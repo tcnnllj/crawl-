@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import deque
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Protocol
 from uuid import uuid4
@@ -18,8 +20,17 @@ class CrawlerEngine(Protocol):
     async def stop(self, run_id: str) -> ProcessResult: ...
 
 
+TaskEventSink = Callable[[str, str, datetime, dict], None]
+
+
 class TaskScheduler:
-    def __init__(self, repository: TaskRepository, engine: CrawlerEngine, snapshot: Callable[[CrawlerTask], None]):
+    def __init__(
+        self,
+        repository: TaskRepository,
+        engine: CrawlerEngine,
+        snapshot: Callable[[CrawlerTask], None],
+        event_sink: TaskEventSink | None = None,
+    ):
         self.repository = repository
         self.engine = engine
         self.snapshot = snapshot
@@ -28,6 +39,37 @@ class TaskScheduler:
         self._active_task_id: str | None = None
         self._runtime_configs: dict[str, CrawlerRequest] = {}
         self._shutting_down = False
+        self.event_sink = event_sink
+
+    @property
+    def is_running(self) -> bool:
+        return bool(self._worker and not self._worker.done())
+
+    @property
+    def active_task_id(self) -> str | None:
+        return self._active_task_id
+
+    def set_event_sink(self, event_sink: TaskEventSink | None) -> None:
+        self.event_sink = event_sink
+
+    def _publish(self, event_type: str, task: CrawlerTask, data: dict) -> None:
+        if self.event_sink:
+            try:
+                self.event_sink(event_type, task.id, task.updated_at, data)
+            except Exception:
+                pass
+
+    def publish_status(self, task: CrawlerTask) -> None:
+        data = {
+            "status": task.status.value,
+            "errorCode": task.error_code,
+            "errorMessage": task.error_message,
+        }
+        self._publish("STATUS_CHANGED", task, data)
+        if task.status == TaskStatus.COMPLETED:
+            self._publish("COMPLETED", task, data)
+        elif task.status == TaskStatus.FAILED:
+            self._publish("FAILED", task, data)
 
     async def start(self) -> None:
         if self._worker:
@@ -49,6 +91,7 @@ class TaskScheduler:
     def _save(self, task: CrawlerTask) -> None:
         self.repository.update(task)
         self.snapshot(task)
+        self.publish_status(task)
 
     def _recover(self) -> None:
         for task in self.repository.get_active_tasks():
@@ -81,8 +124,19 @@ class TaskScheduler:
         log_path = task.output_directory / "logs" / "crawler.log"
 
         def write(line: LogLine) -> None:
+            message = redact_text(line.text)
             with log_path.open("a", encoding="utf-8") as file:
-                file.write(f"{line.timestamp.isoformat()} {line.source.upper()} {redact_text(line.text)}\n")
+                file.write(f"{line.timestamp.isoformat()} {line.source.upper()} {message}\n")
+            if self.event_sink:
+                try:
+                    self.event_sink(
+                        "LOG",
+                        task.id,
+                        line.timestamp,
+                        {"source": line.source.upper(), "message": message},
+                    )
+                except Exception:
+                    pass
 
         return write
 
@@ -161,11 +215,17 @@ class TaskScheduler:
 
 
 class TaskService:
-    def __init__(self, repository: TaskRepository, engine: CrawlerEngine, data_root: Path | None = None):
+    def __init__(
+        self,
+        repository: TaskRepository,
+        engine: CrawlerEngine,
+        data_root: Path | None = None,
+        event_sink: TaskEventSink | None = None,
+    ):
         self.repository = repository
         self.engine = engine
         self.data_root = Path(data_root or Path(__file__).resolve().parents[1] / "data")
-        self.scheduler = TaskScheduler(repository, engine, self._write_snapshot)
+        self.scheduler = TaskScheduler(repository, engine, self._write_snapshot, event_sink)
         self._started = False
         self._accepting = True
 
@@ -173,6 +233,12 @@ class TaskService:
         if not self._started:
             await self.scheduler.start()
             self._started = True
+
+    async def startup(self) -> None:
+        await self._ensure_started()
+
+    def set_event_sink(self, event_sink: TaskEventSink | None) -> None:
+        self.scheduler.set_event_sink(event_sink)
 
     @staticmethod
     def _persisted_config(request: CrawlerRequest) -> dict:
@@ -210,6 +276,7 @@ class TaskService:
         )
         self.repository.create(task)
         self._write_snapshot(task)
+        self.scheduler.publish_status(task)
         self.scheduler.remember_config(task.id, request)
         if auto_start:
             return await self.start_task(task.id)
@@ -226,8 +293,7 @@ class TaskService:
                 task.transition_to(TaskStatus.FAILED)
                 task.error_code = "MISSING_RUNTIME_SECRET"
                 task.error_message = "This task requires credentials that were not persisted."
-            self.repository.update(task)
-            self._write_snapshot(task)
+            self.scheduler._save(task)
             if task.status == TaskStatus.QUEUED:
                 self.scheduler.enqueue()
         elif task.status != TaskStatus.QUEUED and task.status not in ACTIVE_STATUSES:
@@ -245,6 +311,14 @@ class TaskService:
     async def list_tasks(self) -> list[CrawlerTask]:
         await self._ensure_started()
         return self.repository.list_all()
+
+    async def get_logs(self, task_id: str, limit: int = 200) -> list[str]:
+        task = await self.get_task(task_id)
+        path = task.output_directory / "logs" / "crawler.log"
+        if not path.is_file():
+            return []
+        with path.open(encoding="utf-8", errors="replace") as file:
+            return [redact_text(line.rstrip("\r\n")) for line in deque(file, maxlen=limit)]
 
     async def shutdown(self) -> None:
         self._accepting = False

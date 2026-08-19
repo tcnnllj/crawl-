@@ -22,6 +22,8 @@ One event-driven worker selects the oldest queued row by `created_at, rowid` (cr
 
 `data/tasks/<task-id>/logs/crawler.log` receives a sink installed before process launch, with UTC timestamp and `STDOUT`/`STDERR` source. The persistence boundary redacts again before append.
 
+State persistence and log append also emit best-effort Phase 4 events. Event delivery never replaces SQLite or the task log as authority and never blocks scheduler progress.
+
 ## Limitations
 
 - Engine result files are not yet routed into the task output directory because the current Phase 1 contract does not expose `--save_data_path`.

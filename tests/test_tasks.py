@@ -24,6 +24,7 @@ class FakeEngine:
         self.active = 0
         self.max_active = 0
         self.runs = {}
+        self.loops = {}
         self.logs = {}
         self.fail_start_for = set()
 
@@ -34,7 +35,9 @@ class FakeEngine:
         self.started.append(config.input)
         self.active += 1
         self.max_active = max(self.max_active, self.active)
-        self.runs[run_id] = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+        self.loops[run_id] = loop
+        self.runs[run_id] = loop.create_future()
         self.logs[run_id] = [
             LogLine(datetime.now(timezone.utc), "stdout", f"hello {config.input}"),
             LogLine(datetime.now(timezone.utc), "stderr", "Cookie: super-secret"),
@@ -57,7 +60,9 @@ class FakeEngine:
 
     def finish(self, index=0, exit_code=0):
         run_id = f"run-{index}"
-        self.runs[run_id].set_result(self._result(exit_code))
+        future = self.runs[run_id]
+        result = self._result(exit_code)
+        self.loops[run_id].call_soon_threadsafe(future.set_result, result)
 
     @staticmethod
     def _result(exit_code, terminated=False):
