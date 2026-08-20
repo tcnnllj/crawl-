@@ -39,6 +39,8 @@ Desktop UI → localhost FastAPI → TaskService → CrawlerGateway
                                        task 独立结果目录
 ```
 
+Phase 5 已建立 `Tauri Window → React Pages → TaskApiClient → MockTaskApiClient` 前端骨架。页面和组件只依赖 Task API 接口；Phase 6 才用 HTTP/WebSocket 实现替换 Mock，并由桌面宿主处理 Backend 生命周期与本地令牌。
+
 强制边界：
 
 - UI 不导入或调用 `media_platform/*`；
@@ -149,8 +151,9 @@ Phase 4 的 HTTP 错误统一为 `{ "error": { "code": "...", "message": "..." }
 2. 补齐进程退出码、停止和子进程清理。
 3. 加入 TaskService、SQLite 历史和单任务队列。
 4. 提供 `/api/tasks` 控制面与实时事件。
-5. 完成小红书最小 GUI 闭环。
-6. 加入结果中心，再扩展平台。
+5. 建立 Tauri/React Desktop Scaffold，以 Mock Task API 验证任务 UX。
+6. 接通 Desktop 与 localhost Backend。
+7. 完成小红书最小 GUI 闭环，再加入结果中心并扩展平台。
 
 每阶段至少通过：确定性命令单测、进程启停测试、API 测试；真实平台 smoke test 只采集 1–3 条数据。
 

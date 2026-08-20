@@ -1,0 +1,249 @@
+import { ApiError, type CreateTaskRequest, type HealthResponse, type Task, type TaskEvent, type TaskLog, type TaskStatus } from "./task";
+import type { TaskApiClient, Unsubscribe } from "./taskApi";
+
+type Subscriber = (event: TaskEvent) => void;
+
+const now = () => new Date().toISOString();
+const copy = (task: Task): Task => ({ ...task });
+
+function seedTasks(): Task[] {
+  const createdAt = new Date(Date.now() - 3_600_000).toISOString();
+  return [
+    {
+      id: "task_mock_completed",
+      platform: "xhs",
+      crawlerType: "search",
+      input: "人工智能",
+      status: "completed",
+      createdAt,
+      startedAt: createdAt,
+      finishedAt: new Date(Date.now() - 3_300_000).toISOString(),
+      outputDirectory: "mock/tasks/task_mock_completed",
+      pid: null,
+      exitCode: 0,
+      errorCode: null,
+      errorMessage: null,
+    },
+    {
+      id: "task_mock_failed",
+      platform: "bili",
+      crawlerType: "search",
+      input: "Python 教程",
+      status: "failed",
+      createdAt: new Date(Date.now() - 2_400_000).toISOString(),
+      startedAt: new Date(Date.now() - 2_300_000).toISOString(),
+      finishedAt: new Date(Date.now() - 2_200_000).toISOString(),
+      outputDirectory: "mock/tasks/task_mock_failed",
+      pid: null,
+      exitCode: 2,
+      errorCode: "PROCESS_CRASH",
+      errorMessage: "Mock 采集进程异常退出。",
+    },
+    {
+      id: "task_mock_login",
+      platform: "zhihu",
+      crawlerType: "creator",
+      input: "创作者示例",
+      status: "waiting_login",
+      createdAt: new Date(Date.now() - 1_200_000).toISOString(),
+      startedAt: new Date(Date.now() - 1_100_000).toISOString(),
+      finishedAt: null,
+      outputDirectory: "mock/tasks/task_mock_login",
+      pid: 12001,
+      exitCode: null,
+      errorCode: null,
+      errorMessage: null,
+    },
+  ];
+}
+
+export class MockTaskApiClient implements TaskApiClient {
+  private readonly tasks = new Map<string, Task>();
+  private readonly logs = new Map<string, TaskLog[]>();
+  private readonly subscribers = new Map<string, Set<Subscriber>>();
+  private readonly timers = new Map<string, number[]>();
+  private sequence = 0;
+  private failNext = false;
+
+  constructor(
+    initialTasks: Task[] = seedTasks(),
+    private readonly autoAdvance = true,
+    private readonly transitionDelay = 250,
+  ) {
+    for (const task of initialTasks) this.tasks.set(task.id, copy(task));
+    this.logs.set("task_mock_failed", [
+      { timestamp: createdAtFor(initialTasks, "task_mock_failed"), source: "STDOUT", message: "采集进程已启动" },
+      { timestamp: now(), source: "STDERR", message: "Mock 采集进程异常退出" },
+    ]);
+  }
+
+  async health(): Promise<HealthResponse> {
+    const active = [...this.tasks.values()].find((task) => ["starting", "waiting_login", "running", "stopping"].includes(task.status));
+    return { status: "ok", scheduler: "running", activeTaskId: active?.id ?? null };
+  }
+
+  async createTask(request: CreateTaskRequest): Promise<Task> {
+    const createdAt = now();
+    const id = `task_mock_${String(++this.sequence).padStart(4, "0")}`;
+    const task: Task = {
+      id,
+      platform: request.platform,
+      crawlerType: request.crawlerType,
+      input: request.input.trim(),
+      status: "pending",
+      createdAt,
+      startedAt: null,
+      finishedAt: null,
+      outputDirectory: `mock/tasks/${id}`,
+      pid: null,
+      exitCode: null,
+      errorCode: null,
+      errorMessage: null,
+    };
+    this.tasks.set(id, task);
+    this.logs.set(id, []);
+    this.emit(task, "STATUS_CHANGED", { status: task.status });
+    return copy(task);
+  }
+
+  async listTasks(): Promise<Task[]> {
+    return [...this.tasks.values()]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map(copy);
+  }
+
+  async getTask(id: string): Promise<Task> {
+    return copy(this.requireTask(id));
+  }
+
+  async startTask(id: string): Promise<Task> {
+    const task = this.requireTask(id);
+    if (task.status !== "pending") {
+      if (["queued", "starting", "waiting_login", "running", "stopping"].includes(task.status)) return copy(task);
+      throw new ApiError("INVALID_TASK_STATE", `不能启动 ${task.status} 任务。`);
+    }
+    this.setStatus(id, "queued");
+    this.addLog(id, "STDOUT", "任务已进入队列");
+    const shouldFail = this.failNext;
+    this.failNext = false;
+    if (this.autoAdvance) {
+      this.later(id, () => this.setStatus(id, "starting"), 1);
+      this.later(id, () => {
+        this.setStatus(id, "running");
+        this.addLog(id, "STDOUT", "采集进程已启动");
+        this.addLog(id, "STDOUT", "正在采集...");
+      }, 2);
+      this.later(id, () => {
+        if (shouldFail) {
+          const current = this.requireTask(id);
+          current.errorCode = "PROCESS_CRASH";
+          current.errorMessage = "Mock 采集进程异常退出。";
+          current.exitCode = 2;
+          this.addLog(id, "STDERR", current.errorMessage);
+          this.setStatus(id, "failed");
+        } else {
+          this.requireTask(id).exitCode = 0;
+          this.addLog(id, "STDOUT", "采集完成");
+          this.setStatus(id, "completed");
+        }
+      }, 5);
+    }
+    return this.getTask(id);
+  }
+
+  async stopTask(id: string): Promise<Task> {
+    const task = this.requireTask(id);
+    if (["completed", "failed", "cancelled"].includes(task.status)) return copy(task);
+    this.clearTimers(id);
+    if (["pending", "queued"].includes(task.status)) {
+      this.setStatus(id, "cancelled");
+      return this.getTask(id);
+    }
+    this.setStatus(id, "stopping");
+    this.addLog(id, "STDOUT", "正在停止任务");
+    if (this.autoAdvance) this.later(id, () => this.setStatus(id, "cancelled"), 1);
+    return this.getTask(id);
+  }
+
+  async getLogs(id: string, limit = 200): Promise<TaskLog[]> {
+    this.requireTask(id);
+    return (this.logs.get(id) ?? []).slice(-limit).map((line) => ({ ...line }));
+  }
+
+  subscribeTask(id: string, handler: Subscriber): Unsubscribe {
+    const subscribers = this.subscribers.get(id) ?? new Set<Subscriber>();
+    subscribers.add(handler);
+    this.subscribers.set(id, subscribers);
+    const task = this.requireTask(id);
+    let subscribed = true;
+    queueMicrotask(() => subscribed && handler(this.event(task, "TASK_SNAPSHOT", { ...copy(task) })));
+    return () => {
+      subscribed = false;
+      subscribers.delete(handler);
+      if (!subscribers.size) this.subscribers.delete(id);
+    };
+  }
+
+  failNextTask(): void {
+    this.failNext = true;
+  }
+
+  advanceTask(id: string, status: TaskStatus): Task {
+    return copy(this.setStatus(id, status));
+  }
+
+  subscriberCount(id: string): number {
+    return this.subscribers.get(id)?.size ?? 0;
+  }
+
+  private requireTask(id: string): Task {
+    const task = this.tasks.get(id);
+    if (!task) throw new ApiError("TASK_NOT_FOUND", "任务不存在。");
+    return task;
+  }
+
+  private setStatus(id: string, status: TaskStatus): Task {
+    const task = this.requireTask(id);
+    task.status = status;
+    if (status === "starting" && !task.startedAt) task.startedAt = now();
+    if (["completed", "failed", "cancelled"].includes(status)) task.finishedAt = now();
+    this.emit(task, "STATUS_CHANGED", {
+      status,
+      errorCode: task.errorCode,
+      errorMessage: task.errorMessage,
+    });
+    if (status === "completed") this.emit(task, "COMPLETED", { status });
+    if (status === "failed") this.emit(task, "FAILED", { status, errorCode: task.errorCode, errorMessage: task.errorMessage });
+    if (["completed", "failed", "cancelled"].includes(status)) this.clearTimers(id);
+    return task;
+  }
+
+  private addLog(id: string, source: TaskLog["source"], message: string): void {
+    const line = { timestamp: now(), source, message };
+    this.logs.set(id, [...(this.logs.get(id) ?? []), line]);
+    this.emit(this.requireTask(id), "LOG", line);
+  }
+
+  private emit(task: Task, type: TaskEvent["type"], data: Record<string, unknown>): void {
+    const event = this.event(task, type, data);
+    for (const subscriber of this.subscribers.get(task.id) ?? []) subscriber(event);
+  }
+
+  private event(task: Task, type: TaskEvent["type"], data: Record<string, unknown>): TaskEvent {
+    return { type, taskId: task.id, timestamp: now(), data };
+  }
+
+  private later(id: string, action: () => void, step: number): void {
+    const timer = window.setTimeout(action, this.transitionDelay * step);
+    this.timers.set(id, [...(this.timers.get(id) ?? []), timer]);
+  }
+
+  private clearTimers(id: string): void {
+    for (const timer of this.timers.get(id) ?? []) window.clearTimeout(timer);
+    this.timers.delete(id);
+  }
+}
+
+function createdAtFor(tasks: Task[], id: string): string {
+  return tasks.find((task) => task.id === id)?.createdAt ?? now();
+}
