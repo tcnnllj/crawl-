@@ -10,23 +10,18 @@ import {
 import { App as AntApp, ConfigProvider, Layout, Menu, Typography } from "antd";
 import { useState } from "react";
 import { HashRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { DesktopRuntime } from "./desktopRuntime";
 import { AccountsPage, DashboardPage, NewTaskPage, ResultsPage, SettingsPage, TaskDetailPage, TasksPage } from "./pages";
-import { MockTaskApiClient } from "./mockTaskApi";
 import type { TaskApiClient } from "./taskApi";
 import { TaskApiProvider } from "./taskApi";
 import "./styles.css";
 
-const defaultClient = new MockTaskApiClient();
-
-export default function App({ client = defaultClient }: { client?: TaskApiClient }) {
+export default function App({ client }: { client?: TaskApiClient }) {
+  const application = <HashRouter><AppShell /></HashRouter>;
   return (
     <ConfigProvider theme={{ token: { colorPrimary: "#2563eb", borderRadius: 8, colorBgLayout: "#f3f6fa" } }}>
       <AntApp>
-        <TaskApiProvider client={client}>
-          <HashRouter>
-            <AppShell />
-          </HashRouter>
-        </TaskApiProvider>
+        {client ? <TaskApiProvider client={client}>{application}</TaskApiProvider> : <DesktopRuntime>{application}</DesktopRuntime>}
       </AntApp>
     </ConfigProvider>
   );
@@ -43,7 +38,7 @@ function AppShell() {
       <Layout.Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} width={232} theme="dark">
         <div className="brand"><DatabaseOutlined /><span>{collapsed ? "MC" : "MediaCrawler"}</span></div>
         <Menu theme="dark" mode="inline" selectedKeys={[selected]} items={navItems} onClick={({ key }) => navigate(key)} />
-        {!collapsed && <div className="version">Desktop · Phase 5 Mock</div>}
+        {!collapsed && <div className="version">Desktop · Local</div>}
       </Layout.Sider>
       <Layout>
         <Layout.Header className="top-header"><Typography.Text strong>{title}</Typography.Text><Typography.Text type="secondary">本地数据采集工作台</Typography.Text></Layout.Header>

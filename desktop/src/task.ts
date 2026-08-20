@@ -61,12 +61,14 @@ export interface TaskEvent {
 
 export interface HealthResponse {
   status: "ok";
+  service: "mediacrawler-desktop";
+  apiVersion: "1";
   scheduler: "running" | "stopped";
   activeTaskId: string | null;
 }
 
 export class ApiError extends Error {
-  constructor(public readonly code: string, message: string) {
+  constructor(public readonly code: string, message: string, public readonly status?: number) {
     super(message);
     this.name = "ApiError";
   }

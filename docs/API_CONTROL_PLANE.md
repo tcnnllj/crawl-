@@ -2,7 +2,7 @@
 
 ## Runtime and authentication
 
-`backend.api:create_app` is the composition root for `ProcessManager → CrawlerGateway → MediaCrawlerCliEngine → TaskService`. The standalone runner defaults to `127.0.0.1:8765`; `MEDIACRAWLER_API_HOST` accepts only loopback names/addresses and `MEDIACRAWLER_API_PORT` overrides the port.
+`backend.api:create_app` is the composition root for `ProcessManager → CrawlerGateway → MediaCrawlerCliEngine → TaskService`. The standalone runner defaults to `127.0.0.1:8765`; `MEDIACRAWLER_API_HOST` accepts only loopback names/addresses and `MEDIACRAWLER_API_PORT` overrides the port. Health identifies the service as `mediacrawler-desktop` with API version `1`.
 
 Set `MEDIACRAWLER_API_TOKEN` before starting the runner. `/api/health` is public; every other HTTP endpoint requires `Authorization: Bearer <token>`. A generated in-memory token is used when the app is embedded without an explicit token, but it is intentionally not logged.
 
@@ -18,6 +18,7 @@ POST   /api/tasks/{id}/stop
 GET    /api/tasks
 GET    /api/tasks/{id}
 GET    /api/tasks/{id}/logs?limit=200
+POST   /api/shutdown
 WS     /api/tasks/{id}/events
 ```
 
@@ -39,4 +40,4 @@ SQLite is authoritative. The in-memory broker uses a bounded queue per client; a
 
 ## Lifecycle and limits
 
-FastAPI lifespan starts task recovery/scheduling and stops the active crawler on shutdown. No CORS middleware is enabled because Phase 4 is a loopback-only control plane. Phase 4 does not provide a results API, remote access, GUI, retry, or durable event replay.
+FastAPI lifespan starts task recovery/scheduling and stops the active crawler on shutdown. The authenticated shutdown route is only wired by the local host runner and requests a normal Uvicorn exit; embedded apps without a host callback receive `SHUTDOWN_UNAVAILABLE`. CORS is restricted to the Tauri application origins and local Vite development origins. The control plane does not provide a results API, remote access, task retry, or durable event replay.

@@ -2,13 +2,13 @@
 
 MediaCrawler 的本地桌面产品层。上游爬虫本体位于相邻的 `../MediaCrawler-main/`，仅供调用和查看，不在本仓库修改。
 
-Phase 5 已完成前端骨架：Tauri 2、React、TypeScript、Vite、Ant Design，以及基于 Mock `TaskApiClient` 的任务页面。真实 Desktop ↔ Backend 接线仍留在 Phase 6。设计见 [SDD.md](SDD.md)，接手进度见 [HANDOFF.md](HANDOFF.md)。
+Phase 6 已完成 Desktop 与本地 Backend 接线：Tauri 自动管理 FastAPI 生命周期和会话令牌，React 通过真实 `HttpTaskApiClient` 使用 SQLite 任务系统。真实平台采集闭环仍留在 Phase 7。设计见 [SDD.md](SDD.md)，接手进度见 [HANDOFF.md](HANDOFF.md)。
 
 ```powershell
 uv run pytest
 ```
 
-启动本地 API（令牌只保存在当前进程环境中）：
+Backend 单独调试（通常无需手工启动）：
 
 ```powershell
 $env:MEDIACRAWLER_API_TOKEN = "replace-with-a-random-local-token"
@@ -27,4 +27,4 @@ npm run build
 npm run tauri dev
 ```
 
-Phase 5 默认且仅使用 Mock API，不会启动或请求真实 Backend。运行 Tauri 需要先按官方要求安装 Rust 与 Windows prerequisites。
+`npm run tauri dev` 会自动生成会话令牌、通过仓库 `.venv` 启动 Backend、等待 readiness，并在窗口关闭时停止 Backend。普通 `npm run dev` 默认使用 Mock；可显式设置 `VITE_API_MODE=mock`。运行 Tauri 需要 Rust、Windows prerequisites 和本仓库 Python 环境。

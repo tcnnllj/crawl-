@@ -79,7 +79,7 @@ export class MockTaskApiClient implements TaskApiClient {
 
   async health(): Promise<HealthResponse> {
     const active = [...this.tasks.values()].find((task) => ["starting", "waiting_login", "running", "stopping"].includes(task.status));
-    return { status: "ok", scheduler: "running", activeTaskId: active?.id ?? null };
+    return { status: "ok", service: "mediacrawler-desktop", apiVersion: "1", scheduler: "running", activeTaskId: active?.id ?? null };
   }
 
   async createTask(request: CreateTaskRequest): Promise<Task> {

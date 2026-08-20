@@ -41,11 +41,25 @@ def wait_for_status(client, task_id, status):
 def test_health_auth_validation_and_not_found(tmp_path):
     client, _, _ = setup_api(tmp_path)
     with client:
-        assert client.get("/api/health").json()["scheduler"] == "running"
+        health = client.get("/api/health").json()
+        assert health["scheduler"] == "running"
+        assert health["service"] == "mediacrawler-desktop" and health["apiVersion"] == "1"
 
         unauthorized = client.get("/api/tasks")
         assert unauthorized.status_code == 401
         assert unauthorized.json()["error"]["code"] == "UNAUTHORIZED"
+        assert client.post("/api/shutdown").status_code == 401
+
+        preflight = client.options(
+            "/api/tasks",
+            headers={
+                "Origin": "http://tauri.localhost",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization",
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers["access-control-allow-origin"] == "http://tauri.localhost"
 
         invalid = client.post("/api/tasks", headers=AUTH, json={})
         assert invalid.status_code == 400

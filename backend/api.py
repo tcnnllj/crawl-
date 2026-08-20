@@ -6,10 +6,12 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 import uvicorn
 from fastapi import Depends, FastAPI, Query, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
@@ -87,7 +89,11 @@ def create_default_task_service() -> TaskService:
     return TaskService(SQLiteTaskRepository(data_root / "app.db"), engine, data_root)
 
 
-def create_app(task_service: TaskService | None = None, token: str | None = None) -> FastAPI:
+def create_app(
+    task_service: TaskService | None = None,
+    token: str | None = None,
+    shutdown_callback: Callable[[], None] | None = None,
+) -> FastAPI:
     service = task_service or create_default_task_service()
     api_token = token or os.environ.get("MEDIACRAWLER_API_TOKEN") or secrets.token_urlsafe(32)
     broker = TaskEventBroker()
@@ -107,6 +113,17 @@ def create_app(task_service: TaskService | None = None, token: str | None = None
     app.state.task_service = service
     app.state.event_broker = broker
     app.state.api_token = api_token
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://localhost:1420",
+            "http://127.0.0.1:1420",
+            "http://tauri.localhost",
+            "tauri://localhost",
+        ],
+        allow_methods=["GET", "POST"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 
     @app.exception_handler(APIError)
     async def api_error_handler(_request: Request, exc: APIError):
@@ -151,9 +168,18 @@ def create_app(task_service: TaskService | None = None, token: str | None = None
     async def health():
         return {
             "status": "ok",
+            "service": "mediacrawler-desktop",
+            "apiVersion": "1",
             "scheduler": "running" if service.scheduler.is_running else "stopped",
             "activeTaskId": service.scheduler.active_task_id,
         }
+
+    @app.post("/api/shutdown", dependencies=[Depends(require_token)], status_code=202)
+    async def shutdown_backend():
+        if shutdown_callback is None:
+            raise APIError(503, "SHUTDOWN_UNAVAILABLE", "Shutdown is managed by the host process.")
+        asyncio.get_running_loop().call_soon(shutdown_callback)
+        return {"status": "stopping"}
 
     @app.post("/api/tasks", response_model=TaskResponse, dependencies=[Depends(require_token)])
     async def create_task(request: CrawlerRequest):
@@ -248,7 +274,14 @@ def main() -> None:
     if host not in {"127.0.0.1", "localhost", "::1"}:
         raise RuntimeError("MEDIACRAWLER_API_HOST must be loopback")
     port = int(os.environ.get("MEDIACRAWLER_API_PORT", "8765"))
-    uvicorn.run("backend.api:create_app", factory=True, host=host, port=port, access_log=False)
+    server: uvicorn.Server
+
+    def request_shutdown() -> None:
+        server.should_exit = True
+
+    app = create_app(shutdown_callback=request_shutdown)
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, access_log=False))
+    asyncio.run(server.serve())
 
 
 if __name__ == "__main__":

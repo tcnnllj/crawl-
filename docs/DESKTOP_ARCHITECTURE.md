@@ -2,16 +2,16 @@
 
 ## Stack and shell
 
-Phase 5 uses Tauri 2, React 19, strict TypeScript, Vite, Ant Design, and `HashRouter`. The application is a desktop-oriented workbench with a collapsible sidebar, header, and scrollable content area. The Tauri window defaults to 1280×800 with a 1024×640 minimum.
+The Desktop uses Tauri 2, React 19, strict TypeScript, Vite, Ant Design, and `HashRouter`. The application is a desktop-oriented workbench with a collapsible sidebar, header, and scrollable content area. The Tauri window defaults to 1280×800 with a 1024×640 minimum.
 
-Rust only starts the Tauri window. The main capability grants `core:default`; there are no shell, filesystem, HTTP, opener, sidecar, or crawler permissions. A restrictive CSP remains enabled.
+Rust owns the Tauri window and local FastAPI child lifecycle. The main capability still grants only `core:default`; React receives no shell, filesystem, opener, sidecar, or crawler permissions. A restrictive CSP allows only the fixed loopback API HTTP/WebSocket endpoints.
 
 ## Directory structure
 
 ```text
 desktop/
-├── src/                         React pages, task domain, API boundary, mock client
-├── src-tauri/                   Minimal Tauri 2 shell and capability policy
+├── src/                         React pages, task clients, and Desktop runtime state
+├── src-tauri/                   Tauri shell, Backend lifecycle, and capability policy
 ├── package.json                 Frontend dependencies and commands
 └── vite.config.ts               Vite and Vitest configuration
 ```
@@ -20,7 +20,7 @@ desktop/
 
 ```text
 /#/                  Dashboard metrics and recent tasks
-/#/new               Mock-backed task creation
+/#/new               Persisted task creation
 /#/tasks             Task table and controls
 /#/tasks/:id         Task overview, controls, and logs
 /#/results           Placeholder
@@ -34,14 +34,14 @@ The UI is Simplified Chinese. Status labels are centralized and mirror all backe
 
 Components obtain `TaskApiClient` from `TaskApiProvider`. The interface covers health, create/list/get/start/stop, logs, and event subscription. Components contain no `fetch`, `WebSocket`, Python, SQLite, or CLI knowledge.
 
-`MockTaskApiClient` is the only Phase 5 implementation. It owns mock state, bounded demo data, lifecycle timers, failure control, logs, and subscribers. Tests can disable timers and call `advanceTask` for deterministic transitions. Leaving task detail unsubscribes its listener.
+`MockTaskApiClient` remains available for browser development and unit tests. Tauri uses `HttpTaskApiClient`, which owns fetch/WebSocket transport, authentication, error mapping, finite reconnect, and cleanup. Leaving task detail unsubscribes its listener.
 
-The frontend domain mirrors Phase 4 camelCase task responses. Mock logs are structured for display; the Phase 6 HTTP adapter will perform the single conversion from Phase 4 raw log lines.
+The frontend domain mirrors the camelCase API responses. Persisted raw log lines are converted once inside the HTTP client.
 
 ## Security boundary
 
-The frontend only knows task-domain data. It has no crawler argv, Cookie/token input, shell command editor, Python process access, direct filesystem access, `fetch`, or `WebSocket`. Phase 6 must keep authentication and transport inside the concrete task client and desktop host.
+The frontend only knows task-domain data. It has no crawler argv, Cookie/token input, shell command editor, Python process access, or direct filesystem access. Fetch, WebSocket, authentication, and process control remain inside the concrete task client and desktop runtime.
 
-## Phase 6 integration point
+## Runtime integration
 
-Phase 6 replaces the provider value with an `HttpTaskApiClient` and adds backend process readiness, bearer-token transport, and WebSocket reconnection. No page or feature component should need to change. Results, account storage, real login handling, retries, deletion, and progress percentages remain outside Phase 5.
+`DesktopRuntime` selects Mock in a normal browser and real local API in Tauri. It withholds the application routes until the Rust host reports Backend readiness, then provides `HttpTaskApiClient` through the existing provider. Backend exit replaces the task UI with a diagnostic/retry screen; a successful restart remounts pages so they reload SQLite state. Results, account storage, real login handling, retries, deletion, and progress percentages remain deferred.

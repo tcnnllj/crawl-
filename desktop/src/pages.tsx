@@ -23,6 +23,7 @@ import {
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, platformLabel, StatusTag, TaskTable } from "./components";
+import { useBackendRuntime } from "./desktopRuntime";
 import type { CreateTaskRequest, Task, TaskLog, TaskStatus } from "./task";
 import { useTaskApi } from "./taskApi";
 
@@ -159,9 +160,9 @@ export function TaskDetailPage() {
       unsubscribe = api.subscribeTask(id, (event) => {
         if (!active) return;
         if (event.type === "LOG") {
-          const { timestamp, source, message: logMessage } = event.data;
-          if (typeof timestamp === "string" && (source === "STDOUT" || source === "STDERR") && typeof logMessage === "string") {
-            setLogs((items) => [...items, { timestamp, source, message: logMessage }]);
+          const { source, message: logMessage } = event.data;
+          if ((source === "STDOUT" || source === "STDERR") && typeof logMessage === "string") {
+            setLogs((items) => [...items, { timestamp: event.timestamp, source, message: logMessage }]);
           }
         } else {
           void api.getTask(id).then((nextTask) => active && setTask(nextTask), (reason: Error) => active && setError(reason.message));
@@ -236,11 +237,14 @@ export function AccountsPage() {
 }
 
 export function SettingsPage() {
+  const backend = useBackendRuntime();
+  const status = backend.status === "ready" ? "已连接" : backend.status === "starting" ? "启动中" : "已断开";
   return <Page title="设置" subtitle="桌面应用基础配置预览"><Card><Descriptions column={1} items={[
     { key: "theme", label: "主题", children: <Select value="light" disabled style={{ width: 180 }} options={[{ value: "light", label: "浅色" }]} /> },
     { key: "language", label: "语言", children: <Select value="zh-CN" disabled style={{ width: 180 }} options={[{ value: "zh-CN", label: "简体中文" }]} /> },
-    { key: "data", label: "数据目录", children: <Typography.Text type="secondary">Phase 6 接入</Typography.Text> },
-    { key: "backend", label: "后端状态", children: <Typography.Text type="secondary">Mock 模式，未连接</Typography.Text> },
+    { key: "data", label: "数据目录", children: <Typography.Text type="secondary">由本地服务管理</Typography.Text> },
+    { key: "backend", label: "本地服务", children: <Typography.Text type={backend.status === "ready" ? "success" : "danger"}>{status}</Typography.Text> },
+    { key: "address", label: "服务地址", children: <Typography.Text code>{backend.address}</Typography.Text> },
   ]} /></Card></Page>;
 }
 

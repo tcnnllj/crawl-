@@ -44,6 +44,9 @@ button, input { font: inherit; }
 .form-card { max-width: 860px; }
 .status-alert { margin-bottom: 16px; }
 .center-state { height: 55vh; display: grid; place-items: center; }
+.backend-gate { min-height: 100vh; display: grid; place-content: center; justify-items: center; padding: 32px; text-align: center; }
+.backend-gate h3 { margin-top: 20px; }
+.backend-diagnostics { width: min(680px, 80vw); max-height: 220px; overflow: auto; white-space: pre-wrap; text-align: left; }
 .log-panel {
   min-height: 280px;
   max-height: 460px;

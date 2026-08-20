@@ -10,17 +10,18 @@
 
 ## 当前真实状态
 
-- `CURRENT_PHASE: Phase 5 complete`；
+- `CURRENT_PHASE: Phase 6 complete`；
 - 产品仓库已实现 Phase 1 CLI Contract：`backend/contract.py` 提供 `CrawlerRequest`、确定性命令构建和 Cookie 脱敏；
 - `tests/test_contract.py` 覆盖 search/detail/creator、布尔值、数量边界、组合校验和 Cookie 脱敏；
 - Phase 2 已实现 `ProcessManager`、`CrawlerGateway`、`MediaCrawlerCliEngine`、`RuntimeResolver`、stdout/stderr 独立捕获、有界脱敏日志和 Windows 进程树清理；
 - Phase 3 已实现 `CrawlerTask`、集中状态转换、`SQLiteTaskRepository`、`TaskScheduler`、`TaskService`、启动恢复、任务快照和脱敏日志落盘；
 - Phase 4 已实现产品 FastAPI composition root、任务 HTTP API、本地令牌认证、统一错误响应、脱敏日志读取和有界 WebSocket 事件；
 - Phase 5 已实现 Tauri 2 + React + TypeScript + Vite + Ant Design 桌面骨架、HashRouter、全部主要页面，以及 Mock `TaskApiClient` 任务生命周期；
-- 产品接口：`/api/health`、`/api/tasks`、`/api/tasks/{id}`、`start`、`stop`、`logs`、`events`；
+- Phase 6 已实现 Rust Backend 子进程生命周期、会话令牌、readiness、真实 `HttpTaskApiClient`、WebSocket 重连、关闭清理和断线重试 UI；
+- 产品接口：`/api/health`、`/api/tasks`、`/api/tasks/{id}`、`start`、`stop`、`logs`、`events`，以及宿主专用的认证 `shutdown`；
 - 上游本体自带的 `/api/crawler/*` 仅是只读参考，不属于产品调用链；
 - CLI 的真实参数定义位于 `../MediaCrawler-main/cmd_arg/arg.py`；
-- 桌面端当前仅使用 Mock API；真实 Backend 生命周期、认证和 HTTP/WebSocket 接线尚未实现；
+- Tauri 默认使用真实本地 API；普通 Vite 浏览器开发和单元测试默认使用 Mock；
 - 产品 Git 仓库位于 `E:\crawl\MediaCrawler-Desktop`；`../MediaCrawler-main/` 本体没有改动。
 
 ## 已确定决策
@@ -36,7 +37,7 @@
 
 ## 下一步（只做这一项）
 
-Phase 6 — Desktop ↔ Backend Integration。不要提前实现真实平台采集闭环。
+Phase 7 — XHS Vertical Slice。只做小红书最小真实闭环，不提前扩平台或结果中心。
 
 ## 关键文件
 
@@ -63,9 +64,13 @@ docs/API_CONTROL_PLANE.md                             Phase 4 本地控制面说
 docs/DESKTOP_ARCHITECTURE.md                          Phase 5 桌面架构与 Phase 6 接口边界
 desktop/src/taskApi.tsx                               前端 TaskApiClient 与 Provider
 desktop/src/mockTaskApi.ts                            Phase 5 内存任务客户端
+desktop/src/httpTaskApi.ts                            Phase 6 HTTP/WebSocket TaskApiClient
+desktop/src/desktopRuntime.tsx                        Backend 状态、Client 选择和错误/重试 UI
 desktop/src/App.tsx                                   Tauri Desktop AppShell 与路由
 desktop/src/pages.tsx                                 Dashboard、任务与占位页面
-desktop/src-tauri/                                    最小 Tauri 2 Rust 壳
+desktop/src-tauri/src/lib.rs                          Tauri Backend launcher、监控与关闭
+tests/test_desktop_integration.py                     真实 Uvicorn 网络与持久化集成测试
+docs/DESKTOP_BACKEND_INTEGRATION.md                   Phase 6 生命周期、安全与 sidecar 接缝
 pyproject.toml                                        Python 项目与测试配置
 ../MediaCrawler-main/api/main.py                         FastAPI 入口与环境检查（只读）
 ../MediaCrawler-main/api/routers/crawler.py              当前控制 API（只读）
@@ -93,7 +98,7 @@ uv run python -m backend.api
 
 默认监听 `127.0.0.1:8765`。HTTP 使用 Bearer token；WebSocket 以 `mediacrawler` 和 token 两个子协议值认证，不使用 query token。
 
-Desktop Mock 开发：
+Desktop 开发：
 
 ```powershell
 Set-Location desktop
@@ -102,7 +107,7 @@ npm run build
 npm run tauri dev
 ```
 
-Phase 5 Desktop 不启动也不请求真实 Backend。
+`npm run tauri dev` 自动启动并停止真实本地 Backend；`npm run dev` 默认使用 Mock。Phase 6 不启动真实平台 crawler。
 
 需要验证本体时，从工作区进入其目录执行；只允许运行，不修改文件：
 
@@ -131,6 +136,12 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-08-20：`npm test`，13 passed（Phase 5 UI + HTTP mapping/error + WebSocket reconnect + runtime selection）。
+- 2026-08-20：`npm run build`，PASS；Vite 仍有约 1.14 MB 单包警告。
+- 2026-08-20：`cargo test`，2 passed；`cargo check`，PASS。
+- 2026-08-20：`uv run pytest -q`，40 passed；真实 Uvicorn/Fake Engine/临时 SQLite 集成覆盖 HTTP、认证、WebSocket、日志脱敏、关闭与持久化。
+- 2026-08-20：`npm run tauri dev`，Tauri 自动启动 Backend 并 readiness 成功；UI 真实创建 `pending` 任务，重启后 Dashboard 仍显示历史；窗口关闭后 Desktop/Backend 无残留且 8765 已释放。
+- 引擎核验：Phase 6 前后均为 12088 个文件、603108407 字节，最新写入时间未变化；`MEDIA_CRAWLER_MAIN_MODIFIED: NO`。
 - 2026-08-20：`npm test`，9 passed（Mock client 与主要任务 UI 流程）。
 - 2026-08-20：`npm run build`，PASS；Vite 报告单包约 1.14 MB 的非阻塞体积警告。
 - 2026-08-20：`cargo check`，PASS。
@@ -256,10 +267,42 @@ NEXT:
 Phase 6 — Desktop ↔ Backend Integration
 ```
 
+## Phase 6 交付摘要
+
+```text
+DESKTOP BACKEND:
+- launcher: Rust std::process::Command → .venv Python -m backend.api
+- host/port: 127.0.0.1:8765
+- token: 256-bit per-session OS randomness; env + WebView memory only
+- readiness: service-identity health poll, 200 ms / 10 s total
+- shutdown: authenticated API, 8 s graceful timeout, owned-PID-tree kill fallback
+
+CLIENT:
+- HttpTaskApiClient: health/create/list/detail/start/stop/logs
+- WebSocket: mediacrawler + token subprotocols
+- reconnect: GET snapshot + finite 250/500/1000/2000 ms backoff
+
+TESTS:
+- frontend: 13 passed
+- Rust: 2 passed / cargo check PASS
+- Python: 40 passed
+- real Desktop/backend/persistence/shutdown smoke: PASS
+
+REAL PLATFORM:
+NOT_RUN
+
+MEDIA_CRAWLER_MAIN_MODIFIED:
+NO
+
+NEXT:
+Phase 7 — XHS Vertical Slice
+```
+
 ## 未决事项
 
 - Windows Job Object 尚未引入；如果打包验证发现浏览器子进程会在树发现前脱离，再在打包阶段处理。
 - Vite 生产构建当前有约 1.14 MB 单包警告；等真实页面或启动性能需要时再按路由拆包。
 - SQLite schema v1 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
 - WebSocket 事件不重放；慢客户端收到 1013 后从 SQLite 任务详情恢复。
-- API token 当前由桌面宿主注入或环境变量提供；OS 安全存储仍留到账号中心阶段。
+- Phase 6 开发 launcher 仍依赖仓库 `.venv` Python 环境；Phase 12 打包时替换为受控 sidecar。
+- Backend 端口暂固定为 8765；占用时稳定报错，不接管或终止未知进程。

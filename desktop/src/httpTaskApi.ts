@@ -1,0 +1,147 @@
+import { ApiError, type CreateTaskRequest, type HealthResponse, type Task, type TaskEvent, type TaskEventType, type TaskLog } from "./task";
+import type { TaskApiClient, Unsubscribe } from "./taskApi";
+
+type SocketLike = {
+  onmessage: ((event: MessageEvent) => void) | null;
+  onclose: ((event: CloseEvent) => void) | null;
+  close(): void;
+};
+
+export type SocketFactory = (url: string, protocols: string[]) => SocketLike;
+
+export interface HttpTaskApiConfig {
+  baseUrl: string;
+  token: string;
+  requestTimeoutMs?: number;
+  reconnectDelaysMs?: readonly number[];
+}
+
+const eventTypes = new Set<TaskEventType>(["TASK_SNAPSHOT", "STATUS_CHANGED", "LOG", "COMPLETED", "FAILED"]);
+
+export class HttpTaskApiClient implements TaskApiClient {
+  private readonly baseUrl: string;
+  private readonly timeout: number;
+  private readonly reconnectDelays: readonly number[];
+
+  constructor(
+    config: HttpTaskApiConfig,
+    private readonly fetcher: typeof fetch = globalThis.fetch.bind(globalThis),
+    private readonly socketFactory: SocketFactory = (url, protocols) => new WebSocket(url, protocols),
+  ) {
+    this.baseUrl = config.baseUrl.replace(/\/$/, "");
+    this.timeout = config.requestTimeoutMs ?? 15_000;
+    this.reconnectDelays = config.reconnectDelaysMs ?? [250, 500, 1_000, 2_000];
+    this.token = config.token;
+  }
+
+  private readonly token: string;
+
+  health(): Promise<HealthResponse> {
+    return this.request("/api/health", {}, false);
+  }
+
+  createTask(request: CreateTaskRequest): Promise<Task> {
+    return this.request("/api/tasks", { method: "POST", body: JSON.stringify(request) });
+  }
+
+  listTasks(): Promise<Task[]> {
+    return this.request("/api/tasks");
+  }
+
+  getTask(id: string): Promise<Task> {
+    return this.request(`/api/tasks/${encodeURIComponent(id)}`);
+  }
+
+  startTask(id: string): Promise<Task> {
+    return this.request(`/api/tasks/${encodeURIComponent(id)}/start`, { method: "POST" });
+  }
+
+  stopTask(id: string): Promise<Task> {
+    return this.request(`/api/tasks/${encodeURIComponent(id)}/stop`, { method: "POST" });
+  }
+
+  async getLogs(id: string, limit = 200): Promise<TaskLog[]> {
+    const response = await this.request<{ lines: string[] }>(`/api/tasks/${encodeURIComponent(id)}/logs?limit=${limit}`);
+    return response.lines.map(parseLogLine);
+  }
+
+  subscribeTask(id: string, handler: (event: TaskEvent) => void): Unsubscribe {
+    let active = true;
+    let socket: SocketLike | null = null;
+    let retryTimer: number | undefined;
+    const url = new URL(`/api/tasks/${encodeURIComponent(id)}/events`, this.baseUrl);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+
+    const connect = (attempt = 0) => {
+      if (!active) return;
+      socket = this.socketFactory(url.toString(), ["mediacrawler", this.token]);
+      socket.onmessage = ({ data }) => {
+        const event = parseEvent(data);
+        if (event) handler(event);
+      };
+      socket.onclose = () => {
+        if (!active || attempt >= this.reconnectDelays.length) return;
+        void this.getTask(id).then(
+          (task) => handler({ type: "TASK_SNAPSHOT", taskId: id, timestamp: new Date().toISOString(), data: { ...task } }),
+          () => undefined,
+        ).finally(() => {
+          if (active) retryTimer = window.setTimeout(() => connect(attempt + 1), this.reconnectDelays[attempt]);
+        });
+      };
+    };
+
+    connect();
+    return () => {
+      active = false;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+      socket?.close();
+    };
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}, authenticated = true): Promise<T> {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), this.timeout);
+    const headers = new Headers(init.headers);
+    if (authenticated) headers.set("Authorization", `Bearer ${this.token}`);
+    if (init.body) headers.set("Content-Type", "application/json");
+    try {
+      const response = await this.fetcher(`${this.baseUrl}${path}`, { ...init, headers, signal: controller.signal });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        const error = body?.error;
+        throw new ApiError(error?.code ?? `HTTP_${response.status}`, error?.message ?? "本地服务请求失败。", response.status);
+      }
+      return body as T;
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw new ApiError("BACKEND_TIMEOUT", "本地服务响应超时。");
+      }
+      throw new ApiError("BACKEND_UNAVAILABLE", "无法连接本地服务。");
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  }
+}
+
+function parseLogLine(line: string): TaskLog {
+  const match = /^(\S+)\s+(STDOUT|STDERR)\s?(.*)$/.exec(line);
+  return match
+    ? { timestamp: match[1], source: match[2] as TaskLog["source"], message: match[3] }
+    : { timestamp: new Date().toISOString(), source: "STDOUT", message: line };
+}
+
+function parseEvent(data: unknown): TaskEvent | null {
+  try {
+    const event = JSON.parse(String(data)) as Partial<TaskEvent>;
+    return eventTypes.has(event.type as TaskEventType)
+      && typeof event.taskId === "string"
+      && typeof event.timestamp === "string"
+      && typeof event.data === "object"
+      && event.data !== null
+      ? event as TaskEvent
+      : null;
+  } catch {
+    return null;
+  }
+}
