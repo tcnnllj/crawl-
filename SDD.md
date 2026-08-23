@@ -2,7 +2,7 @@
 
 > 状态：V1 设计基线
 >
-> 实现进度：Phase 9 COMPLETE；SDD 未定义后续阶段，等待明确指令
+> 实现进度：Phase 9 COMPLETE；下一步 Phase 10 — Account Center / Login Management（尚未开始）
 >
 > 更新日期：2026-08-23
 >
@@ -173,13 +173,147 @@ Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册
 7. 完成小红书最小 GUI 闭环（已完成：真实 Search、Detail、Creator、Comments、QR、队列、停止与浏览器清理通过；Sub-comments 未验证）。
 8. 加入 Result Center 和任务结果归属；平台扩展在结果闭环稳定后进行。
 9. 建立平台能力注册表与适配边界，并以 Bilibili 真实闭环验证 Task、Scheduler、API、Desktop 和 Result Center 的平台无关性（已完成）。
+10. 建立本地 Account Center 与平台 session 管理（尚未开始）。
+11. 提供本地 Settings 与脱敏 Environment Doctor（尚未开始）。
+12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（尚未开始）。
+13. 在接近干净的 Windows 10/11 环境通过 Release Gate 后标记 V1 ready（尚未开始）。
 
 Phase 8 已完成：任务增量归属、SQLite v2、格式适配、脱敏预览/导出、结果 API 与 Desktop Result Center 均通过自动化和真实 XHS Search + Comments 验收。
 
-Phase 9 已完成：完整审计上游七个平台；产品注册 XHS 与 Bilibili；动态 New Task、平台能力校验、通用 runtime/error 映射和结果归一化通过自动化及真实 Tauri 验收。Bilibili Search 按其上游完整分页约束请求最小 20 条，两次结果区间不重叠；QR、FIFO、Stop、持久化、筛选、预览、导出和进程清理通过。第三个平台未加入，以避免在未完成同等真实验证时扩大产品支持面。SDD 未定义 Phase 9 之后的阶段，完成后停止并等待明确指令。
+Phase 9 已完成：完整审计上游七个平台；产品注册 XHS 与 Bilibili；动态 New Task、平台能力校验、通用 runtime/error 映射和结果归一化通过自动化及真实 Tauri 验收。Bilibili Search 按其上游完整分页约束请求最小 20 条，两次结果区间不重叠；QR、FIFO、Stop、持久化、筛选、预览、导出和进程清理通过。第三个平台未加入，以避免在未完成同等真实验证时扩大产品支持面。下一阶段为 Phase 10，本次只定义路线，不提前实现。
 
 每阶段至少通过：确定性命令单测、进程启停测试、API 测试；真实平台 smoke test 使用平台可可靠支持的最低数量（XHS 为 1–3，Bilibili Search 为一页 20 条请求上限）。
 
-## 9. 设计变更规则
+## 9. Phase 10 — Account Center / Login Management
+
+### Goal
+
+建立本地平台登录状态管理，使用户能在 Desktop 查看 XHS、Bilibili 及未来已支持平台的登录状态和最后验证时间，并主动登录、重新登录、验证 session；退出登录或清理本地 session 只在可安全实现时提供。这是平台 session 管理，不是 MediaCrawler Desktop 用户账号系统。
+
+### Scope
+
+- 将 Accounts placeholder 替换为真实页面，展示每个平台的 `AccountStatus` 与最近验证时间；
+- 引入最小 `AccountService` / `PlatformSession` 边界，复用平台注册表、隔离 browser profile、upstream session 和现有 QR 登录；
+- API 方向为 `GET /api/accounts`、`GET /api/accounts/{platform}`、`POST /api/accounts/{platform}/login`、`POST /api/accounts/{platform}/logout`、`POST /api/accounts/{platform}/verify`，实现时可按现有本地控制面风格调整；
+- Task 执行复用 Account Center 管理的 session，不复制另一套登录实现；
+- SQLite 只保存非敏感状态和时间。若产品层必须持久化 Cookie 或凭据，Phase 10 须先验证 Windows credential store 或等价安全本地存储，禁止明文落盘或返回 API。
+
+### Architecture
+
+`Accounts UI → localhost API → AccountService → PlatformAdapter / managed browser profile → upstream login/session`。AccountService 负责状态与操作编排，平台登录细节仍留在适配边界和上游；平台密码不由产品保存。普通日志、`task.json`、SQLite 公共配置和 API response 不得包含 Cookie、token 或 session credential。
+
+### Non-goals
+
+- MediaCrawler Desktop 用户注册/登录、云账号、会员和权限系统；
+- 团队协作、远程同步、远程 auth service；
+- 保存平台密码、验证码或风控绕过。
+
+### Acceptance Criteria
+
+- XHS 与 Bilibili 登录状态和最后验证时间可在 Desktop 查看；
+- 可从 Account Center 主动发起 QR 登录、验证已有 session 和重新登录；
+- Task 可复用已管理 session，退出/清理不会误删无关浏览器数据；
+- 持久化、日志与 API 的凭据泄漏检查通过。
+
+## 10. Phase 11 — Settings / Diagnostics
+
+### Goal
+
+把适合用户控制的开发态配置收敛为本地设置，并让用户无需终端即可判断 Desktop、Backend、浏览器、数据目录和 crawler runtime 是否可用。
+
+### Scope
+
+- General：语言、主题、启动行为；
+- Browser：自动检测、当前浏览器、browser mode、profile 状态；
+- Data：产品数据目录、默认保存格式、导出目录；
+- Proxy：none / system / manual；代理密码必须进入安全本地存储，不进入普通配置；
+- Advanced：默认 max items、默认 comments、debug logs，以及只读/高级 backend port；具体项以现有能力为准；
+- Environment Doctor 检测 Desktop version、Backend health、SQLite、数据目录及写权限、浏览器、MediaCrawler engine、开发版 Python/backend runtime、打包后 sidecar、端口、active crawler 和 known profiles；
+- 生成可由用户保存的脱敏诊断报告。
+
+### Architecture
+
+使用本地 Settings/Diagnostics 服务作为唯一配置与检测边界，复用现有 health、RuntimeResolver、SQLite、浏览器检测和进程状态；非敏感设置继续本地保存，敏感值遵循 Phase 10 的安全存储决策。诊断报告使用显式允许字段，不包含 Cookie、token、proxy password 或完整敏感 URL。
+
+### Non-goals
+
+- 云监控、Telemetry 平台或远程日志上传；
+- 自动提交崩溃报告；
+- 为尚不存在的部署模式增加配置。
+
+### Acceptance Criteria
+
+- 用户可在 Desktop 查看运行环境、浏览器、Backend、数据目录、端口冲突和 crawler runtime 状态；
+- 设置重启后按定义恢复，非法目录、端口或代理输入有明确错误；
+- Environment Doctor 可生成经过自动化敏感字段检查的安全诊断报告。
+
+## 11. Phase 12 — Production Packaging
+
+### Goal
+
+将当前依赖仓库 `.venv` 和相邻 `MediaCrawler-main` 的开发版链路变成可安装的 Windows 本地桌面产品；最终用户不需要 Python、uv、Node、npm、Rust、Cargo 或 Visual Studio Build Tools。
+
+### Scope
+
+- 将 Python Backend 打成 self-contained sidecar；当前首选 PyInstaller，但以真实验证结果为准，不锁死 freezer；
+- 将已审计的 MediaCrawler Python code、runtime dependencies、platform configs 和 `XHS_BROWSER_001` 纳入构建输入，用户无需另行下载上游仓库；
+- Tauri 负责 Desktop executable、sidecar 生命周期、bundle resources、应用元数据和 Windows installer；
+- 优先复用系统 Chrome / Edge，不默认捆绑体积巨大的 Playwright Chromium；
+- 移除 `E:\crawl`、`.venv` 和 sibling repository 等开发绝对路径假设，统一使用 bundle resource resolution；
+- 将 `app.db`、tasks、logs、exports 和 browser profiles 放到符合 Windows/Tauri 规范的用户数据目录，目标为 `%LOCALAPPDATA%\MediaCrawler Desktop\` 或等价路径，禁止写入 Program Files；
+- 验证安装、启动、升级和卸载；卸载默认不误删用户采集数据，具体保留策略在本阶段确定；
+- 构建前校验 `XHS_BROWSER_001` 文件哈希，阻止打包未经审计的 upstream。
+
+### Architecture
+
+`Tauri Desktop → bundled backend sidecar → bundled audited MediaCrawler runtime → system Chrome/Edge → local user-data SQLite/files`。Tauri 解析 sidecar 和资源位置、传递会话令牌并保持现有正常关闭/强制清理边界；构建流水线固定上游输入和哈希。所有组件继续只在本机运行。
+
+### Non-goals
+
+- 云部署、Docker server、Render、Cloudflare server、PostgreSQL 或远程 worker；
+- 默认捆绑 Playwright Chromium；
+- 在 Packaging 阶段引入新的产品大功能。
+
+### Acceptance Criteria
+
+- 在没有开发工具链的 Windows 环境完成安装和首次启动，Backend 自动 readiness，SQLite 与用户数据目录正常；
+- XHS 与 Bilibili Task、Account Center 和 Result Center 可运行，关闭后 Desktop/backend/crawler/owned browser 无残留且端口释放；
+- 安装、升级、卸载及用户数据保留策略通过验证；bundle 不含开发绝对路径或未审计 upstream。
+
+## 12. Phase 13 — Release Gate
+
+### Goal
+
+执行 V1 Release Qualification；本阶段以接近干净的 Windows 10/11 x64 环境验证成品，不新增大功能。
+
+### Scope
+
+- Install Gate：installer、安装、快捷方式、首次启动、Backend readiness 和数据目录初始化；
+- Functional Gate：小规模 XHS Search、Bilibili Search，以及 Task create、Queue、Stop、Result Center、搜索、分页和导出；
+- Login Gate：XHS QR、Bilibili QR/session、Account Center 和登录重启恢复；
+- Recovery Gate：正常关闭、Backend crash、Desktop crash、机器重启后的 task recovery、SQLite history 和 result index；
+- Process Gate：Desktop/backend/crawler/owned browser 清零、无关浏览器不受影响、端口释放；
+- Security Gate：Cookie、API token、session credential、proxy password 和平台敏感 URL 参数不进入普通日志、`task.json`、SQLite 公共配置、API response 或定义禁止的 export；
+- Data Gate：目录权限、数据库迁移、result attribution、partial results、export 和卸载行为；
+- Phase 13 实施时生成 `docs/RELEASE_CHECKLIST.md` 并保存逐项证据；若届时已有版本/更新设计则验证，否则只记录为 post-V1，不擅自实现自动更新。
+
+### Architecture
+
+以已安装产物和重复可执行的 release checklist 为验收对象；测试环境不安装 Python、uv、Node 或 Rust，只允许 Windows 正常组件和系统 Chrome/Edge。发现缺陷返回所属阶段修复，Release Gate 本身不建立第二套运行架构。
+
+### Non-goals
+
+- 新增产品大功能、完整自动更新系统或 Phase 14+ 路线；
+- 云服务、云数据库、远程 Backend、AI 分析、团队账号或收费系统。
+
+### Acceptance Criteria
+
+- clean Windows install、真实双平台 smoke、登录、恢复、进程清理、安全与结果持久化全部 PASS；
+- installer 的安装/升级/卸载和数据保留行为有明确证据；
+- 仅当全部 Release Gate 通过时标记 `V1 RELEASE READY`；Phase 13 后 V1 complete。
+
+Phase 10–13 延续本地架构：`Windows Desktop → Local FastAPI → Local SQLite → Local MediaCrawler`。不需要云基础设施、服务器部署、云数据库或远程 Backend。
+
+## 13. 设计变更规则
 
 实现与本文不一致时，不静默偏离：在同一变更中更新本文件，并在 `HANDOFF.md` 记录当前阶段和未决事项。未进入当前阶段的目录和抽象不提前创建。

@@ -10,9 +10,13 @@
 WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
 PHASE_8_PRODUCT_COMMIT: b7a7f32 feat: add task result center
+PHASE_9_PRODUCT_COMMIT: 047fb52 feat: add multi-platform crawler support
 CURRENT_PHASE: Phase 9 COMPLETE
-NEXT_PHASE: UNDEFINED — wait for explicit instruction
+NEXT_PHASE: Phase 10 — Account Center / Login Management
 PHASE_9_STARTED: YES — COMPLETE
+PHASE_10_STARTED: NO
+ROADMAP: Phase 10 Account Center → Phase 11 Settings / Diagnostics → Phase 12 Production Packaging → Phase 13 Release Gate
+NO_CLOUD_DEPLOYMENT_REQUIRED: YES
 PLATFORMS: xhs, bili
 REAL_VERIFIED: xhs Search regression; bili Search / QR / FIFO / Stop / Result Center / export
 CAPABILITY_REGISTRY: backend/platforms.py; authenticated GET /api/platforms
@@ -24,8 +28,8 @@ UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新
 
 1. 完整读取本文件和 `SDD.md`；结果实现细节再读 `docs/RESULT_CENTER.md`；
 2. 执行 `git status`、`git branch --show-current`、`git log -5 --oneline`，保护已有修改；
-3. 不重做 Phase 0–8，不把上游运行输出误判为产品源码；
-4. 不重做 Phase 9，不自行发明后续阶段；第三个平台只有在获得明确指令并能完成同等真实闭环时再加入；
+3. 不重做 Phase 0–9，不把上游运行输出误判为产品源码；
+4. Phase 10 是正式下一阶段但尚未开始；只有用户明确要求后才实施，不提前创建 Account、Settings 或 Packaging 代码；
 5. 合适的阶段节点更新本文件；每次交付前运行与改动匹配的测试，并记录真实结果；
 6. 不在代码、文档、日志或回复中暴露 Cookie、token、真实采集内容或浏览器 Profile 数据。
 
@@ -70,7 +74,16 @@ Phase 9 最终基线：Python `63 passed`，Desktop `19 passed` + build，Rust `
 
 ## 下一步（只做这一项）
 
-SDD 未定义 Phase 9 之后的阶段。停止开发，等待明确指令；不要自行开始 Packaging、Installer 或第三个平台。
+Phase 10 — Account Center / Login Management。当前只完成路线定义，Phase 10 尚未开始；下一次接手必须先确认用户要求，再读取相关实现。
+
+## 已批准路线
+
+- Phase 10 — Account Center / Login Management：本地平台 session 状态、QR 登录/重新登录/验证、Task session 复用和安全凭据边界；不是 Desktop 用户账号系统。
+- Phase 11 — Settings / Diagnostics：General、Browser、Data、Proxy、Advanced 本地设置和脱敏 Environment Doctor。
+- Phase 12 — Production Packaging：self-contained Backend sidecar、审计后的 MediaCrawler runtime、Tauri Windows installer 和用户数据目录迁移。
+- Phase 13 — Release Gate：在接近干净的 Windows 10/11 x64 环境验证安装、双平台功能、登录、恢复、进程、安全和数据后，才可标记 V1 ready。
+
+以上阶段继续使用 `Windows Desktop → Local FastAPI → Local SQLite → Local MediaCrawler`；No cloud deployment required，不部署服务器、云数据库或远程 Backend。Phase 13 后 V1 complete，不自行规划 Phase 14+。
 
 ## 关键文件
 
@@ -182,6 +195,7 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-08-23：只更新 `SDD.md` 与 `HANDOFF.md`，正式定义 Phase 10–13；`git diff --check` 与 Markdown 人工审阅 PASS。未修改/测试产品代码，未运行真实平台，未新增依赖。
 - 2026-08-23：Phase 9 `uv run python -m compileall -q backend tests` PASS；`uv run pytest -q` 63 passed（1 个既有 Starlette 弃用警告）；`npm test -- --run` 19 passed；`npm run build` PASS（既有约 1.17 MB chunk 警告）；`cargo check` PASS；`cargo test` 2 passed（既有 Windows linker 信息）。
 - 2026-08-23：真实 Tauri Bilibili Search A/B 均 COMPLETED / exit 0；请求最小 20，实际新增分别为 19 / 18，JSONL 记录区间 `0+19` / `19+18` 严格不重叠，解析错误 0；QR 稳定标记、结果重启发现、19 行预览、脱敏导出及平台筛选 PASS。
 - 2026-08-23：真实 Bilibili 单进程 FIFO / Stop：运行任务取消后排队任务自动推进并 COMPLETED / exit 0；crawler/owned browser 无残留，未影响原有 7 个 Edge PID。
@@ -449,7 +463,7 @@ DEPENDENCIES ADDED:
 none
 
 NEXT:
-UNDEFINED — SDD has no post-Phase-9 phase; wait for explicit instruction
+Phase 10 — Account Center / Login Management
 ```
 
 ## 未决事项
