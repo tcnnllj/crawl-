@@ -3,7 +3,7 @@ use std::{
     collections::VecDeque,
     io::{BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
@@ -47,7 +47,17 @@ struct BackendState {
 #[derive(Clone)]
 struct BackendRuntime {
     inner: Arc<Mutex<BackendState>>,
-    product_root: PathBuf,
+    launch: BackendLaunch,
+}
+
+#[derive(Clone)]
+struct BackendLaunch {
+    executable: PathBuf,
+    arguments: Vec<String>,
+    working_directory: PathBuf,
+    environment: Vec<(String, String)>,
+    engine_root: PathBuf,
+    packaged: bool,
 }
 
 #[derive(Serialize)]
@@ -60,12 +70,83 @@ struct BackendSnapshot {
 }
 
 impl BackendRuntime {
-    fn new() -> Result<Self, String> {
-        let product_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(|path| path.parent())
-            .ok_or("无法解析产品目录。")?
-            .to_path_buf();
+    fn new(app: &tauri::App) -> Result<Self, String> {
+        let app_root = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|error| format!("无法解析用户数据目录：{error}"))?;
+        let data_root = app_root.join("data");
+        prepare_data_layout(&data_root)?;
+
+        let launch = if cfg!(debug_assertions) {
+            let product_root = find_development_root().ok_or("无法解析开发产品目录。")?;
+            let engine_root = product_root
+                .parent()
+                .ok_or("无法解析开发爬虫目录。")?
+                .join("MediaCrawler-main");
+            BackendLaunch {
+                executable: product_root.join(".venv").join(if cfg!(windows) {
+                    "Scripts/python.exe"
+                } else {
+                    "bin/python"
+                }),
+                arguments: vec!["-m".into(), "backend.api".into()],
+                working_directory: product_root,
+                environment: vec![
+                    (
+                        "MEDIACRAWLER_DATA_ROOT".into(),
+                        data_root.display().to_string(),
+                    ),
+                    (
+                        "MEDIACRAWLER_ENGINE_ROOT".into(),
+                        engine_root.display().to_string(),
+                    ),
+                ],
+                engine_root,
+                packaged: false,
+            }
+        } else {
+            let resource_root = app
+                .path()
+                .resource_dir()
+                .map_err(|error| format!("无法解析应用资源目录：{error}"))?;
+            let engine_root = resource_root.join("engine");
+            let executable = resource_root.join(if cfg!(windows) {
+                "backend.exe"
+            } else {
+                "backend"
+            });
+            BackendLaunch {
+                executable: executable.clone(),
+                arguments: Vec::new(),
+                working_directory: resource_root,
+                environment: vec![
+                    ("MEDIACRAWLER_RUNTIME_MODE".into(), "packaged".into()),
+                    (
+                        "MEDIACRAWLER_DATA_ROOT".into(),
+                        data_root.display().to_string(),
+                    ),
+                    (
+                        "MEDIACRAWLER_RESULTS_ROOT".into(),
+                        data_root.join("results").display().to_string(),
+                    ),
+                    (
+                        "MEDIACRAWLER_CRAWLER_WORK_ROOT".into(),
+                        data_root.join("browser_profiles").display().to_string(),
+                    ),
+                    (
+                        "MEDIACRAWLER_ENGINE_ROOT".into(),
+                        engine_root.display().to_string(),
+                    ),
+                    (
+                        "MEDIACRAWLER_CRAWLER_EXECUTABLE".into(),
+                        executable.display().to_string(),
+                    ),
+                ],
+                engine_root,
+                packaged: true,
+            }
+        };
         Ok(Self {
             inner: Arc::new(Mutex::new(BackendState {
                 child: None,
@@ -74,7 +155,7 @@ impl BackendRuntime {
                 diagnostics: VecDeque::with_capacity(MAX_DIAGNOSTICS),
                 shutting_down: false,
             })),
-            product_root,
+            launch,
         })
     }
 
@@ -92,16 +173,16 @@ impl BackendRuntime {
             return Err("端口 8765 已被占用。".into());
         }
 
-        let python = self.product_root.join(".venv").join(if cfg!(windows) {
-            "Scripts/python.exe"
+        let engine_marker = self.launch.engine_root.join(if self.launch.packaged {
+            "runtime-manifest.json"
         } else {
-            "bin/python"
+            "main.py"
         });
-        if !python.is_file() {
+        if !self.launch.executable.is_file() || !engine_marker.is_file() {
             let mut state = self.inner.lock().expect("backend state poisoned");
             state.status = BackendStatus::Error;
-            append_diagnostic(&mut state, "未找到产品 Python 环境。".into());
-            return Err("未找到产品 Python 环境。".into());
+            append_diagnostic(&mut state, "本地服务或爬虫资源缺失。".into());
+            return Err("本地服务或爬虫资源缺失。".into());
         }
         let token = self
             .inner
@@ -109,10 +190,10 @@ impl BackendRuntime {
             .expect("backend state poisoned")
             .token
             .clone();
-        let mut command = Command::new(python);
+        let mut command = Command::new(&self.launch.executable);
         command
-            .args(["-m", "backend.api"])
-            .current_dir(&self.product_root)
+            .args(&self.launch.arguments)
+            .current_dir(&self.launch.working_directory)
             .env("MEDIACRAWLER_API_HOST", HOST)
             .env("MEDIACRAWLER_API_PORT", PORT.to_string())
             .env("MEDIACRAWLER_API_TOKEN", &token)
@@ -121,6 +202,9 @@ impl BackendRuntime {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        for (key, value) in &self.launch.environment {
+            command.env(key, value);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -358,6 +442,38 @@ fn session_token() -> Result<String, String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+fn prepare_data_layout(data_root: &Path) -> Result<(), String> {
+    for directory in [
+        data_root.to_path_buf(),
+        data_root.join("tasks"),
+        data_root.join("exports"),
+        data_root.join("logs"),
+        data_root.join("browser_profiles"),
+        data_root.join("results"),
+    ] {
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| format!("无法创建用户数据目录 {}：{error}", directory.display()))?;
+    }
+    Ok(())
+}
+
+fn find_development_root() -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os("MEDIACRAWLER_DEV_ROOT").map(PathBuf::from) {
+        return root.join("backend/api.py").is_file().then_some(root);
+    }
+    let current = std::env::current_dir().ok()?;
+    for ancestor in current.ancestors() {
+        if ancestor.join("backend/api.py").is_file() {
+            return Some(ancestor.to_path_buf());
+        }
+        let candidate = ancestor.join("MediaCrawler-Desktop");
+        if candidate.join("backend/api.py").is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 #[tauri::command]
 fn backend_status(runtime: tauri::State<'_, BackendRuntime>) -> BackendSnapshot {
     runtime.snapshot()
@@ -372,7 +488,7 @@ fn restart_backend(runtime: tauri::State<'_, BackendRuntime>) -> Result<(), Stri
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let runtime = BackendRuntime::new()?;
+            let runtime = BackendRuntime::new(app)?;
             let _ = runtime.start();
             app.manage(runtime);
             Ok(())
@@ -399,7 +515,9 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{append_diagnostic, session_token, BackendState, BackendStatus};
+    use super::{
+        append_diagnostic, prepare_data_layout, session_token, BackendState, BackendStatus,
+    };
     use std::collections::VecDeque;
 
     #[test]
@@ -422,5 +540,22 @@ mod tests {
         };
         append_diagnostic(&mut state, "Authorization: session-secret".into());
         assert_eq!(state.diagnostics.pop_front().unwrap(), "Authorization: ***");
+    }
+
+    #[test]
+    fn data_layout_is_upgrade_safe() {
+        let root =
+            std::env::temp_dir().join(format!("mediacrawler-layout-{}", session_token().unwrap()));
+        prepare_data_layout(&root).unwrap();
+        std::fs::write(root.join("tasks/keep.txt"), "keep").unwrap();
+        prepare_data_layout(&root).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("tasks/keep.txt")).unwrap(),
+            "keep"
+        );
+        for directory in ["exports", "logs", "browser_profiles", "results"] {
+            assert!(root.join(directory).is_dir());
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

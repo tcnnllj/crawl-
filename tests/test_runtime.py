@@ -109,6 +109,39 @@ def test_runtime_resolution_working_directory_and_shell_safety(monkeypatch, tmp_
         resolver.resolve()
 
 
+def test_packaged_runtime_uses_sidecar_and_writable_roots(monkeypatch, tmp_path):
+    engine_root = tmp_path / "resources" / "engine"
+    (engine_root / "libs").mkdir(parents=True)
+    (engine_root / "runtime-manifest.json").write_text("{}", encoding="utf-8")
+    for name in ("douyin.js", "stealth.min.js", "zhihu.js"):
+        (engine_root / "libs" / name).write_text(f"// {name}", encoding="utf-8")
+    launcher = tmp_path / "backend.exe"
+    launcher.write_bytes(b"prototype")
+    data_root = tmp_path / "local" / "data"
+    monkeypatch.setenv("MEDIACRAWLER_RUNTIME_MODE", "packaged")
+    monkeypatch.setenv("MEDIACRAWLER_ENGINE_ROOT", str(engine_root))
+    monkeypatch.setenv("MEDIACRAWLER_DATA_ROOT", str(data_root))
+    monkeypatch.setenv("MEDIACRAWLER_CRAWLER_EXECUTABLE", str(launcher))
+
+    resolver = RuntimeResolver(tmp_path)
+    runtime = resolver.resolve()
+    process_spec = CrawlerGateway(ProcessManager(), resolver)._spec(
+        build_command(CrawlerRequest(platform="xhs", crawlerType="search", input="packaged"))
+    )
+
+    assert runtime.packaged
+    assert runtime.result_root == data_root / "results"
+    assert runtime.browser_data_root == data_root / "browser_profiles" / "browser_data"
+    assert process_spec.cwd == data_root / "browser_profiles"
+    assert process_spec.argv[:2] == [str(launcher), "crawler"]
+    assert process_spec.argv[process_spec.argv.index("--save_data_path") + 1] == str(
+        data_root / "results"
+    )
+    assert (process_spec.cwd / "libs" / "stealth.min.js").read_text(
+        encoding="utf-8"
+    ) == "// stealth.min.js"
+
+
 def test_start_failure_is_stable(tmp_path):
     async def scenario():
         with pytest.raises(ProcessStartError, match="working directory not found"):

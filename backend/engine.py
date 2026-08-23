@@ -50,8 +50,19 @@ class CrawlerGateway:
     def _spec(self, argv: list[str], log_sink: Callable[[LogLine], None] | None = None) -> ProcessSpec:
         runtime = self.resolver.resolve()
         argv = argv.copy()
-        argv[0] = runtime.launcher
-        return ProcessSpec(argv=argv, cwd=runtime.engine_root, env=runtime.env, log_sink=log_sink)
+        if runtime.packaged:
+            libs_target = runtime.work_root / "libs"
+            libs_target.mkdir(parents=True, exist_ok=True)
+            for source in runtime.stealth_script.parent.iterdir():
+                if source.is_file():
+                    shutil.copy2(source, libs_target / source.name)
+            runtime.result_root.mkdir(parents=True, exist_ok=True)
+            argv = [runtime.launcher, "crawler", *argv[4:], "--save_data_path", str(runtime.result_root)]
+            cwd = runtime.work_root
+        else:
+            argv[0] = runtime.launcher
+            cwd = runtime.engine_root
+        return ProcessSpec(argv=argv, cwd=cwd, env=runtime.env, log_sink=log_sink)
 
     async def start(
         self, config: CrawlerRequest, log_sink: Callable[[LogLine], None] | None = None
@@ -69,7 +80,7 @@ class CrawlerGateway:
     def clear_account_profile(self, platform: str) -> bool:
         runtime = self.resolver.resolve()
         adapter = get_platform_adapter(platform)
-        browser_data = (runtime.engine_root / "browser_data").resolve()
+        browser_data = runtime.browser_data_root.resolve()
         profile = (browser_data / adapter.managed_profile).resolve()
         if profile.parent != browser_data or profile.name != adapter.managed_profile:
             raise RuntimeError("unsafe account profile path")

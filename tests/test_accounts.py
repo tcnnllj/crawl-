@@ -137,7 +137,17 @@ def test_managed_profile_cleanup_is_exact_and_refuses_in_use(monkeypatch, tmp_pa
 
     class Resolver:
         def resolve(self):
-            return RuntimeSpec(engine_root, "uv", {})
+            return RuntimeSpec(
+                engine_root=engine_root,
+                launcher="uv",
+                env={},
+                packaged=False,
+                data_root=tmp_path,
+                result_root=engine_root / "data",
+                work_root=engine_root,
+                browser_data_root=engine_root / "browser_data",
+                stealth_script=engine_root / "libs" / "stealth.min.js",
+            )
 
     gateway = CrawlerGateway(None, Resolver())
     monkeypatch.setattr("backend.engine._profile_in_use", lambda _: False)

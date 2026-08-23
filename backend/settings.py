@@ -222,7 +222,7 @@ class SettingsService:
         profiles = self._profiles()
         data_root = Path(settings.data.data_directory)
         try:
-            results_directory = str(self.resolver.resolve().engine_root / "data")
+            results_directory = str(self.resolver.resolve().result_root)
         except Exception:
             results_directory = "Unavailable"
         response = settings.model_dump(by_alias=True)
@@ -269,14 +269,46 @@ class SettingsService:
         )
         try:
             runtime = self.resolver.resolve()
-            add("engine", "MediaCrawler engine", "ok", "ENGINE_OK", str(runtime.engine_root))
-            add("runtime", "Python/backend runtime", "ok", "RUNTIME_OK", f"Python {sys.version.split()[0]}; launcher available")
+            engine_message = (
+                f"Engine resource available: {runtime.engine_root}"
+                if runtime.packaged
+                else str(runtime.engine_root)
+            )
+            runtime_message = (
+                "Bundled crawler runtime available."
+                if runtime.packaged
+                else f"Python {sys.version.split()[0]}; launcher available"
+            )
+            add("engine", "MediaCrawler engine", "ok", "ENGINE_OK", engine_message)
+            add("runtime", "Python/backend runtime", "ok", "RUNTIME_OK", runtime_message)
         except Exception as exc:
             add("engine", "MediaCrawler engine", "error", "ENGINE_UNAVAILABLE", str(exc))
-            add("runtime", "Python/backend runtime", "error", "RUNTIME_UNAVAILABLE", f"Python {sys.version.split()[0]}; crawler launcher unavailable")
-        development = (Path(__file__).resolve().parents[1] / "desktop" / "src-tauri").is_dir()
+            runtime_message = (
+                "Bundled crawler runtime unavailable"
+                if self.resolver.packaged
+                else f"Python {sys.version.split()[0]}; crawler launcher unavailable"
+            )
+            add("runtime", "Python/backend runtime", "error", "RUNTIME_UNAVAILABLE", runtime_message)
+        development = not self.resolver.packaged
         add("development", "Development state", "ok", "DEVELOPMENT" if development else "PACKAGED", "Source development tree" if development else "Packaged runtime")
-        add("sidecar", "Packaged sidecar", "warning" if development else "ok", "SIDECAR_PLACEHOLDER" if development else "SIDECAR_READY", "Not used in development mode." if development else "Packaged runtime owns the backend.")
+        sidecar_ready = (
+            not development
+            and bool(getattr(sys, "frozen", False))
+            and Path(sys.executable).is_file()
+        )
+        add(
+            "sidecar",
+            "Packaged sidecar",
+            "warning" if development else ("ok" if sidecar_ready else "error"),
+            "SIDECAR_PLACEHOLDER" if development else ("SIDECAR_READY" if sidecar_ready else "SIDECAR_UNAVAILABLE"),
+            "Not used in development mode."
+            if development
+            else (
+                "Backend sidecar installed."
+                if sidecar_ready
+                else "Packaged sidecar executable is unavailable."
+            ),
+        )
         add("port", "Backend port", "ok", "PORT_OWNED", f"127.0.0.1:{self.backend_port} is owned by the responding backend.")
         active = self.task_service.scheduler.active_task_id
         account_busy = bool(getattr(self.accounts, "is_busy", False))
@@ -313,7 +345,7 @@ class SettingsService:
 
     def _profiles(self) -> list[dict]:
         try:
-            browser_data = self.resolver.resolve().engine_root / "browser_data"
+            browser_data = self.resolver.resolve().browser_data_root
         except Exception:
             browser_data = None
         return [

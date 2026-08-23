@@ -1,11 +1,13 @@
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import time
 from pathlib import Path
 
 import httpx
+import psutil
 import pytest
 from websockets.sync.client import connect
 
@@ -57,20 +59,39 @@ def test_backend_sidecar_health_auth_websocket_and_shutdown(tmp_path):
             raise AssertionError("sidecar did not become ready")
 
         assert health.json()["service"] == "mediacrawler-desktop"
+        assert (tmp_path / "app.db").is_file()
         assert client.get("/api/tasks").status_code == 401
+        checks = {
+            check["id"]: check
+            for check in client.get("/api/diagnostics", headers=AUTH).json()["checks"]
+        }
+        assert checks["development"]["code"] == "PACKAGED"
+        assert checks["sidecar"]["code"] == "SIDECAR_READY"
+        assert checks["engine"]["code"] == "ENGINE_OK"
+        assert checks["runtime"]["message"] == "Bundled crawler runtime available."
         task = client.post(
             "/api/tasks",
             headers=AUTH,
             json={"platform": "xhs", "crawlerType": "search", "input": "sidecar-smoke"},
         ).json()
+        assert task["id"]
+        with sqlite3.connect(tmp_path / "app.db") as connection:
+            count = connection.execute(
+                "SELECT COUNT(*) FROM crawler_tasks WHERE id=?", (task["id"],)
+            ).fetchone()[0]
+            assert count == 1
         events_url = f"ws://127.0.0.1:8765/api/tasks/{task['id']}/events"
         with connect(events_url, subprotocols=["mediacrawler", TOKEN]) as websocket:
             snapshot = json.loads(websocket.recv(timeout=3))
             assert snapshot["type"] == "TASK_SNAPSHOT"
             assert snapshot["data"]["status"] == "pending"
 
+        owned_children = {
+            child.pid for child in psutil.Process(process.pid).children(recursive=True)
+        }
         assert client.post("/api/shutdown", headers=AUTH).status_code == 202
         assert process.wait(10) == 0
+        assert not any(psutil.pid_exists(pid) for pid in owned_children)
         with socket.socket() as probe:
             assert probe.connect_ex(("127.0.0.1", 8765)) != 0
     finally:

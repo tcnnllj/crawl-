@@ -230,6 +230,7 @@ def create_default_task_service() -> TaskService:
         task_repository,
         resolver.engine_root,
         data_root,
+        result_root=resolver.result_root,
     )
     return TaskService(task_repository, engine, data_root, result_service=result_service)
 

@@ -1,16 +1,47 @@
 [CmdletBinding()]
-param()
+param(
+    [string]$EngineRoot = "",
+    [string]$TargetTriple = "x86_64-pc-windows-msvc"
+)
 
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+$engineRoot = if ($EngineRoot) {
+    (Resolve-Path -LiteralPath $EngineRoot).Path
+} else {
+    (Resolve-Path -LiteralPath (Join-Path $repoRoot "..\MediaCrawler-main")).Path
+}
+$engineSitePackages = Join-Path $engineRoot ".venv\Lib\site-packages"
 $workRoot = Join-Path $repoRoot "build\pyinstaller"
 $distRoot = Join-Path $repoRoot "dist"
 $entry = Join-Path $repoRoot "scripts\backend_sidecar.py"
 $executable = Join-Path $distRoot "backend\backend.exe"
+$tauriBinary = Join-Path $repoRoot "desktop\src-tauri\binaries\backend-$TargetTriple.exe"
+
+if (-not (Test-Path -LiteralPath $engineSitePackages -PathType Container)) {
+    throw "MediaCrawler dependency environment not found: $engineSitePackages"
+}
+
+$approvedHashes = [ordered]@{
+    "cmd_arg\arg.py" = "5FF0F357CF6A05DD26DA8683290EFE7489C16972B27F8B3F0B9872C436E434BB"
+    "tools\cdp_browser.py" = "7281DF1EEDC60E1E59A69B7C1A27EFB47A12BAF921B9CEF6C72531240FA138E1"
+    "media_platform\xhs\core.py" = "899385C34CE5C302F3494C3CFB0240CC9B44937746190202B797C00D293A8B0E"
+    "tests\test_api_limits.py" = "67F06187C839F25B6E92D720540E144BA23AC84D08A9DF26DE761242D3D4A78B"
+    "tests\test_cdp_browser.py" = "440EC0F127B09115E6289EB71DAB5F5668BBC92334928155416720A58EA97E00"
+    "tests\test_xhs_core_access_error.py" = "8B5F7D9CC07D9A9FFEBCF45EBC9285E4A82A45E45843F3AC30D8B8D3ACBF0671"
+}
+foreach ($relativePath in $approvedHashes.Keys) {
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $engineRoot $relativePath)).Hash
+    if ($actual -ne $approvedHashes[$relativePath]) {
+        throw "Unapproved MediaCrawler source state: $relativePath"
+    }
+}
 
 New-Item -ItemType Directory -Force -Path $workRoot | Out-Null
 
 Push-Location $repoRoot
+$previousBytecodeSetting = $env:PYTHONDONTWRITEBYTECODE
+$env:PYTHONDONTWRITEBYTECODE = "1"
 try {
     & uv run --frozen python -m PyInstaller `
         --noconfirm `
@@ -23,16 +54,54 @@ try {
         --workpath $workRoot `
         --specpath $workRoot `
         --paths $repoRoot `
+        --paths $engineRoot `
+        --paths $engineSitePackages `
+        --hidden-import main `
+        --collect-all playwright `
         $entry
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller build failed with exit code $LASTEXITCODE."
     }
 } finally {
+    $env:PYTHONDONTWRITEBYTECODE = $previousBytecodeSetting
     Pop-Location
 }
 
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw "Backend executable was not created: $executable"
 }
+
+$sourceFiles = Get-ChildItem -LiteralPath $engineRoot -Recurse -File | Sort-Object FullName
+$treeHasher = [System.Security.Cryptography.SHA256]::Create()
+foreach ($file in $sourceFiles) {
+    $relativePath = $file.FullName.Substring($engineRoot.Length + 1).Replace('\', '/')
+    $fileHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+    $line = [System.Text.Encoding]::UTF8.GetBytes("$relativePath`0$fileHash`n")
+    [void]$treeHasher.TransformBlock($line, 0, $line.Length, $line, 0)
+}
+[void]$treeHasher.TransformFinalBlock([byte[]]::new(0), 0, 0)
+$treeHash = ([BitConverter]::ToString($treeHasher.Hash)).Replace("-", "").ToLowerInvariant()
+$manifest = [ordered]@{
+    schemaVersion = 1
+    source = "MediaCrawler-main"
+    sourceFileCount = $sourceFiles.Count
+    sourceTreeSha256 = $treeHash
+    platformConfiguration = "embedded in backend sidecar"
+    approvedPatch = "XHS_BROWSER_001"
+}
+
+$engineStages = @(
+    (Join-Path $distRoot "backend\engine"),
+    (Join-Path $repoRoot "build\packaging\engine")
+)
+foreach ($stage in $engineStages) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $stage "libs") | Out-Null
+    Copy-Item -LiteralPath (Join-Path $engineRoot "LICENSE") -Destination (Join-Path $stage "LICENSE") -Force
+    Get-ChildItem -LiteralPath (Join-Path $engineRoot "libs") -File | Copy-Item -Destination (Join-Path $stage "libs") -Force
+    $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage "runtime-manifest.json") -Encoding utf8
+}
+
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tauriBinary) | Out-Null
+Copy-Item -LiteralPath $executable -Destination $tauriBinary -Force
 
 Write-Output $executable

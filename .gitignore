@@ -4,6 +4,7 @@ __pycache__/
 node_modules/
 dist/
 build/
+desktop/src-tauri/binaries/*.exe
 .env
 data/
 *.log

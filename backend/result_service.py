@@ -45,11 +45,13 @@ class ResultService:
         engine_root: Path,
         data_root: Path,
         folder_opener: Callable[[Path], None] | None = None,
+        result_root: Path | None = None,
     ):
         self.repository = repository
         self.task_repository = task_repository
         self.engine_root = Path(engine_root).resolve()
         self.data_root = Path(data_root).resolve()
+        self.result_root = Path(result_root or self.engine_root / "data").resolve()
         self.data_roots = {self.data_root}
         self._captures: dict[str, dict[Path, _FileState] | Exception] = {}
         self._folder_opener = folder_opener or self._default_folder_opener
@@ -118,7 +120,7 @@ class ResultService:
         if save_format not in self.SUPPORTED_FORMATS:
             return {}
         adapter = get_platform_adapter(task.platform)
-        root = self.engine_root / "data" / adapter.result_directory(save_format)
+        root = self.result_root / adapter.result_directory(save_format)
         if not root.is_dir():
             return {}
         pattern = (
@@ -304,7 +306,7 @@ class ResultService:
         if not result.files:
             raise ResultFileMissingError("task has no result files")
         directory = result.files[0].path.parent.resolve()
-        allowed = (self.engine_root / "data").resolve()
+        allowed = self.result_root
         if not directory.is_relative_to(allowed):
             raise ResultFileMissingError("result folder is outside the engine data directory")
         self._folder_opener(directory)

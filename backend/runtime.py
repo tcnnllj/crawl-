@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+import sys
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -28,6 +29,12 @@ class RuntimeSpec:
     engine_root: Path
     launcher: str
     env: Mapping[str, str]
+    packaged: bool
+    data_root: Path
+    result_root: Path
+    work_root: Path
+    browser_data_root: Path
+    stealth_script: Path
 
 
 class RuntimeResolver:
@@ -40,13 +47,48 @@ class RuntimeResolver:
             os.environ.get("MEDIACRAWLER_ENGINE_ROOT", self.product_root.parent / "MediaCrawler-main")
         ).resolve()
 
+    @property
+    def packaged(self) -> bool:
+        return os.environ.get("MEDIACRAWLER_RUNTIME_MODE") == "packaged"
+
+    @property
+    def data_root(self) -> Path:
+        return Path(os.environ.get("MEDIACRAWLER_DATA_ROOT", self.product_root / "data")).resolve()
+
+    @property
+    def result_root(self) -> Path:
+        default = self.data_root / "results" if self.packaged else self.engine_root / "data"
+        return Path(os.environ.get("MEDIACRAWLER_RESULTS_ROOT", default)).resolve()
+
+    @property
+    def work_root(self) -> Path:
+        default = self.data_root / "browser_profiles" if self.packaged else self.engine_root
+        return Path(os.environ.get("MEDIACRAWLER_CRAWLER_WORK_ROOT", default)).resolve()
+
     def resolve(self) -> RuntimeSpec:
         engine_root = self.engine_root
-        if not engine_root.is_dir() or not (engine_root / "main.py").is_file():
+        engine_marker = "runtime-manifest.json" if self.packaged else "main.py"
+        if not engine_root.is_dir() or not (engine_root / engine_marker).is_file():
             raise RuntimeResolutionError(f"MediaCrawler engine not found: {engine_root}")
-        launcher = shutil.which("uv")
-        if not launcher:
-            raise RuntimeResolutionError("uv launcher not found in PATH")
+        if self.packaged:
+            launcher = os.environ.get("MEDIACRAWLER_CRAWLER_EXECUTABLE", sys.executable)
+            if not Path(launcher).is_file():
+                raise RuntimeResolutionError(f"bundled crawler launcher not found: {launcher}")
+        else:
+            launcher = shutil.which("uv")
+            if not launcher:
+                raise RuntimeResolutionError("uv launcher not found in PATH")
+        libs_root = engine_root / "libs"
+        missing_resources = [
+            name
+            for name in ("douyin.js", "stealth.min.js", "zhihu.js")
+            if not (libs_root / name).is_file()
+        ]
+        if missing_resources:
+            raise RuntimeResolutionError(f"MediaCrawler resources not found: {', '.join(missing_resources)}")
+        data_root = self.data_root
+        result_root = self.result_root
+        work_root = self.work_root
         return RuntimeSpec(
             engine_root=engine_root,
             launcher=launcher,
@@ -56,6 +98,12 @@ class RuntimeResolver:
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "PYTHONUNBUFFERED": "1",
             },
+            packaged=self.packaged,
+            data_root=data_root,
+            result_root=result_root,
+            work_root=work_root,
+            browser_data_root=work_root / "browser_data",
+            stealth_script=libs_root / "stealth.min.js",
         )
 
 
