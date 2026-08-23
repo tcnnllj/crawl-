@@ -174,7 +174,7 @@ Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册
 8. 加入 Result Center 和任务结果归属；平台扩展在结果闭环稳定后进行。
 9. 建立平台能力注册表与适配边界，并以 Bilibili 真实闭环验证 Task、Scheduler、API、Desktop 和 Result Center 的平台无关性（已完成）。
 10. 建立本地 Account Center 与平台 session 管理（已完成）。
-11. 提供本地 Settings 与脱敏 Environment Doctor（尚未开始）。
+11. 提供本地 Settings 与脱敏 Environment Doctor（已完成）。
 12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（尚未开始）。
 13. 在接近干净的 Windows 10/11 环境通过 Release Gate 后标记 V1 ready（尚未开始）。
 
