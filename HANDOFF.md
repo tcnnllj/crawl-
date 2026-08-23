@@ -10,7 +10,7 @@
 
 ## 当前真实状态
 
-- `CURRENT_PHASE: Phase 7 COMPLETE`；真实 XHS Search、Detail、Creator、Comments、QR、FIFO、Stop 和 managed/existing 浏览器所有权验收通过；
+- `CURRENT_PHASE: Phase 8 COMPLETE`；Result Center、任务增量归属、SQLite v2、预览/搜索/导出及真实 XHS Search + Comments A/B 验收通过；
 - 产品仓库已实现 Phase 1 CLI Contract：`backend/contract.py` 提供 `CrawlerRequest`、确定性命令构建和 Cookie 脱敏；
 - `tests/test_contract.py` 覆盖 search/detail/creator、布尔值、数量边界、组合校验和 Cookie 脱敏；
 - Phase 2 已实现 `ProcessManager`、`CrawlerGateway`、`MediaCrawlerCliEngine`、`RuntimeResolver`、stdout/stderr 独立捕获、有界脱敏日志和 Windows 进程树清理；
@@ -19,8 +19,9 @@
 - Phase 5 已实现 Tauri 2 + React + TypeScript + Vite + Ant Design 桌面骨架、HashRouter、全部主要页面，以及 Mock `TaskApiClient` 任务生命周期；
 - Phase 6 已实现 Rust Backend 子进程生命周期、会话令牌、readiness、真实 `HttpTaskApiClient`、WebSocket 重连、关闭清理和断线重试 UI；
 - Phase 7 已实现 XHS 安全默认表单、QR `WAITING_LOGIN` best-effort 状态、集中错误映射、输出证据、XHS URL/响应 token 脱敏及 Desktop 中文错误 UX；
+- Phase 8 已实现 `TaskResult`、`ResultService`、SQLite 结果索引、JSONL/JSON/CSV 读取、Excel 元数据、脱敏预览/导出和 Desktop Result Center；
 - 上游 `XHS_BROWSER_001` 最小补丁增加 browser mode CLI override、owned/unowned CDP cleanup 和 XHS Search count slicing；默认兼容行为保持不变，未新增依赖；
-- 产品接口：`/api/health`、`/api/tasks`、`/api/tasks/{id}`、`start`、`stop`、`logs`、`events`，以及宿主专用的认证 `shutdown`；
+- 产品接口：任务控制/事件、`/api/results`、任务结果/记录/导出/打开目录，以及宿主专用的认证 `shutdown`；
 - 上游本体自带的 `/api/crawler/*` 仅是只读参考，不属于产品调用链；
 - CLI 的真实参数定义位于 `../MediaCrawler-main/cmd_arg/arg.py`；
 - Tauri 默认使用真实本地 API；普通 Vite 浏览器开发和单元测试默认使用 Mock；
@@ -36,10 +37,12 @@
 - 不可靠的进度只显示计数，不显示伪百分比；
 - 原始日志与用户日志分层，Cookie/凭据必须脱敏；
 - 商业用途受仓库许可证限制，商业化前必须完成授权审查。
+- 原始结果文件继续由上游负责；SQLite v2 只保存任务结果索引和同日文件内的增量记录区间；
+- 所有结果预览和导出在 API/落盘边界脱敏，目录操作只接受仓库已索引的允许路径。
 
 ## 下一步（只做这一项）
 
-Phase 8 — Result Center。先建立任务结果发现、归属和查看闭环；不要顺手扩展新平台。
+Phase 9 — Other Platforms。Phase 8 已完成；开始前必须另行确认首个平台与最小闭环，不要同时铺开全部平台。
 
 ## 关键文件
 
@@ -50,8 +53,11 @@ backend/contract.py                                   产品请求校验、CLI �
 backend/runtime.py                                    异步进程、日志、退出结果与进程树清理
 backend/engine.py                                     Gateway 与单实例 CLI Engine
 backend/task.py                                       任务领域模型与合法状态转换
-backend/task_repository.py                            SQLite schema v1 与任务查询
+backend/task_repository.py                            SQLite schema v2 迁移与任务查询
 backend/task_service.py                               Service、FIFO Scheduler、恢复与日志
+backend/result.py                                     结果领域模型与稳定错误
+backend/result_repository.py                          SQLite 结果索引
+backend/result_service.py                             快照归属、格式读取、预览、导出与目录安全
 backend/xhs_runtime.py                               XHS runtime event parser、输出证据与错误映射
 backend/events.py                                     有界任务事件 broker
 backend/api.py                                        FastAPI composition、HTTP/WS、本地认证
@@ -61,6 +67,7 @@ tests/test_smoke.py                                   真实 CLI help Gateway sm
 tests/test_tasks.py                                   Phase 3 持久化与生命周期测试
 tests/test_xhs_runtime.py                             Phase 7 XHS 状态与错误映射测试
 tests/test_api.py                                     Phase 4 API、认证、事件与 lifespan 测试
+tests/test_results.py                                 Phase 8 归属、格式、迁移、安全与 API 测试
 tests/fixtures/fake_process.py                        可控测试子进程
 docs/PROCESS_RUNTIME.md                               Phase 2 运行时说明
 docs/TASK_RUNTIME.md                                  Phase 3 任务运行时说明
@@ -71,12 +78,13 @@ desktop/src/mockTaskApi.ts                            Phase 5 内存任务客户
 desktop/src/httpTaskApi.ts                            Phase 6 HTTP/WebSocket TaskApiClient
 desktop/src/desktopRuntime.tsx                        Backend 状态、Client 选择和错误/重试 UI
 desktop/src/App.tsx                                   Tauri Desktop AppShell 与路由
-desktop/src/pages.tsx                                 Dashboard、任务与占位页面
+desktop/src/pages.tsx                                 Dashboard、任务、Result Center 与占位页面
 desktop/src-tauri/src/lib.rs                          Tauri Backend launcher、监控与关闭
 tests/test_desktop_integration.py                     真实 Uvicorn 网络与持久化集成测试
 docs/DESKTOP_BACKEND_INTEGRATION.md                   Phase 6 生命周期、安全与 sidecar 接缝
 docs/XHS_VERTICAL_SLICE.md                            Phase 7 能力审计、补丁解析与真实 smoke
 docs/UPSTREAM_PATCHES.md                              上游批准补丁、哈希与重放说明
+docs/RESULT_CENTER.md                                 Phase 8 结果契约、限制与真实 smoke
 pyproject.toml                                        Python 项目与测试配置
 ../MediaCrawler-main/api/main.py                         FastAPI 入口与环境检查（只读）
 ../MediaCrawler-main/api/routers/crawler.py              当前控制 API（只读）
@@ -144,6 +152,10 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-08-23：Phase 8 `uv run python -m compileall -q backend tests` PASS；`uv run pytest -q` 56 passed（1 个既有 Starlette 弃用警告）；`npm test` 18 passed；`npm run build` PASS（既有约 1.17 MB chunk 警告）；`cargo check` PASS；`cargo test` 2 passed（既有 Windows linker 信息）。
+- 2026-08-23：真实 Tauri-owned Backend 连续完成两次 XHS Search + Comments；每次 3 条内容 + 30 条评论，A/B 同日文件记录区间严格不重叠，分页、脱敏预览、JSON/JSONL/CSV 导出、打开目录和 SQLite v2 重启恢复通过。真实 Tauri WebView 进入 Result Center 后可见内容/评论 tabs，内容表为 3 行，raw drawer 脱敏及 UI export PASS。
+- 2026-08-23：Phase 8 未修改上游源码/依赖/测试/文档；只产生真实采集输出和 managed profile 运行状态。正常 Desktop 关闭后 Desktop/backend/crawler 与 8765/1420/9222/9223 全部释放，原有 7 个 Chrome/Edge PID 未变化。
+- 2026-08-23：真实关闭复验发现并修复 Rust 对后续 `CloseRequested` 无条件拦截的根因；修复后正常关闭 PASS。
 - 2026-08-23：Phase 7 最终 `uv run python -m compileall -q backend tests` PASS；`uv run pytest -q`，50 passed（1 个既有 Starlette 弃用警告）。
 - 2026-08-23：最终 `npm test` 16 passed；`npm run build` PASS（既有约 1.14 MB chunk 警告）；`cargo check` PASS；`cargo test` 2 passed（既有 Windows linker 信息）。
 - 2026-08-23：upstream 修改模块 compileall PASS；相关单测 21 passed（1 个既有 SQLAlchemy 警告）；未新增 dependency 或 Playwright browser。
@@ -350,16 +362,47 @@ NEXT:
 Phase 8 — Result Center
 ```
 
+## Phase 8 交付摘要
+
+```text
+IMPLEMENTED:
+- TaskResult / ResultDataset / ResultFile / ResultRecord
+- 启动前 + 终止后快照归属；同日追加文件使用 start_record + record_count
+- SQLite schema v2：task_results / result_files
+- JSONL / JSON / CSV preview，Excel metadata-only
+- authenticated Result API、分页搜索、脱敏流式 JSON/JSONL/CSV export、safe open-folder
+- Desktop Result Center、任务详情 deep link、normalized/raw drawer
+
+REAL DESKTOP:
+- Tauri-owned Backend XHS Search + Comments A/B：两次均 COMPLETED / exit 0
+- each: contents 3 / comments 30
+- rendered Result Center / content+comment tabs / 3-row preview / sanitized raw drawer / UI export: PASS
+- A/B attribution / restart persistence / export / cleanup: PASS
+
+MEDIA_CRAWLER_MAIN_MODIFIED:
+NO — only normal real-run output/profile state changed
+
+DEPENDENCIES ADDED:
+none
+
+NEXT:
+Phase 9 — Other Platforms
+```
+
 ## 未决事项
 
 - 上游补丁无独立 Git，升级后必须按 `docs/UPSTREAM_PATCHES.md` 重新审计和重放，不得盲目覆盖。
-- Phase 8 前结果仍写入上游 `data/xhs/<format>/`，尚未归属到具体任务目录。
+- 上游结果仍写入共享的 `data/xhs/<format>/`；Phase 8 以记录区间归属，若无关外部进程在同一任务窗口写同一文件，无法区分该外部增量。
+- Phase 7 历史文件未做猜测性回填；只有 Phase 8 后捕获到明确启动快照的任务进入索引。
+- Excel 当前只索引文件元数据；产品没有加入 openpyxl，因而不提供 workbook record preview。
+- 没有文件 watcher；预览时发现文件缺失会标记 `missing`，后续外部移动/改写不会主动推送事件。
+- JSONL/CSV 预览和全部导出为流式；上游 JSON 数组预览仍需整文档解析，只有实测大文件需要时再引入流式 JSON parser。
 - Sub-comments 未验证；只有选定内容确实包含二级评论时再做最小真实验证。
 - managed profile 本次每个新 crawler 进程仍需要 QR 确认；未新增凭据数据库或登录绕过。
 - `npm run tauri dev` 被 Ctrl+C 强制中断时可能绕过 Rust 正常退出清理；正常窗口关闭已通过。开发中强制中断后应检查 8765，打包阶段再验证 OS kill/崩溃恢复。
 - Windows Job Object 尚未引入；如果打包验证发现浏览器子进程会在树发现前脱离，再在打包阶段处理。
 - Vite 生产构建当前有约 1.14 MB 单包警告；等真实页面或启动性能需要时再按路由拆包。
-- SQLite schema v1 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
+- SQLite schema v2 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
 - WebSocket 事件不重放；慢客户端收到 1013 后从 SQLite 任务详情恢复。
 - Phase 6 开发 launcher 仍依赖仓库 `.venv` Python 环境；Phase 12 打包时替换为受控 sidecar。
 - Backend 端口暂固定为 8765；占用时稳定报错，不接管或终止未知进程。

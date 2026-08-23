@@ -79,6 +79,17 @@ describe("desktop app", () => {
     expect(await screen.findByText("STDERR")).toBeInTheDocument();
   });
 
+  it("browses a persisted result and opens its sanitized record", async () => {
+    window.location.hash = "#/results?task=task_mock_completed";
+    render(<App client={new MockTaskApiClient()} />);
+    expect((await screen.findAllByText("结果中心")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("任务结果 · task_mock_completed")).toBeInTheDocument();
+    expect(await screen.findByText("人工智能入门")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("人工智能入门"));
+    expect(await screen.findByText("原始记录（已脱敏）")).toBeInTheDocument();
+    expect(screen.getByText(/"xsec_token": "\*\*\*"/)).toBeInTheDocument();
+  });
+
   it("starts and stops a task through the detail controls", async () => {
     const client = new MockTaskApiClient([], false);
     const task = await client.createTask(request);

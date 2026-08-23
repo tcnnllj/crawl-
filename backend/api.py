@@ -6,7 +6,7 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, Query, Request, WebSocket
@@ -21,6 +21,9 @@ from .contract import CrawlerRequest
 from .engine import CrawlerGateway, MediaCrawlerCliEngine
 from .events import TaskEvent, TaskEventBroker, TaskEventType
 from .runtime import ProcessManager, RuntimeResolver
+from .result import ResultError
+from .result_repository import SQLiteResultRepository
+from .result_service import ResultService
 from .task import CrawlerTask, TaskStateError
 from .task_repository import SQLiteTaskRepository, TaskNotFoundError
 from .task_service import TaskService
@@ -80,13 +83,75 @@ class LogResponse(BaseModel):
     lines: list[str]
 
 
+class ResultDatasetResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    type: str
+    format: str
+    record_count: int = Field(alias="recordCount")
+    parse_errors: int = Field(alias="parseErrors")
+
+
+class TaskResultResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    task_id: str = Field(alias="taskId")
+    platform: str
+    crawler_type: str = Field(alias="crawlerType")
+    task_status: str = Field(alias="taskStatus")
+    status: str
+    discovered_at: datetime = Field(alias="discoveredAt")
+    error_message: str | None = Field(alias="errorMessage")
+    record_count: int = Field(alias="recordCount")
+    datasets: list[ResultDatasetResponse]
+
+    @classmethod
+    def from_result(cls, result):
+        return cls(
+            id=result.id,
+            task_id=result.task_id,
+            platform=result.platform,
+            crawler_type=result.crawler_type,
+            task_status=result.task_status,
+            status=result.status.value,
+            discovered_at=result.discovered_at,
+            error_message=result.error_message,
+            record_count=result.record_count,
+            datasets=[ResultDatasetResponse(**dataset.__dict__) for dataset in result.datasets],
+        )
+
+
+class RecordPageResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    dataset_id: str = Field(alias="datasetId")
+    offset: int
+    limit: int
+    total: int
+    items: list[dict[str, Any]]
+
+
+class ExportRequest(BaseModel):
+    format: Literal["json", "jsonl", "csv"] = "jsonl"
+
+
 def create_default_task_service() -> TaskService:
     product_root = Path(__file__).resolve().parents[1]
     data_root = Path(os.environ.get("MEDIACRAWLER_DATA_ROOT", product_root / "data")).resolve()
     manager = ProcessManager()
-    gateway = CrawlerGateway(manager, RuntimeResolver(product_root))
+    resolver = RuntimeResolver(product_root)
+    gateway = CrawlerGateway(manager, resolver)
     engine = MediaCrawlerCliEngine(gateway)
-    return TaskService(SQLiteTaskRepository(data_root / "app.db"), engine, data_root)
+    task_repository = SQLiteTaskRepository(data_root / "app.db")
+    result_service = ResultService(
+        SQLiteResultRepository(task_repository.path),
+        task_repository,
+        resolver.resolve().engine_root,
+        data_root,
+    )
+    return TaskService(task_repository, engine, data_root, result_service=result_service)
 
 
 def create_app(
@@ -153,6 +218,17 @@ def create_app(
             status_code=409,
         )
 
+    @app.exception_handler(ResultError)
+    async def result_error_handler(_request: Request, exc: ResultError):
+        status = {
+            "RESULT_NOT_FOUND": 404,
+            "RESULT_FILE_MISSING": 410,
+            "RESULT_PARSE_ERROR": 422,
+            "RESULT_EXPORT_FAILED": 500,
+            "RESULT_DISCOVERY_FAILED": 500,
+        }.get(exc.code, 500)
+        return JSONResponse({"error": {"code": exc.code, "message": str(exc)}}, status_code=status)
+
     @app.exception_handler(Exception)
     async def internal_error_handler(_request: Request, _exc: Exception):
         return JSONResponse(
@@ -214,6 +290,56 @@ def create_app(
     @app.get("/api/tasks/{task_id}/logs", response_model=LogResponse, dependencies=[Depends(require_token)])
     async def task_logs(task_id: str, limit: int = Query(200, ge=1, le=MAX_LOG_LINES)):
         return LogResponse(task_id=task_id, lines=await service.get_logs(task_id, limit))
+
+    def result_service() -> ResultService:
+        if not service.result_service:
+            raise APIError(503, "RESULT_DISCOVERY_FAILED", "Result service is unavailable.")
+        return service.result_service
+
+    @app.get("/api/results", response_model=list[TaskResultResponse], dependencies=[Depends(require_token)])
+    async def list_results():
+        return [TaskResultResponse.from_result(result) for result in result_service().list_results()]
+
+    @app.get(
+        "/api/tasks/{task_id}/results",
+        response_model=TaskResultResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def task_results(task_id: str):
+        return TaskResultResponse.from_result(result_service().get_task_result(task_id))
+
+    @app.get(
+        "/api/tasks/{task_id}/results/{dataset_id}/records",
+        response_model=RecordPageResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def result_records(
+        task_id: str,
+        dataset_id: str,
+        offset: int = Query(0, ge=0),
+        limit: int = Query(50, ge=1, le=200),
+        q: str = Query("", max_length=200),
+    ):
+        records, total = result_service().get_records(task_id, dataset_id, offset, limit, q)
+        return RecordPageResponse(
+            dataset_id=dataset_id,
+            offset=offset,
+            limit=limit,
+            total=total,
+            items=[{"normalized": record.normalized, "raw": record.raw} for record in records],
+        )
+
+    @app.post(
+        "/api/tasks/{task_id}/results/{dataset_id}/export",
+        dependencies=[Depends(require_token)],
+    )
+    async def export_result(task_id: str, dataset_id: str, request: ExportRequest):
+        path, count = result_service().export(task_id, dataset_id, request.format)
+        return {"fileName": path.name, "path": str(path), "recordCount": count}
+
+    @app.post("/api/tasks/{task_id}/results/open-folder", dependencies=[Depends(require_token)])
+    async def open_result_folder(task_id: str):
+        return {"path": str(result_service().open_result_folder(task_id))}
 
     def valid_websocket_token(websocket: WebSocket) -> bool:
         protocols = [item.strip() for item in websocket.headers.get("sec-websocket-protocol", "").split(",")]

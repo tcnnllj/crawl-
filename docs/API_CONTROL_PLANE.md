@@ -18,6 +18,11 @@ POST   /api/tasks/{id}/stop
 GET    /api/tasks
 GET    /api/tasks/{id}
 GET    /api/tasks/{id}/logs?limit=200
+GET    /api/results
+GET    /api/tasks/{id}/results
+GET    /api/tasks/{id}/results/{dataset}/records?offset=0&limit=50&q=
+POST   /api/tasks/{id}/results/{dataset}/export
+POST   /api/tasks/{id}/results/open-folder
 POST   /api/shutdown
 WS     /api/tasks/{id}/events
 ```
@@ -30,7 +35,7 @@ HTTP errors use one envelope:
 {"error":{"code":"TASK_NOT_FOUND","message":"Task not found."}}
 ```
 
-The primary status mappings are `400 INVALID_INPUT`, `401 UNAUTHORIZED`, `404 TASK_NOT_FOUND`, `409 INVALID_TASK_STATE`, `500 TASK_START_FAILED`, `500 TASK_STOP_FAILED`, and `500 INTERNAL_ERROR`.
+The primary status mappings are `400 INVALID_INPUT`, `401 UNAUTHORIZED`, `404 TASK_NOT_FOUND`, `409 INVALID_TASK_STATE`, `500 TASK_START_FAILED`, `500 TASK_STOP_FAILED`, and `500 INTERNAL_ERROR`. Result routes additionally use `RESULT_NOT_FOUND`, `RESULT_FILE_MISSING`, `RESULT_PARSE_ERROR`, `RESULT_EXPORT_FAILED`, and `RESULT_DISCOVERY_FAILED`; the ownership and path-safety contract is in [RESULT_CENTER.md](RESULT_CENTER.md).
 
 ## Events and consistency
 
@@ -40,4 +45,4 @@ SQLite is authoritative. The in-memory broker uses a bounded queue per client; a
 
 ## Lifecycle and limits
 
-FastAPI lifespan starts task recovery/scheduling and stops the active crawler on shutdown. The authenticated shutdown route is only wired by the local host runner and requests a normal Uvicorn exit; embedded apps without a host callback receive `SHUTDOWN_UNAVAILABLE`. CORS is restricted to the Tauri application origins and local Vite development origins. The control plane does not provide a results API, remote access, task retry, or durable event replay.
+FastAPI lifespan starts task recovery/scheduling and stops the active crawler on shutdown. The authenticated shutdown route is only wired by the local host runner and requests a normal Uvicorn exit; embedded apps without a host callback receive `SHUTDOWN_UNAVAILABLE`. CORS is restricted to the Tauri application origins and local Vite development origins. The control plane does not provide remote access, task retry, durable event replay, arbitrary filesystem paths, or raw unsanitized result export.

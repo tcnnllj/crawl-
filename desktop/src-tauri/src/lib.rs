@@ -380,12 +380,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![backend_status, restart_backend])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
                 let runtime = window.state::<BackendRuntime>().inner().clone();
                 if runtime.begin_shutdown() {
+                    api.prevent_close();
                     let app = window.app_handle().clone();
+                    let window = window.clone();
                     thread::spawn(move || {
                         runtime.stop();
+                        let _ = window.close();
                         app.exit(0);
                     });
                 }

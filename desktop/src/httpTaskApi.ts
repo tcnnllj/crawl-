@@ -1,4 +1,4 @@
-import { ApiError, type CreateTaskRequest, type HealthResponse, type Task, type TaskEvent, type TaskEventType, type TaskLog } from "./task";
+import { ApiError, type CreateTaskRequest, type HealthResponse, type ResultExport, type ResultRecordPage, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type SocketLike = {
@@ -63,6 +63,31 @@ export class HttpTaskApiClient implements TaskApiClient {
   async getLogs(id: string, limit = 200): Promise<TaskLog[]> {
     const response = await this.request<{ lines: string[] }>(`/api/tasks/${encodeURIComponent(id)}/logs?limit=${limit}`);
     return response.lines.map(parseLogLine);
+  }
+
+  listResults(): Promise<TaskResult[]> {
+    return this.request("/api/results");
+  }
+
+  getTaskResult(id: string): Promise<TaskResult> {
+    return this.request(`/api/tasks/${encodeURIComponent(id)}/results`);
+  }
+
+  getResultRecords(taskId: string, datasetId: string, offset = 0, limit = 50, query = ""): Promise<ResultRecordPage> {
+    const search = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    if (query) search.set("q", query);
+    return this.request(`/api/tasks/${encodeURIComponent(taskId)}/results/${encodeURIComponent(datasetId)}/records?${search}`);
+  }
+
+  exportResult(taskId: string, datasetId: string, format: "json" | "jsonl" | "csv"): Promise<ResultExport> {
+    return this.request(`/api/tasks/${encodeURIComponent(taskId)}/results/${encodeURIComponent(datasetId)}/export`, {
+      method: "POST",
+      body: JSON.stringify({ format }),
+    });
+  }
+
+  openResultFolder(taskId: string): Promise<{ path: string }> {
+    return this.request(`/api/tasks/${encodeURIComponent(taskId)}/results/open-folder`, { method: "POST" });
   }
 
   subscribeTask(id: string, handler: (event: TaskEvent) => void): Unsubscribe {

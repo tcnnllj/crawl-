@@ -1,4 +1,4 @@
-import { PlayCircleOutlined, PlusOutlined, StopOutlined } from "@ant-design/icons";
+import { DownloadOutlined, FolderOpenOutlined, PlayCircleOutlined, PlusOutlined, StopOutlined } from "@ant-design/icons";
 import {
   Alert,
   App as AntApp,
@@ -7,24 +7,28 @@ import {
   Col,
   Collapse,
   Descriptions,
+  Drawer,
   Empty,
   Form,
   Input,
   InputNumber,
+  Pagination,
   Result,
   Row,
   Select,
   Space,
   Statistic,
   Switch,
+  Table,
   Tabs,
+  Tag,
   Typography,
 } from "antd";
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, platformLabel, StatusTag, TaskTable } from "./components";
 import { useBackendRuntime } from "./desktopRuntime";
-import type { CreateTaskRequest, Task, TaskLog, TaskStatus } from "./task";
+import type { CreateTaskRequest, ResultDataset, ResultRecord, Task, TaskLog, TaskResult, TaskStatus } from "./task";
 import { useTaskApi } from "./taskApi";
 
 export function DashboardPage() {
@@ -144,9 +148,11 @@ export function TasksPage() {
 export function TaskDetailPage() {
   const { id = "" } = useParams();
   const api = useTaskApi();
+  const navigate = useNavigate();
   const { message } = AntApp.useApp();
   const [task, setTask] = useState<Task | null>(null);
   const [logs, setLogs] = useState<TaskLog[]>([]);
+  const [taskResult, setTaskResult] = useState<TaskResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -155,6 +161,7 @@ export function TaskDetailPage() {
       ([nextTask, nextLogs]) => { if (active) { setTask(nextTask); setLogs(nextLogs); setLoading(false); } },
       (reason: Error) => { if (active) { setError(reason.message); setLoading(false); } },
     );
+    void api.getTaskResult(id).then((result) => active && setTaskResult(result), () => undefined);
     let unsubscribe = () => {};
     try {
       unsubscribe = api.subscribeTask(id, (event) => {
@@ -167,6 +174,9 @@ export function TaskDetailPage() {
           }
         } else {
           void api.getTask(id).then((nextTask) => active && setTask(nextTask), (reason: Error) => active && setError(reason.message));
+          if (["COMPLETED", "FAILED"].includes(event.type) || ["completed", "failed", "cancelled"].includes(String(event.data.status))) {
+            window.setTimeout(() => void api.getTaskResult(id).then((result) => active && setTaskResult(result), () => undefined), 100);
+          }
         }
       });
     } catch (reason) {
@@ -197,6 +207,9 @@ export function TaskDetailPage() {
       <Card>
         <Tabs items={[
           { key: "overview", label: "概览", children: <TaskOverview task={task} /> },
+          { key: "results", label: `结果 (${taskResult?.recordCount ?? 0})`, children: taskResult ? (
+            <ResultSummary result={taskResult} onOpen={() => navigate(`/results?task=${task.id}`)} />
+          ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无已归档结果" /> },
           { key: "logs", label: `日志 (${logs.length})`, children: <TaskLogs logs={logs} /> },
         ]} />
       </Card>
@@ -230,7 +243,46 @@ function TaskLogs({ logs }: { logs: TaskLog[] }) {
 }
 
 export function ResultsPage() {
-  return <Placeholder title="结果中心尚未接入" detail="采集结果浏览与导出将在后续阶段提供。" />;
+  const api = useTaskApi();
+  const [search, setSearch] = useSearchParams();
+  const [results, setResults] = useState<TaskResult[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const selectedId = search.get("task");
+  useEffect(() => {
+    let active = true;
+    api.listResults().then(
+      (items) => { if (active) { setResults(items); setLoading(false); } },
+      (reason: Error) => { if (active) { setError(reason.message); setLoading(false); } },
+    );
+    return () => { active = false; };
+  }, [api]);
+  if (loading) return <LoadingBlock />;
+  if (error) return <ErrorBlock message={error} />;
+  const selected = results.find((item) => item.taskId === selectedId) ?? null;
+  return (
+    <Page title="结果中心" subtitle="浏览、搜索并导出任务采集结果">
+      <Card>
+        <Table<TaskResult>
+          rowKey="id"
+          size="middle"
+          dataSource={results}
+          pagination={{ pageSize: 8, hideOnSinglePage: true }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无采集结果" /> }}
+          columns={[
+            { title: "任务 ID", dataIndex: "taskId", render: (value: string) => <Typography.Text code>{value.slice(0, 18)}</Typography.Text> },
+            { title: "平台", dataIndex: "platform", width: 100, render: platformLabel },
+            { title: "模式", dataIndex: "crawlerType", width: 100, render: crawlerTypeLabel },
+            { title: "结果状态", dataIndex: "status", width: 120, render: resultStatusTag },
+            { title: "记录数", dataIndex: "recordCount", width: 100 },
+            { title: "发现时间", dataIndex: "discoveredAt", width: 180, render: formatTime },
+            { title: "操作", width: 90, render: (_, result) => <Button size="small" onClick={() => setSearch({ task: result.taskId })}>查看</Button> },
+          ]}
+        />
+      </Card>
+      {selected && <ResultViewer result={selected} />}
+    </Page>
+  );
 }
 
 export function AccountsPage() {
@@ -251,6 +303,106 @@ export function SettingsPage() {
 
 function Placeholder({ title, detail }: { title: string; detail: string }) {
   return <Card><Result status="info" title={title} subTitle={detail} /></Card>;
+}
+
+function ResultSummary({ result, onOpen }: { result: TaskResult; onOpen: () => void }) {
+  return <Space direction="vertical" size="middle">
+    <Space><span>结果状态：</span>{resultStatusTag(result.status)}<span>记录数：{result.recordCount}</span></Space>
+    <Typography.Text type="secondary">{result.datasets.map((dataset) => `${dataset.type} · ${dataset.recordCount}`).join("，") || "未发现结果文件"}</Typography.Text>
+    <Button type="primary" onClick={onOpen}>在结果中心查看</Button>
+  </Space>;
+}
+
+function ResultViewer({ result }: { result: TaskResult }) {
+  const api = useTaskApi();
+  const { message } = AntApp.useApp();
+  const [datasetId, setDatasetId] = useState(result.datasets[0]?.id ?? "");
+  const [page, setPage] = useState(1);
+  const [query, setQuery] = useState("");
+  const [records, setRecords] = useState<ResultRecord[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ResultRecord | null>(null);
+  const [exportFormat, setExportFormat] = useState<"json" | "jsonl" | "csv">("jsonl");
+  const dataset = result.datasets.find((item) => item.id === datasetId) ?? result.datasets[0];
+  useEffect(() => {
+    const next = result.datasets[0]?.id ?? "";
+    setDatasetId(next);
+    setPage(1);
+  }, [result.id]);
+  useEffect(() => {
+    if (!dataset || dataset.format === "excel" || result.status === "missing") return;
+    let active = true;
+    setLoading(true);
+    api.getResultRecords(result.taskId, dataset.id, (page - 1) * 50, 50, query).then(
+      (response) => { if (active) { setRecords(response.items); setTotal(response.total); setError(null); setLoading(false); } },
+      (reason: Error) => { if (active) { setError(reason.message); setLoading(false); } },
+    );
+    return () => { active = false; };
+  }, [api, dataset, page, query, result.status, result.taskId]);
+  const exportData = async () => {
+    if (!dataset) return;
+    try {
+      const output = await api.exportResult(result.taskId, dataset.id, exportFormat);
+      message.success(`已导出 ${output.recordCount} 条记录：${output.fileName}`);
+    } catch (reason) {
+      message.error(reason instanceof Error ? reason.message : "导出失败");
+    }
+  };
+  const openFolder = async () => {
+    try {
+      await api.openResultFolder(result.taskId);
+    } catch (reason) {
+      message.error(reason instanceof Error ? reason.message : "无法打开结果目录");
+    }
+  };
+  return <Card className="section-card" title={`任务结果 · ${result.taskId}`} extra={<Button icon={<FolderOpenOutlined />} onClick={() => void openFolder()}>打开结果目录</Button>}>
+    {result.status === "missing" && <Alert type="error" showIcon title="结果文件已不存在" description="索引仍保留，但原始结果文件已被移动或删除。" />}
+    {result.status === "discovery_failed" && <Alert type="error" showIcon title="结果发现失败" description={result.errorMessage} />}
+    {!result.datasets.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该任务没有可浏览的数据集" /> : <>
+      <Tabs activeKey={dataset?.id} onChange={(id) => { setDatasetId(id); setPage(1); }} items={result.datasets.map((item) => ({ key: item.id, label: `${datasetLabel(item)} (${item.recordCount})` }))} />
+      {dataset?.format === "excel" ? <Alert type="info" showIcon title="Excel 文件已归档" description="当前版本提供文件元数据与打开目录；表格预览需后续加入 Excel 读取能力。" /> : <>
+        <Space className="result-toolbar" wrap>
+          <Input.Search allowClear placeholder="搜索标题、正文或作者" onSearch={(value) => { setQuery(value); setPage(1); }} style={{ width: 320 }} />
+          <Select value={exportFormat} onChange={setExportFormat} options={["jsonl", "json", "csv"].map((value) => ({ value, label: value.toUpperCase() }))} style={{ width: 110 }} />
+          <Button icon={<DownloadOutlined />} onClick={() => void exportData()}>导出</Button>
+        </Space>
+        {error ? <ErrorBlock message={error} /> : <Table<ResultRecord>
+          rowKey={(record) => String(record.normalized.id ?? JSON.stringify(record.normalized))}
+          loading={loading}
+          dataSource={records}
+          pagination={false}
+          onRow={(record) => ({ onClick: () => setSelected(record) })}
+          columns={recordColumns(dataset)}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无匹配记录" /> }}
+        />}
+        <Pagination className="result-pagination" current={page} pageSize={50} total={total} hideOnSinglePage onChange={setPage} showTotal={(value) => `共 ${value} 条`} />
+      </>}
+    </>}
+    <Drawer title="记录详情" size="large" open={Boolean(selected)} onClose={() => setSelected(null)}>
+      {selected && <><Descriptions column={1} bordered size="small" items={Object.entries(selected.normalized).map(([key, value]) => ({ key, label: key, children: String(value ?? "—") }))} /><Typography.Title level={5}>原始记录（已脱敏）</Typography.Title><pre className="raw-record">{JSON.stringify(selected.raw, null, 2)}</pre></>}
+    </Drawer>
+  </Card>;
+}
+
+function recordColumns(dataset: ResultDataset) {
+  const fields = dataset.type === "comments"
+    ? [["author", "作者"], ["content", "评论"], ["likes", "点赞"], ["publishTime", "发布时间"]]
+    : [["title", "标题"], ["author", "作者"], ["content", "正文"], ["likes", "点赞"], ["comments", "评论"]];
+  return fields.map(([key, title]) => ({ title, key, ellipsis: true, render: (_: unknown, record: ResultRecord) => String(record.normalized[key] ?? "—") }));
+}
+
+function datasetLabel(dataset: ResultDataset): string {
+  return { contents: "内容", comments: "评论", creators: "创作者", workbook: "Excel", unknown: "数据" }[dataset.type];
+}
+
+function resultStatusTag(status: TaskResult["status"]) {
+  const meta = {
+    available: ["可用", "success"], empty: ["空结果", "default"], partial: ["部分结果", "warning"],
+    discovery_failed: ["发现失败", "error"], missing: ["文件缺失", "error"],
+  }[status];
+  return <Tag color={meta[1]}>{meta[0]}</Tag>;
 }
 
 function Page({ title, subtitle, actions, children }: { title: string; subtitle: string; actions?: React.ReactNode; children: React.ReactNode }) {

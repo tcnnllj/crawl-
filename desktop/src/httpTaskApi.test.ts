@@ -57,6 +57,26 @@ describe("HttpTaskApiClient", () => {
     await expect(offline.listTasks()).rejects.toEqual(new ApiError("BACKEND_UNAVAILABLE", "无法连接本地服务。"));
   });
 
+  it("uses authenticated result list, preview, export, and folder routes", async () => {
+    const result = {
+      id: "result_real", taskId: task.id, platform: "xhs", crawlerType: "search", taskStatus: "completed",
+      status: "available", discoveredAt: task.createdAt, errorMessage: null, recordCount: 1,
+      datasets: [{ id: "dataset_real", type: "contents", format: "jsonl", recordCount: 1, parseErrors: 0 }],
+    };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => response([result]))
+      .mockImplementationOnce(() => response({ datasetId: "dataset_real", offset: 0, limit: 50, total: 1, items: [] }))
+      .mockImplementationOnce(() => response({ fileName: "result.jsonl", path: "data/result.jsonl", recordCount: 1 }))
+      .mockImplementationOnce(() => response({ path: "data/xhs/jsonl" }));
+    const client = new HttpTaskApiClient({ baseUrl: "http://127.0.0.1:8765", token: "session-secret" }, fetcher);
+
+    expect((await client.listResults())[0].id).toBe("result_real");
+    expect((await client.getResultRecords(task.id, "dataset_real")).total).toBe(1);
+    expect((await client.exportResult(task.id, "dataset_real", "jsonl")).fileName).toBe("result.jsonl");
+    expect((await client.openResultFolder(task.id)).path).toBe("data/xhs/jsonl");
+    expect(fetcher.mock.calls.every((call) => new Headers(call[1]?.headers).get("Authorization") === "Bearer session-secret")).toBe(true);
+  });
+
   it("uses WebSocket subprotocol auth, reconnects from a fresh snapshot, and cleans up", async () => {
     vi.useFakeTimers();
     const sockets: FakeSocket[] = [];

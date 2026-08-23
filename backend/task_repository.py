@@ -26,7 +26,7 @@ class TaskRepository(Protocol):
 
 
 class SQLiteTaskRepository:
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path or Path(__file__).resolve().parents[1] / "data" / "app.db")
@@ -37,13 +37,17 @@ class SQLiteTaskRepository:
     def _connect(self):
         connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
     def _initialize(self) -> None:
         with self._connect() as connection:
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS crawler_tasks (
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version > self.SCHEMA_VERSION:
+                raise RuntimeError(f"unsupported database schema version: {version}")
+            connection.execute("BEGIN IMMEDIATE")
+            if version < 1:
+                connection.execute("""CREATE TABLE IF NOT EXISTS crawler_tasks (
                     id TEXT PRIMARY KEY,
                     platform TEXT NOT NULL,
                     crawler_type TEXT NOT NULL,
@@ -60,12 +64,38 @@ class SQLiteTaskRepository:
                     exit_code INTEGER,
                     error_code TEXT,
                     error_message TEXT
-                );
-                CREATE INDEX IF NOT EXISTS idx_crawler_tasks_status ON crawler_tasks(status);
-                CREATE INDEX IF NOT EXISTS idx_crawler_tasks_created_at ON crawler_tasks(created_at);
-                PRAGMA user_version = 1;
-                """
-            )
+                )""")
+                connection.execute("CREATE INDEX IF NOT EXISTS idx_crawler_tasks_status ON crawler_tasks(status)")
+                connection.execute("CREATE INDEX IF NOT EXISTS idx_crawler_tasks_created_at ON crawler_tasks(created_at)")
+                connection.execute("PRAGMA user_version = 1")
+            if version < 2:
+                connection.execute("""CREATE TABLE IF NOT EXISTS task_results (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL UNIQUE REFERENCES crawler_tasks(id) ON DELETE CASCADE,
+                    platform TEXT NOT NULL,
+                    crawler_type TEXT NOT NULL,
+                    task_status TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    discovered_at TEXT NOT NULL,
+                    error_message TEXT
+                )""")
+                connection.execute("""CREATE TABLE IF NOT EXISTS result_files (
+                    id TEXT PRIMARY KEY,
+                    result_id TEXT NOT NULL REFERENCES task_results(id) ON DELETE CASCADE,
+                    task_id TEXT NOT NULL REFERENCES crawler_tasks(id) ON DELETE CASCADE,
+                    dataset_type TEXT NOT NULL,
+                    format TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    size INTEGER NOT NULL,
+                    modified_at TEXT NOT NULL,
+                    start_record INTEGER NOT NULL DEFAULT 0,
+                    record_count INTEGER NOT NULL DEFAULT 0,
+                    parse_errors INTEGER NOT NULL DEFAULT 0
+                )""")
+                connection.execute("CREATE INDEX IF NOT EXISTS idx_task_results_status ON task_results(status)")
+                connection.execute("CREATE INDEX IF NOT EXISTS idx_result_files_task_id ON result_files(task_id)")
+                connection.execute("CREATE INDEX IF NOT EXISTS idx_result_files_dataset ON result_files(dataset_type)")
+                connection.execute("PRAGMA user_version = 2")
 
     @staticmethod
     def _values(task: CrawlerTask) -> tuple:

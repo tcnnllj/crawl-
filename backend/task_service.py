@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from .contract import CrawlerRequest, redact_text
 from .runtime import LogLine, ProcessResult
+from .result_service import ResultService
 from .task import ACTIVE_STATUSES, TERMINAL_STATUSES, CrawlerTask, TaskStateError, TaskStatus, utc_now
 from .task_repository import TaskRepository
 from .xhs_runtime import CrawlerErrorMapper, XhsRuntimeEventParser
@@ -31,6 +32,7 @@ class TaskScheduler:
         engine: CrawlerEngine,
         snapshot: Callable[[CrawlerTask], None],
         event_sink: TaskEventSink | None = None,
+        result_service: ResultService | None = None,
     ):
         self.repository = repository
         self.engine = engine
@@ -41,6 +43,7 @@ class TaskScheduler:
         self._runtime_configs: dict[str, CrawlerRequest] = {}
         self._shutting_down = False
         self.event_sink = event_sink
+        self.result_service = result_service
 
     @property
     def is_running(self) -> bool:
@@ -156,9 +159,13 @@ class TaskScheduler:
     async def _execute(self, task: CrawlerTask) -> None:
         self._active_task_id = task.id
         parser = XhsRuntimeEventParser() if task.platform == "xhs" else None
+        capture_started = False
         try:
             task.transition_to(TaskStatus.STARTING)
             self._save(task)
+            if self.result_service:
+                self.result_service.begin_capture(task)
+                capture_started = True
             run = await self.engine.start(self._configuration(task), self._log_sink(task, parser))
             task = self.repository.get(task.id)
             task.run_id, task.pid = run.id, run.pid
@@ -203,6 +210,13 @@ class TaskScheduler:
                 task.error_message = redact_text(str(exc)) or "Crawler could not start."
                 self._save(task)
         finally:
+            if capture_started and self.result_service:
+                try:
+                    finished = self.repository.get(task.id)
+                    if finished.status in TERMINAL_STATUSES:
+                        self.result_service.finish_capture(finished)
+                except Exception:
+                    pass
             self._runtime_configs.pop(task.id, None)
             self._active_task_id = None
 
@@ -242,11 +256,13 @@ class TaskService:
         engine: CrawlerEngine,
         data_root: Path | None = None,
         event_sink: TaskEventSink | None = None,
+        result_service: ResultService | None = None,
     ):
         self.repository = repository
         self.engine = engine
         self.data_root = Path(data_root or Path(__file__).resolve().parents[1] / "data")
-        self.scheduler = TaskScheduler(repository, engine, self._write_snapshot, event_sink)
+        self.result_service = result_service
+        self.scheduler = TaskScheduler(repository, engine, self._write_snapshot, event_sink, result_service)
         self._started = False
         self._accepting = True
 

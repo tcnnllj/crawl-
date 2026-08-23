@@ -67,6 +67,46 @@ export interface HealthResponse {
   activeTaskId: string | null;
 }
 
+export interface ResultDataset {
+  id: string;
+  type: "contents" | "comments" | "creators" | "workbook" | "unknown";
+  format: string;
+  recordCount: number;
+  parseErrors: number;
+}
+
+export interface TaskResult {
+  id: string;
+  taskId: string;
+  platform: Platform;
+  crawlerType: CrawlerType;
+  taskStatus: TaskStatus;
+  status: "available" | "empty" | "partial" | "discovery_failed" | "missing";
+  discoveredAt: string;
+  errorMessage: string | null;
+  recordCount: number;
+  datasets: ResultDataset[];
+}
+
+export interface ResultRecord {
+  normalized: Record<string, unknown>;
+  raw: Record<string, unknown>;
+}
+
+export interface ResultRecordPage {
+  datasetId: string;
+  offset: number;
+  limit: number;
+  total: number;
+  items: ResultRecord[];
+}
+
+export interface ResultExport {
+  fileName: string;
+  path: string;
+  recordCount: number;
+}
+
 export class ApiError extends Error {
   constructor(public readonly code: string, message: string, public readonly status?: number) {
     super(message);

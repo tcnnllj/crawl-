@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react";
-import type { CreateTaskRequest, HealthResponse, Task, TaskEvent, TaskLog } from "./task";
+import type { CreateTaskRequest, HealthResponse, ResultExport, ResultRecordPage, Task, TaskEvent, TaskLog, TaskResult } from "./task";
 
 export type Unsubscribe = () => void;
 
@@ -11,6 +11,11 @@ export interface TaskApiClient {
   startTask(id: string): Promise<Task>;
   stopTask(id: string): Promise<Task>;
   getLogs(id: string, limit?: number): Promise<TaskLog[]>;
+  listResults(): Promise<TaskResult[]>;
+  getTaskResult(id: string): Promise<TaskResult>;
+  getResultRecords(taskId: string, datasetId: string, offset?: number, limit?: number, query?: string): Promise<ResultRecordPage>;
+  exportResult(taskId: string, datasetId: string, format: "json" | "jsonl" | "csv"): Promise<ResultExport>;
+  openResultFolder(taskId: string): Promise<{ path: string }>;
   subscribeTask(id: string, handler: (event: TaskEvent) => void): Unsubscribe;
 }
 

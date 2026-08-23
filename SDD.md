@@ -36,7 +36,7 @@ Desktop UI → localhost FastAPI → TaskService → CrawlerGateway
                                                 ↓
                                       MediaCrawler CLI subprocess
                                                 ↓
-                                       task 独立结果目录
+                                  上游结果文件 + SQLite 任务区间索引
 ```
 
 Desktop 当前链路为 `Tauri Runtime → React Pages → TaskApiClient → HttpTaskApiClient → localhost FastAPI`。Tauri 生成仅限会话的随机令牌、启动并监控 Backend、等待服务身份/readiness，并在窗口关闭时请求 Uvicorn 正常退出；页面和组件仍只依赖 Task API 接口。浏览器开发和单元测试继续使用 Mock 实现。
@@ -104,6 +104,11 @@ POST   /api/tasks/{id}/stop
 GET    /api/tasks
 GET    /api/tasks/{id}
 GET    /api/tasks/{id}/logs
+GET    /api/results
+GET    /api/tasks/{id}/results
+GET    /api/tasks/{id}/results/{dataset}/records
+POST   /api/tasks/{id}/results/{dataset}/export
+POST   /api/tasks/{id}/results/open-folder
 WS     /api/tasks/{id}/events
 ```
 
@@ -124,9 +129,9 @@ data/tasks/<task-id>/
 
 SQLite 是任务列表的事实来源；`task.json` 用于导出和故障恢复。删除任务不得默认删除结果文件，文件删除需单独明确操作。
 
-当前 MediaCrawler 的采集结果仍写入引擎自身 `data/<platform>/<format>/`；尚未路由到上述任务目录。Phase 8 才建立结果发现和每任务归属，Phase 7 不搬运上游文件。
+MediaCrawler 的采集结果仍写入引擎自身 `data/<platform>/<format>/`，并继续作为记录事实来源。Phase 8 通过启动前/终止后快照把新增记录区间归属到任务；JSONL/JSON/CSV 保存 `start_record + record_count`，Excel 保存文件元数据。SQLite 是结果索引事实来源，任务目录只保存元数据、日志和用户显式生成的脱敏导出，不搬运或改写上游文件。
 
-Phase 3 使用标准库 SQLite schema v1，状态和运行元数据按关键转换即时提交。含 Cookie 的配置只在当前进程内存中保留明文；持久层仅保存脱敏值，因此这类排队任务重启后以 `MISSING_RUNTIME_SECRET` 失败。
+标准库 SQLite schema v2 保留 `crawler_tasks`，并新增 `task_results`、`result_files`；v1 到 v2 使用 `PRAGMA user_version` 事务迁移。含 Cookie 的配置只在当前进程内存中保留明文；持久层仅保存脱敏值，因此这类排队任务重启后以 `MISSING_RUNTIME_SECRET` 失败。
 
 ## 6. 进程、日志与错误
 
@@ -162,6 +167,8 @@ Phase 7 在产品层集中加入 XHS runtime event parser 和 error mapper。稳
 6. 接通 Desktop 与 localhost Backend（已完成）。
 7. 完成小红书最小 GUI 闭环（已完成：真实 Search、Detail、Creator、Comments、QR、队列、停止与浏览器清理通过；Sub-comments 未验证）。
 8. 加入 Result Center 和任务结果归属；平台扩展在结果闭环稳定后进行。
+
+Phase 8 已完成：任务增量归属、SQLite v2、格式适配、脱敏预览/导出、结果 API 与 Desktop Result Center 均通过自动化和真实 XHS Search + Comments 验收。下一阶段为 Phase 9 — Other Platforms，本阶段不提前实现。
 
 每阶段至少通过：确定性命令单测、进程启停测试、API 测试；真实平台 smoke test 只采集 1–3 条数据。
 

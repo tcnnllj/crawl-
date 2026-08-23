@@ -1,4 +1,4 @@
-import { ApiError, type CreateTaskRequest, type HealthResponse, type Task, type TaskEvent, type TaskLog, type TaskStatus } from "./task";
+import { ApiError, type CreateTaskRequest, type HealthResponse, type ResultExport, type ResultRecord, type ResultRecordPage, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type Subscriber = (event: TaskEvent) => void;
@@ -170,6 +170,33 @@ export class MockTaskApiClient implements TaskApiClient {
     return (this.logs.get(id) ?? []).slice(-limit).map((line) => ({ ...line }));
   }
 
+  async listResults(): Promise<TaskResult[]> {
+    return this.resultSeed();
+  }
+
+  async getTaskResult(id: string): Promise<TaskResult> {
+    const result = this.resultSeed().find((item) => item.taskId === id);
+    if (!result) throw new ApiError("RESULT_NOT_FOUND", "任务结果不存在。");
+    return structuredClone(result);
+  }
+
+  async getResultRecords(taskId: string, datasetId: string, offset = 0, limit = 50, query = ""): Promise<ResultRecordPage> {
+    await this.getTaskResult(taskId);
+    if (datasetId !== "dataset_mock_contents") throw new ApiError("RESULT_NOT_FOUND", "结果数据集不存在。");
+    const records = mockRecords.filter((item) => JSON.stringify(item.normalized).toLowerCase().includes(query.toLowerCase()));
+    return { datasetId, offset, limit, total: records.length, items: structuredClone(records.slice(offset, offset + limit)) };
+  }
+
+  async exportResult(taskId: string, datasetId: string, format: "json" | "jsonl" | "csv"): Promise<ResultExport> {
+    await this.getResultRecords(taskId, datasetId);
+    return { fileName: `xhs_contents_mock.${format}`, path: `mock/exports/xhs_contents_mock.${format}`, recordCount: mockRecords.length };
+  }
+
+  async openResultFolder(taskId: string): Promise<{ path: string }> {
+    await this.getTaskResult(taskId);
+    return { path: "mock/results" };
+  }
+
   subscribeTask(id: string, handler: Subscriber): Unsubscribe {
     const subscribers = this.subscribers.get(id) ?? new Set<Subscriber>();
     subscribers.add(handler);
@@ -194,6 +221,23 @@ export class MockTaskApiClient implements TaskApiClient {
 
   subscriberCount(id: string): number {
     return this.subscribers.get(id)?.size ?? 0;
+  }
+
+  private resultSeed(): TaskResult[] {
+    const task = this.tasks.get("task_mock_completed");
+    if (!task) return [];
+    return [{
+      id: "result_mock_completed",
+      taskId: task.id,
+      platform: task.platform,
+      crawlerType: task.crawlerType,
+      taskStatus: task.status,
+      status: "available",
+      discoveredAt: task.finishedAt ?? task.createdAt,
+      errorMessage: null,
+      recordCount: mockRecords.length,
+      datasets: [{ id: "dataset_mock_contents", type: "contents", format: "jsonl", recordCount: mockRecords.length, parseErrors: 0 }],
+    }];
   }
 
   private requireTask(id: string): Task {
@@ -243,6 +287,13 @@ export class MockTaskApiClient implements TaskApiClient {
     this.timers.delete(id);
   }
 }
+
+const mockRecords: ResultRecord[] = [
+  {
+    normalized: { id: "note_mock_1", title: "人工智能入门", content: "Mock 采集结果", author: "示例作者", likes: 12, comments: 3 },
+    raw: { note_id: "note_mock_1", title: "人工智能入门", desc: "Mock 采集结果", nickname: "示例作者", xsec_token: "***" },
+  },
+];
 
 function createdAtFor(tasks: Task[], id: string): string {
   return tasks.find((task) => task.id === id)?.createdAt ?? now();
