@@ -2,7 +2,7 @@
 
 > 状态：V1 设计基线
 >
-> 实现进度：Phase 11 COMPLETE；下一步 Phase 12 — Production Packaging（尚未开始）
+> 实现进度：Phase 11 COMPLETE；Phase 12.1 Production Packaging Audit COMPLETE；下一步 Phase 12.2 — Backend Sidecar Prototype（尚未开始）
 >
 > 更新日期：2026-08-23
 >
@@ -175,7 +175,7 @@ Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册
 9. 建立平台能力注册表与适配边界，并以 Bilibili 真实闭环验证 Task、Scheduler、API、Desktop 和 Result Center 的平台无关性（已完成）。
 10. 建立本地 Account Center 与平台 session 管理（已完成）。
 11. 提供本地 Settings 与脱敏 Environment Doctor（已完成）。
-12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（尚未开始）。
+12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（12.1 审计完成；实现尚未开始）。
 13. 在接近干净的 Windows 10/11 环境通过 Release Gate 后标记 V1 ready（尚未开始）。
 
 Phase 8 已完成：任务增量归属、SQLite v2、格式适配、脱敏预览/导出、结果 API 与 Desktop Result Center 均通过自动化和真实 XHS Search + Comments 验收。
@@ -287,6 +287,8 @@ Phase 11 已完成并通过：SQLite schema v4 migration、认证 Settings/Diagn
 - 在没有开发工具链的 Windows 环境完成安装和首次启动，Backend 自动 readiness，SQLite 与用户数据目录正常；
 - XHS 与 Bilibili Task、Account Center 和 Result Center 可运行，关闭后 Desktop/backend/crawler/owned browser 无残留且端口释放；
 - 安装、升级、卸载及用户数据保留策略通过验证；bundle 不含开发绝对路径或未审计 upstream。
+
+Phase 12.1 只读审计已完成，结论与 blocker 见 `docs/PRODUCTION_PACKAGING_AUDIT.md`；当前未执行 freezer、Tauri bundle 或 installer build。下一步仅为 Phase 12.2 Backend Sidecar Prototype，需用户明确授权。
 
 ## 12. Phase 13 — Release Gate
 

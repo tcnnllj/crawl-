@@ -13,12 +13,12 @@ PHASE_8_PRODUCT_COMMIT: b7a7f32 feat: add task result center
 PHASE_9_PRODUCT_COMMIT: 047fb52 feat: add multi-platform crawler support
 PHASE_10_PRODUCT_COMMIT: afde3ab feat: add platform account center
 PHASE_11_PRODUCT_COMMIT: bde0a0d feat: add local settings and diagnostics
-CURRENT_PHASE: Phase 11 COMPLETE
-NEXT_PHASE: Phase 12 — Production Packaging
+CURRENT_PHASE: Phase 12.1 Production Packaging Audit COMPLETE
+NEXT_PHASE: Phase 12.2 — Backend Sidecar Prototype
 PHASE_9_STARTED: YES — COMPLETE
 PHASE_10_STARTED: YES — COMPLETE
 PHASE_11_STARTED: YES — COMPLETE
-ROADMAP: Phase 11 COMPLETE → Phase 12 Production Packaging → Phase 13 Release Gate
+ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype → Phase 12 Tauri/Installer Verification → Phase 13 Release Gate
 NO_CLOUD_DEPLOYMENT_REQUIRED: YES
 PLATFORMS: xhs, bili
 REAL_VERIFIED: Phase 11 Tauri Settings/Doctor/report/normal-close; xhs + bili Account verify; xhs managed-session Task reuse; prior dual-platform Task/Result flows
@@ -32,7 +32,7 @@ UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新
 1. 完整读取本文件和 `SDD.md`；结果实现细节再读 `docs/RESULT_CENTER.md`；
 2. 执行 `git status`、`git branch --show-current`、`git log -5 --oneline`，保护已有修改；
 3. 不重做 Phase 0–11，不把上游运行输出误判为产品源码；
-4. Phase 12 是正式下一阶段但尚未开始；只有用户明确要求后才实施，不提前创建 Packaging、installer、sidecar 或 updater 代码；
+4. Phase 12.1 只读打包审计已完成；只有用户明确要求后才开始 Phase 12.2，不提前创建 installer 或 updater；
 5. 合适的阶段节点更新本文件；每次交付前运行与改动匹配的测试，并记录真实结果；
 6. 不在代码、文档、日志或回复中暴露 Cookie、token、真实采集内容或浏览器 Profile 数据。
 
@@ -44,7 +44,7 @@ Phase 11 最终基线：Python `71 passed`，Desktop `23 passed` + build，Rust 
 
 ## 当前真实状态
 
-- `CURRENT_PHASE: Phase 11 COMPLETE`；本地 Settings、Environment Doctor、脱敏报告和真实 Tauri 关闭清理通过；
+- `CURRENT_PHASE: Phase 12.1 Production Packaging Audit COMPLETE`；审计结论见 `docs/PRODUCTION_PACKAGING_AUDIT.md`，当前尚未生成 sidecar 或 installer；
 - 产品仓库已实现 Phase 1 CLI Contract：`backend/contract.py` 提供 `CrawlerRequest`、确定性命令构建和 Cookie 脱敏；
 - `tests/test_contract.py` 覆盖 search/detail/creator、布尔值、数量边界、组合校验和 Cookie 脱敏；
 - Phase 2 已实现 `ProcessManager`、`CrawlerGateway`、`MediaCrawlerCliEngine`、`RuntimeResolver`、stdout/stderr 独立捕获、有界脱敏日志和 Windows 进程树清理；
@@ -79,7 +79,7 @@ Phase 11 最终基线：Python `71 passed`，Desktop `23 passed` + build，Rust 
 
 ## 下一步（只做这一项）
 
-Phase 12 — Production Packaging。当前仍是依赖仓库 `.venv`、相邻 `MediaCrawler-main` 和固定开发路径的开发链路；下一次接手必须先确认用户明确要求并完整审计 packaging/sidecar/resource/user-data 边界。不要提前实现 installer、sidecar、自动更新或 Phase 13。
+Phase 12.2 — Backend Sidecar Prototype。Phase 12.1 已完成当前开发链、sidecar 方案、engine/resource/user-data、Tauri、Windows installer、升级、安全和依赖审计；下一次接手必须先确认用户明确要求，再按 `docs/PRODUCTION_PACKAGING_AUDIT.md` 只实现 PyInstaller onedir sidecar 原型。不要提前创建 installer、自动更新或 Phase 13。
 
 ## 已批准路线
 
@@ -539,11 +539,46 @@ DEPENDENCIES ADDED:
 none
 
 NEXT:
-Phase 12 — Production Packaging（尚未开始，需用户明确要求）
+Phase 12.1 — Production Packaging Audit
+```
+
+## Phase 12.1 交付摘要
+
+```text
+AUDITED:
+- current development launcher / Backend / engine runtime dependency chain
+- PyInstaller / Nuitka / Embedded Python sidecar options
+- engine resources, user data, Tauri bundle, Windows prerequisites and installer choices
+- upgrade, security, dependency and future build pipeline boundaries
+- upstream XHS_BROWSER_001 integrity: 6/6 SHA256 MATCH
+
+DECISIONS:
+- first prototype: PyInstaller onedir, one executable with backend/crawler modes
+- preserve existing Rust lifecycle; resolve resource/data paths through Tauri
+- user data: Tauri app_local_data_dir; immutable resources: bundle resource_dir
+- first installer: Tauri NSIS current-user; no auto-update
+
+IMPLEMENTED:
+- docs/PRODUCTION_PACKAGING_AUDIT.md only; no product/upstream code or packaging artifact
+
+BLOCKED BEFORE RELEASE:
+- upstream redistribution/commercial license approval
+- frozen crawler mode and explicit resource/result/profile roots
+- clean Windows native/runtime, signing and installer verification
+
+DEPENDENCIES ADDED:
+none
+
+NEXT:
+Phase 12.2 — Backend Sidecar Prototype（尚未开始，需用户明确要求）
 ```
 
 ## 未决事项
 
+- Phase 12.1 production packaging 审计见 `docs/PRODUCTION_PACKAGING_AUDIT.md`；P0/P1 blocker 未关闭前不得标记可发布。
+- upstream 许可证限制非商业学习/研究用途；安装包分发和任何商业用途须先获得书面授权/法律确认。
+- Rust launcher 仍将 build machine `CARGO_MANIFEST_DIR`、产品 `.venv`、相邻 engine 和 `uv` 作为运行前提；Phase 12.2 才替换。
+- upstream profile/result/resource 仍混用 engine cwd；后续必须分离 immutable resource root、writable profile root 和 result root。
 - 上游补丁无独立 Git，升级后必须按 `docs/UPSTREAM_PATCHES.md` 重新审计和重放，不得盲目覆盖。
 - 上游结果仍写入共享的 `data/xhs/<format>/`；Phase 8 以记录区间归属，若无关外部进程在同一任务窗口写同一文件，无法区分该外部增量。
 - Phase 7 历史文件未做猜测性回填；只有 Phase 8 后捕获到明确启动快照的任务进入索引。
