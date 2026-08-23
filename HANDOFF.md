@@ -15,18 +15,19 @@ PHASE_10_PRODUCT_COMMIT: afde3ab feat: add platform account center
 PHASE_11_PRODUCT_COMMIT: bde0a0d feat: add local settings and diagnostics
 PHASE_12_2_PRODUCT_COMMIT: bf8e664 feat: add backend sidecar prototype
 PHASE_12_3_IMPLEMENTATION_COMMIT: 68304d6 feat: integrate packaged backend runtime
-CURRENT_PHASE: Phase 12.3 Tauri Resource + User Data Integration COMPLETE
-NEXT_PHASE: Phase 12.4 — Installer Verification
+PHASE_12_4_IMPLEMENTATION_COMMIT: 27dcedb build: add Windows NSIS installer verification
+CURRENT_PHASE: Phase 12.4 Installer Verification BLOCKED
+NEXT_PHASE: Phase 12.4 — clean Windows + installed real Result/export re-verification
 PHASE_9_STARTED: YES — COMPLETE
 PHASE_10_STARTED: YES — COMPLETE
 PHASE_11_STARTED: YES — COMPLETE
-ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype COMPLETE → Phase 12.3 Tauri Resource + User Data Integration COMPLETE → Phase 12.4 Installer Verification → Phase 13 Release Gate
+ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype COMPLETE → Phase 12.3 Resource/Data COMPLETE → Phase 12.4 Installer local PASS / clean-machine BLOCKED → Phase 13 NOT_STARTED
 NO_CLOUD_DEPLOYMENT_REQUIRED: YES
 LONG_TERM_POSITIONING: Local AI-powered Multi-platform Data Acquisition and Analysis Platform
 AI_MODEL_LAYER: DESIGN ONLY — NOT IMPLEMENTED OR PHASED
 MODEL_BACKENDS: Cloud Model, Local Model, Custom API via Model Adapter
 PLATFORMS: xhs, bili
-REAL_VERIFIED: Phase 12.3 portable Tauri/backend/AppLocalData/normal-close; packaged executable auth/WebSocket/task SQLite/Doctor/shutdown; prior xhs + bili Account/Task/Result flows
+REAL_VERIFIED: Phase 12.4 NSIS build/install/reinstall/first-launch/shortcuts/uninstall/data retention; installed health/FIFO start-stop/Doctor/cleanup; clean Windows and installed real export NOT_VERIFIED
 CAPABILITY_REGISTRY: backend/platforms.py; authenticated GET /api/platforms
 RESULT_NORMALIZATION: adapter-owned dataset aliases, directories and normalized fields
 UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新批准不得修改）
@@ -36,12 +37,12 @@ UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新
 
 1. 完整读取本文件和 `SDD.md`；结果实现细节再读 `docs/RESULT_CENTER.md`；
 2. 执行 `git status`、`git branch --show-current`、`git log -5 --oneline`，保护已有修改；
-3. 不重做 Phase 0–12.3，不把上游运行输出误判为产品源码；
-4. Phase 12.3 已完成；只有用户明确要求后才开始 Phase 12.4，不提前创建 updater 或进入 Phase 13；
+3. 不重做 Phase 0–12.3 或 Phase 12.4 已通过的本机 installer 项，不把上游运行输出误判为产品源码；
+4. Phase 12.4 当前因 clean Windows 与真实 Result/export 缺证据而 BLOCKED；只关闭这两个 blocker，不提前创建 updater 或进入 Phase 13；
 5. 合适的阶段节点更新本文件；每次交付前运行与改动匹配的测试，并记录真实结果；
 6. 不在代码、文档、日志或回复中暴露 Cookie、token、真实采集内容或浏览器 Profile 数据。
 
-Phase 12.3 最终基线：Python `73 passed`；Desktop `23 passed` + production build PASS；Rust `3 passed`；PyInstaller onedir、portable Tauri release、packaged crawler help、Backend executable smoke 与无开发工具 PATH 的 Tauri lifecycle smoke 全部 PASS。MediaCrawler-main 完整树 `13911 files / SHA256 d3a49191...b70e` 前后一致。
+Phase 12.4 当前基线：Python `73 passed`；Desktop `23 passed` + production build PASS；Rust `3 passed`；Tauri NSIS current-user setup 构建、本机安装/重新安装/快捷方式/首次启动/卸载/数据保留、安装版 health/FIFO start-stop/Doctor/cleanup 均 PASS。MediaCrawler-main 仍为 `13911 files / 926133596 bytes / source-tree SHA256 14a50a5d...fa9b`，批准补丁 6/6 MATCH。当前主机不是 clean machine，安装版没有真实 result file 可供 preview/export，因此总体 BLOCKED。
 
 ## 当前目标
 
@@ -49,7 +50,7 @@ Phase 12.3 最终基线：Python `73 passed`；Desktop `23 passed` + production 
 
 ## 当前真实状态
 
-- `CURRENT_PHASE: Phase 12.3 Tauri Resource + User Data Integration COMPLETE`；`dist/desktop/` 是无 installer 的 portable release，Tauri 已连接 `backend.exe`、`_internal` 与 engine resources；
+- `CURRENT_PHASE: Phase 12.4 Installer Verification BLOCKED`；官方 NSIS current-user setup 已生成并通过本机安装链，但 clean Windows 与真实 Result/export 尚未通过；
 - 产品仓库已实现 Phase 1 CLI Contract：`backend/contract.py` 提供 `CrawlerRequest`、确定性命令构建和 Cookie 脱敏；
 - `tests/test_contract.py` 覆盖 search/detail/creator、布尔值、数量边界、组合校验和 Cookie 脱敏；
 - Phase 2 已实现 `ProcessManager`、`CrawlerGateway`、`MediaCrawlerCliEngine`、`RuntimeResolver`、stdout/stderr 独立捕获、有界脱敏日志和 Windows 进程树清理；
@@ -89,7 +90,7 @@ Phase 12.3 最终基线：Python `73 passed`；Desktop `23 passed` + production 
 
 ## 下一步（只做这一项）
 
-Phase 12.4 — Installer Verification。开始前必须先确认用户明确要求；只建立/验证 Windows installer、安装/升级/卸载与用户数据保留，不实现 updater、AI Model Layer 或 Phase 13 Release Gate。
+继续 Phase 12.4 — Installer Verification：在真实 clean Windows 10/11 x64 环境复验 setup/首次启动，并使用已登录或明确授权的本地 session 生成真实结果，完成安装版 Result Center preview/export。两项证据齐全前保持 BLOCKED；不实现 updater、AI Model Layer，也不进入 Phase 13。
 
 ## 已批准路线
 
@@ -124,6 +125,10 @@ scripts/backend_sidecar.py                            frozen backend/crawler 双
 scripts/build_backend_sidecar.ps1                     PyInstaller onedir、upstream hash gate 与 Tauri resource staging
 scripts/build_tauri_portable.ps1                      无 installer 的 portable Tauri release 构建
 scripts/smoke_tauri_portable.ps1                      无开发工具 PATH 的 health/AppLocalData/关闭清理 smoke
+scripts/build_tauri_installer.ps1                     Tauri NSIS current-user installer 构建
+scripts/smoke_tauri_installed.ps1                     安装版 Desktop health/AppLocalData/immutable resource/关闭 smoke
+scripts/smoke_installed_backend_functional.ps1        安装版 Account/FIFO start-stop/Doctor/进程 smoke
+scripts/smoke_tauri_uninstall.ps1                     静默卸载、快捷方式清理与 AppLocalData 整树保留 smoke
 tests/test_contract.py                                Phase 1 测试
 tests/test_runtime.py                                 Phase 2 生命周期测试
 tests/test_smoke.py                                   真实 CLI help Gateway smoke
@@ -204,6 +209,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke_tauri_portable
 
 `build_backend_sidecar.ps1` 构建前校验 `XHS_BROWSER_001` 六文件 SHA256；release runtime 不读取 Python、uv、Node、Rust、`.venv`、sibling repository 或 build-machine absolute path。
 
+Phase 12.4 NSIS installer 构建与本机验收：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_tauri_installer.ps1
+# 安装 setup 后：
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke_tauri_installed.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke_installed_backend_functional.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke_tauri_uninstall.ps1
+```
+
+构建产物位于 `desktop/src-tauri/target/release/bundle/nsis/`。installer smoke 会写入本机 AppLocalData 测试任务，并验证卸载保留；运行前必须确认没有已有安装或占用 8765 的进程。以上本机脚本不能替代 clean Windows 证据。
+
 需要验证本体时，从工作区进入其目录执行；默认只允许运行，新的修改需要明确批准：
 
 ```powershell
@@ -231,6 +248,13 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-08-23：Phase 12.4 Tauri NSIS x64 current-user setup 完整构建 PASS；`MediaCrawler Desktop_0.1.0_x64-setup.exe` 为 130150173 bytes，SHA256 `EB24D5363D1E0FA68653173CA8A5D8693807777C71C4FE3CE3191FC31916184D`，MSI 产物 0。首次官方 NSIS tool 下载遇到网络 timeout；经官方 GitHub API 下载并按 Tauri 固定 SHA1 校验 NSIS 3.11 与 `nsis_tauri_utils` 后，完整脚本重跑 PASS。
+- 2026-08-23：本机 current-user 静默安装与重新安装均 exit 0；安装目录为 `%LOCALAPPDATA%\MediaCrawler Desktop`，Desktop/Start Menu shortcuts、首次启动、system-only child PATH health、AppLocalData 必需目录和 immutable install tree 零写入 PASS。
+- 2026-08-23：安装资源 Backend XHS/Bilibili status=`unknown`（fresh profile 的真实状态）；双任务 FIFO queue/start/stop 均 `cancelled`，Result list 可见，Doctor 为 `PACKAGED/SIDECAR_READY/ENGINE_OK`。没有 `result_files`，真实 preview/export NOT_RUN。
+- 2026-08-23：两次静默卸载均 exit 0；最终安装目录/registry/shortcuts 删除，AppLocalData 在卸载前后 `8 files / 271951 bytes / SHA256 d83a34e1...a704` 完全一致。Desktop/backend/crawler/owned browser=0，8765 释放，原有 7 个浏览器 PID 全部存活。
+- 2026-08-23：installer/payload denylist 扫描 0；未发现 Cookie/profile、数据库、任务、结果、日志、test result 或 credential 文件。installer `NotSigned`，不得视为公开发布产物。
+- 2026-08-23：当前验证主机为 Windows 11 企业版 x64 build 26200，WebView2 151.0.4129.101、Edge/Chrome 可用，但 Python/uv/Node/Rust/Cargo 均已安装；Windows Sandbox、Hyper-V module、VirtualBox 均不可用。因此 clean-machine gate BLOCKED，不伪造 PASS。
+- 2026-08-23：Phase 12.4 回归：Python 73 passed（1 个既有 Starlette 弃用警告）；Desktop 23 passed + production build PASS（既有约 1.16 MiB chunk warning）；Rust fmt check PASS + 3 passed。
 - 2026-08-23：Phase 11 `pytest -q` 71 passed（1 个既有 Starlette 弃用警告）；`npm test -- --run` 23 passed；`npm run build` PASS（既有约 1.18 MB chunk 警告）；`cargo check` PASS；`cargo test` 2 passed（既有 Windows linker 信息）。
 - 2026-08-23：真实 Tauri Settings 五分区、保存、Environment Doctor 与 allowlisted report PASS；报告 11 项 OK，唯一 warning 是开发模式预期的 `SIDECAR_PLACEHOLDER`。报告未发现 Cookie、API token、proxy credential、session credential、browser storage 或敏感 URL。
 - 2026-08-23：真实 Tauri 正常关闭后 Desktop/backend owned processes cleared，8765 released；Phase 11 未新增依赖或修改上游。
@@ -687,9 +711,70 @@ NEXT:
 Phase 12.4 — Installer Verification
 ```
 
+## Phase 12.4 交付摘要
+
+```text
+PHASE:
+Phase 12.4 — Installer Verification
+
+STATUS:
+BLOCKED
+
+INSTALLER:
+- Tauri official NSIS x64 / currentUser / downloadBootstrapper
+- setup build、install、reinstall、first launch、Desktop/Start Menu shortcuts、uninstall：PASS
+- MSI：NOT_BUILT
+
+ENVIRONMENT:
+- installed child PATH limited to Windows system directories：health PASS
+- Windows 11 x64 development host：PASS
+- clean Windows 10/11 x64 without development tools：BLOCKED（无可用 Sandbox/Hyper-V/VirtualBox）
+
+FUNCTIONAL SMOKE:
+- Account status：xhs unknown / bili unknown（fresh profile 的真实状态）
+- Task create / FIFO queue / start / stop：PASS；4 smoke tasks cancelled
+- Result list：PASS；real result file / preview / export：BLOCKED（0 result_files）
+- Environment Doctor：PACKAGED / SIDECAR_READY / ENGINE_OK
+
+SECURITY:
+- installed tree / staged payload denylist：0
+- Cookie/token/API credential/browser profile/SQLite/test result/log payload：NOT_FOUND
+- AppLocalData uninstall retention：PASS，before/after tree SHA256 MATCH
+- installer signature：NotSigned（local verification only）
+
+PROCESS CLEANUP:
+- Desktop/backend/crawler/owned browser：0
+- unrelated browser PID：7/7 survived
+- 8765：released
+
+MEDIA_CRAWLER_MAIN:
+UNCHANGED
+- 13911 files / 926133596 bytes
+- source-tree SHA256: 14a50a5d634793967c7b7d8e1665746c5b9413cea5745812391b2ea4003cfa9b
+- approved patch hashes: 6/6 MATCH
+
+TESTS:
+- Python: 73 passed
+- Desktop: 23 passed + production build PASS
+- Rust: fmt check PASS + 3 passed
+
+LIMITATIONS:
+- no clean Windows 10/11 x64 execution evidence
+- no logged-in installed profile or real result file; Result preview/export not verified
+- installer is unsigned; SmartScreen/reputation and public distribution not qualified
+- upstream non-commercial license still requires approval before distribution/commercial use
+
+GIT:
+- 27dcedb build: add Windows NSIS installer verification
+
+NEXT:
+- remain in Phase 12.4; close clean Windows and installed real Result/export blockers
+- Phase 13: NOT_STARTED
+```
+
 ## 未决事项
 
-- Phase 12.1 production packaging 审计见 `docs/PRODUCTION_PACKAGING_AUDIT.md`；sidecar/resource/AppLocalData blocker 已在 Phase 12.3 关闭，installer、签名、clean Windows 与许可证 blocker 留给 Phase 12.4/13。
+- Phase 12.1 production packaging 审计见 `docs/PRODUCTION_PACKAGING_AUDIT.md`；sidecar/resource/AppLocalData blocker 已在 Phase 12.3 关闭，NSIS 本机 installer 验证已完成；clean Windows、真实安装版 Result/export、签名与许可证仍阻塞 Phase 12.4/正式分发。
 - AI Model Layer 当前只是长期架构路线；未选择模型、供应商或协议，未定义实施阶段，不得提前创建空 Adapter 或引入 SDK。
 - 未来 Cloud Model 必须经用户明确选择，只发送明确范围的脱敏数据；模型凭据和派生分析的持久化/来源边界需在实施前单独审计。
 - upstream 许可证限制非商业学习/研究用途；安装包分发和任何商业用途须先获得书面授权/法律确认。

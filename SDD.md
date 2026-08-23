@@ -2,7 +2,7 @@
 
 > 状态：V1 设计基线
 >
-> 实现进度：Phase 12.3 Tauri Resource + User Data Integration COMPLETE；下一步仅为 Phase 12.4 — Installer Verification
+> 实现进度：Phase 12.4 Installer Verification BLOCKED；本机 NSIS 验证通过，但 clean Windows 与真实结果导出尚无证据，下一步仍只关闭 Phase 12.4 blocker
 >
 > 更新日期：2026-08-23
 >
@@ -196,8 +196,8 @@ Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册
 9. 建立平台能力注册表与适配边界，并以 Bilibili 真实闭环验证 Task、Scheduler、API、Desktop 和 Result Center 的平台无关性（已完成）。
 10. 建立本地 Account Center 与平台 session 管理（已完成）。
 11. 提供本地 Settings 与脱敏 Environment Doctor（已完成）。
-12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（12.1 审计、12.2 sidecar 原型已完成；12.3 尚未开始）。
-13. 在接近干净的 Windows 10/11 环境通过 Release Gate 后标记 V1 ready（尚未开始）。
+12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（12.1–12.3 已完成；12.4 本机 NSIS 验证通过，但 clean Windows 与真实结果导出阻塞，状态为 BLOCKED）。
+13. 在接近干净的 Windows 10/11 环境通过 Release Gate 后标记 V1 ready（未进入）。
 
 Phase 8 已完成：任务增量归属、SQLite v2、格式适配、脱敏预览/导出、结果 API 与 Desktop Result Center 均通过自动化和真实 XHS Search + Comments 验收。
 
@@ -309,7 +309,20 @@ Phase 11 已完成并通过：SQLite schema v4 migration、认证 Settings/Diagn
 - XHS 与 Bilibili Task、Account Center 和 Result Center 可运行，关闭后 Desktop/backend/crawler/owned browser 无残留且端口释放；
 - 安装、升级、卸载及用户数据保留策略通过验证；bundle 不含开发绝对路径或未审计 upstream。
 
-Phase 12.1 只读审计和 Phase 12.2 sidecar prototype 已完成。Phase 12.3 已将 PyInstaller 6.22.2 onedir sidecar、embedded crawler runtime 与 engine resources 接入 Tauri `externalBin` / `resources`，将生产 SQLite/tasks/logs/exports/browser profiles/results 切到 `app_local_data_dir`，并保留 session token、readiness、graceful shutdown 和 PID ownership cleanup。无开发工具 PATH 的 portable release 已通过 Backend health、AppLocalData 初始化、窗口关闭、owned backend 清理和 8765 释放；独立 executable smoke 已通过 auth、WebSocket、任务落库、packaged diagnostics 和 shutdown。HTTP API、WebSocket、TaskService、PlatformAdapter、Result Center、Account Center 和 upstream 均未修改；本阶段没有生成 installer。下一步仅为 Phase 12.4 — Installer Verification。
+Phase 12.1 只读审计和 Phase 12.2 sidecar prototype 已完成。Phase 12.3 已将 PyInstaller 6.22.2 onedir sidecar、embedded crawler runtime 与 engine resources 接入 Tauri `externalBin` / `resources`，将生产 SQLite/tasks/logs/exports/browser profiles/results 切到 `app_local_data_dir`，并保留 session token、readiness、graceful shutdown 和 PID ownership cleanup。无开发工具 PATH 的 portable release 已通过 Backend health、AppLocalData 初始化、窗口关闭、owned backend 清理和 8765 释放；独立 executable smoke 已通过 auth、WebSocket、任务落库、packaged diagnostics 和 shutdown。HTTP API、WebSocket、TaskService、PlatformAdapter、Result Center、Account Center 和 upstream 均未修改；Phase 12.3 当时没有生成 installer，installer 工作由以下 Phase 12.4 记录。
+
+### Phase 12.4 — Installer Verification
+
+状态：**BLOCKED**（2026-08-23）。
+
+- Installer：Tauri 官方 NSIS x64、`currentUser`、默认 `downloadBootstrapper`；没有 MSI。`0.1.0` setup 构建、两次静默安装、LocalAppData 安装位置、首次启动、桌面/开始菜单快捷方式、重新安装和两次卸载均通过；卸载默认保留 AppLocalData。
+- Environment：当前 Windows 11 企业版 x64 主机使用仅含 Windows 系统目录的 child `PATH` 启动安装版 Desktop/backend，health 通过，证明运行链未调用 Python、uv、Node、Rust 或 Cargo；但该主机实际安装了这些开发工具，且没有可调用的 Windows Sandbox、Hyper-V 或 VirtualBox，因此不构成 clean-machine 证据。
+- Functional smoke：安装资源中的 Backend 返回 XHS/Bilibili 真实 `unknown` 状态；两任务 FIFO queue、start、stop/cancel、Result list 与 Environment Doctor `PACKAGED` / `SIDECAR_READY` / `ENGINE_OK` 通过。fresh AppLocalData 没有已登录 profile 或真实 `result_files`，因此记录预览和 export 未运行，不以伪造结果替代。
+- Security：安装树 2764 文件和构建 payload denylist 扫描均为 0；未发现 Cookie/profile、数据库、任务、结果、日志、测试结果或凭据文件。安装目录运行前后零变化；AppLocalData 在卸载前后文件数、字节数与整树 SHA256 一致。installer 未签名，只允许本机验证，不视为可公开分发产物。
+- Cleanup：正常关闭和功能 smoke 后 Desktop/backend/crawler/owned browser 均为 0，7 个无关浏览器 PID 保持存活，8765 释放；最终 installer 已卸载，用户数据保留。
+- Git：`27dcedb build: add Windows NSIS installer verification`。
+
+Phase 12.4 只有在真实 clean Windows 10/11 x64 环境完成安装链，并以已登录/授权 session 取得真实结果、完成安装版 Result Center preview/export 后才能改为 PASS；此前不得进入 Phase 13。
 
 ## 12. Phase 13 — Release Gate
 
