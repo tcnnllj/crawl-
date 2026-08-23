@@ -26,7 +26,7 @@ class TaskRepository(Protocol):
 
 
 class SQLiteTaskRepository:
-    SCHEMA_VERSION = 3
+    SCHEMA_VERSION = 4
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path or Path(__file__).resolve().parents[1] / "data" / "app.db")
@@ -106,6 +106,22 @@ class SQLiteTaskRepository:
                     error_message TEXT
                 )""")
                 connection.execute("PRAGMA user_version = 3")
+            if version < 4:
+                connection.execute("""CREATE TABLE IF NOT EXISTS application_settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    language TEXT NOT NULL,
+                    theme TEXT NOT NULL,
+                    start_behavior TEXT NOT NULL,
+                    browser_mode TEXT NOT NULL,
+                    data_directory TEXT NOT NULL,
+                    proxy_mode TEXT NOT NULL,
+                    proxy_url TEXT NOT NULL,
+                    default_max_items INTEGER NOT NULL,
+                    comments_default INTEGER NOT NULL CHECK (comments_default IN (0, 1)),
+                    debug_log_level TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )""")
+                connection.execute("PRAGMA user_version = 4")
 
     @staticmethod
     def _values(task: CrawlerTask) -> tuple:

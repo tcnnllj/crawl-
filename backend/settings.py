@@ -1,0 +1,351 @@
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import threading
+from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .contract import CrawlerRequest, redact_text, validate_proxy_url
+from .platforms import get_platform_adapter, list_platforms
+from .runtime import RuntimeResolver
+from .task_service import TaskService
+
+
+class SettingsError(RuntimeError):
+    def __init__(self, code: str, message: str, status_code: int = 400):
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+
+
+class _SettingsModel(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+
+class GeneralSettings(_SettingsModel):
+    language: Literal["zh-CN"] = "zh-CN"
+    theme: Literal["light", "dark", "system"] = "light"
+    start_behavior: Literal["dashboard", "new", "tasks"] = Field("dashboard", alias="startBehavior")
+
+
+class BrowserSettings(_SettingsModel):
+    mode: Literal["managed", "existing"] = "managed"
+
+
+class DataSettings(_SettingsModel):
+    data_directory: str = Field(alias="dataDirectory", min_length=1, max_length=1024)
+
+
+class ProxySettings(_SettingsModel):
+    mode: Literal["none", "system", "manual"] = "none"
+    url: str = Field("", max_length=2048)
+
+    @model_validator(mode="after")
+    def validate_url(self):
+        self.url = self.url.strip()
+        if self.mode == "manual":
+            self.url = validate_proxy_url(self.url)
+        elif self.url:
+            raise ValueError("proxy URL is only allowed in manual mode")
+        return self
+
+
+class AdvancedSettings(_SettingsModel):
+    default_max_items: int = Field(3, ge=1, le=10_000, alias="defaultMaxItems")
+    comments_default: bool = Field(False, alias="commentsDefault")
+    debug_log_level: Literal["error", "warning", "info", "debug"] = Field("info", alias="debugLogLevel")
+
+
+class SettingsUpdate(_SettingsModel):
+    general: GeneralSettings
+    browser: BrowserSettings
+    data: DataSettings
+    proxy: ProxySettings
+    advanced: AdvancedSettings
+
+
+class SettingsService:
+    def __init__(
+        self,
+        database: Path,
+        task_service: TaskService,
+        accounts,
+        resolver: RuntimeResolver | None = None,
+        backend_port: int | None = None,
+    ):
+        self.database = Path(database).resolve()
+        self.task_service = task_service
+        self.accounts = accounts
+        self.resolver = resolver or RuntimeResolver()
+        self.backend_port = backend_port or int(os.environ.get("MEDIACRAWLER_API_PORT", "8765"))
+        self._initial_data_root = task_service.data_root.resolve()
+        self._lock = threading.Lock()
+        try:
+            self._apply(self.get())
+        except SettingsError:
+            pass
+
+    def _connect(self):
+        connection = sqlite3.connect(self.database, timeout=10)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def _default(self) -> SettingsUpdate:
+        return SettingsUpdate(
+            general=GeneralSettings(),
+            browser=BrowserSettings(),
+            data=DataSettings(data_directory=str(self._initial_data_root)),
+            proxy=ProxySettings(),
+            advanced=AdvancedSettings(),
+        )
+
+    def get(self) -> SettingsUpdate:
+        try:
+            with self._connect() as connection:
+                row = connection.execute("SELECT * FROM application_settings WHERE id = 1").fetchone()
+        except sqlite3.Error as exc:
+            raise SettingsError("SETTINGS_READ_FAILED", "Settings could not be read.", 500) from exc
+        if row is None:
+            return self._default()
+        try:
+            return SettingsUpdate(
+                general={
+                    "language": row["language"],
+                    "theme": row["theme"],
+                    "startBehavior": row["start_behavior"],
+                },
+                browser={"mode": row["browser_mode"]},
+                data={"dataDirectory": row["data_directory"]},
+                proxy={"mode": row["proxy_mode"], "url": row["proxy_url"]},
+                advanced={
+                    "defaultMaxItems": row["default_max_items"],
+                    "commentsDefault": bool(row["comments_default"]),
+                    "debugLogLevel": row["debug_log_level"],
+                },
+            )
+        except (KeyError, ValueError) as exc:
+            raise SettingsError("SETTINGS_INVALID", "Stored settings are invalid.", 500) from exc
+
+    def update(self, settings: SettingsUpdate) -> SettingsUpdate:
+        directory = self._validate_directory(settings.data.data_directory)
+        settings.data.data_directory = str(directory)
+        now = datetime.now(timezone.utc).isoformat()
+        values = (
+            settings.general.language,
+            settings.general.theme,
+            settings.general.start_behavior,
+            settings.browser.mode,
+            settings.data.data_directory,
+            settings.proxy.mode,
+            settings.proxy.url,
+            settings.advanced.default_max_items,
+            int(settings.advanced.comments_default),
+            settings.advanced.debug_log_level,
+            now,
+        )
+        try:
+            with self._lock, self._connect() as connection:
+                connection.execute(
+                    """INSERT INTO application_settings VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                    language=excluded.language, theme=excluded.theme,
+                    start_behavior=excluded.start_behavior, browser_mode=excluded.browser_mode,
+                    data_directory=excluded.data_directory, proxy_mode=excluded.proxy_mode,
+                    proxy_url=excluded.proxy_url, default_max_items=excluded.default_max_items,
+                    comments_default=excluded.comments_default, debug_log_level=excluded.debug_log_level,
+                    updated_at=excluded.updated_at""",
+                    values,
+                )
+        except sqlite3.Error as exc:
+            raise SettingsError("SETTINGS_SAVE_FAILED", "Settings could not be saved.", 500) from exc
+        self._apply(settings)
+        return settings
+
+    @staticmethod
+    def _validate_directory(value: str) -> Path:
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise SettingsError("DIRECTORY_INVALID", "Data directory must be an absolute path.")
+        path = path.resolve()
+        if not path.is_dir():
+            raise SettingsError("DIRECTORY_NOT_FOUND", "Data directory does not exist.")
+        try:
+            with tempfile.NamedTemporaryFile(prefix=".mediacrawler-write-", dir=path):
+                pass
+        except OSError as exc:
+            raise SettingsError("DIRECTORY_NOT_WRITABLE", "Data directory is not writable.") from exc
+        return path
+
+    def _apply(self, settings: SettingsUpdate) -> None:
+        try:
+            data_root = self._validate_directory(settings.data.data_directory)
+        except SettingsError:
+            return
+        self.task_service.data_root = data_root
+        if self.task_service.result_service:
+            self.task_service.result_service.add_data_root(data_root)
+        logging.getLogger().setLevel(settings.advanced.debug_log_level.upper())
+
+    def apply_task_defaults(self, request: CrawlerRequest) -> None:
+        settings = self.get()
+        definition = get_platform_adapter(request.platform).definition
+        if "max_items" not in request.model_fields_set:
+            minimum = definition.search_min_items if request.crawler_type == "search" else 1
+            request.max_items = min(definition.max_items, max(minimum, settings.advanced.default_max_items))
+        if "comments" not in request.model_fields_set:
+            request.comments = settings.advanced.comments_default and definition.comments
+        if "browser_mode" not in request.model_fields_set:
+            request.browser_mode = settings.browser.mode
+        request.proxy_mode = settings.proxy.mode
+        request.proxy_url = settings.proxy.url
+        get_platform_adapter(request.platform).validate(
+            request.crawler_type,
+            request.login_type,
+            request.max_items,
+            request.comments,
+            request.sub_comments,
+        )
+
+    def response(self, settings: SettingsUpdate | None = None) -> dict:
+        settings = settings or self.get()
+        browsers = self._browsers()
+        profiles = self._profiles()
+        data_root = Path(settings.data.data_directory)
+        try:
+            results_directory = str(self.resolver.resolve().engine_root / "data")
+        except Exception:
+            results_directory = "Unavailable"
+        response = settings.model_dump(by_alias=True)
+        response["browser"].update({
+            "currentBrowser": next((item["id"] for item in browsers if item["installed"]), None),
+            "detectedBrowsers": browsers,
+            "managedProfiles": profiles,
+        })
+        response["data"].update({
+            "resultsDirectory": results_directory,
+            "exportDirectory": str(data_root / "tasks") + os.sep + "<task-id>" + os.sep + "exports",
+        })
+        response["advanced"]["backendPort"] = self.backend_port
+        return response
+
+    def diagnostics(self) -> dict:
+        settings = self.get()
+        checks: list[dict] = []
+
+        def add(identifier: str, label: str, status: str, code: str, message: str) -> None:
+            checks.append({"id": identifier, "label": label, "status": status, "code": code, "message": redact_text(message)})
+
+        add("desktop", "Desktop version", "ok", "DESKTOP_OK", self._version())
+        add("backend", "Backend health", "ok", "BACKEND_OK", "Local FastAPI service is responding.")
+        try:
+            with self._connect() as connection:
+                integrity = connection.execute("PRAGMA quick_check").fetchone()[0]
+                schema = connection.execute("PRAGMA user_version").fetchone()[0]
+            status = "ok" if integrity == "ok" else "error"
+            add("sqlite", "SQLite", status, "SQLITE_OK" if status == "ok" else "SQLITE_ERROR", f"quick_check={integrity}; schema={schema}")
+        except sqlite3.Error:
+            add("sqlite", "SQLite", "error", "SQLITE_ERROR", "Database check failed.")
+        try:
+            directory = self._validate_directory(settings.data.data_directory)
+            add("data", "Data directory", "ok", "DATA_WRITABLE", str(directory))
+        except SettingsError as exc:
+            add("data", "Data directory", "error", exc.code, str(exc))
+        browsers = self._browsers()
+        installed = [item["name"] for item in browsers if item["installed"]]
+        add(
+            "browser", "Browser", "ok" if installed else "error",
+            "BROWSER_OK" if installed else "BROWSER_NOT_FOUND",
+            ", ".join(installed) if installed else "Chrome or Edge was not found.",
+        )
+        try:
+            runtime = self.resolver.resolve()
+            add("engine", "MediaCrawler engine", "ok", "ENGINE_OK", str(runtime.engine_root))
+            add("runtime", "Python/backend runtime", "ok", "RUNTIME_OK", f"Python {sys.version.split()[0]}; launcher available")
+        except Exception as exc:
+            add("engine", "MediaCrawler engine", "error", "ENGINE_UNAVAILABLE", str(exc))
+            add("runtime", "Python/backend runtime", "error", "RUNTIME_UNAVAILABLE", f"Python {sys.version.split()[0]}; crawler launcher unavailable")
+        development = (Path(__file__).resolve().parents[1] / "desktop" / "src-tauri").is_dir()
+        add("development", "Development state", "ok", "DEVELOPMENT" if development else "PACKAGED", "Source development tree" if development else "Packaged runtime")
+        add("sidecar", "Packaged sidecar", "warning" if development else "ok", "SIDECAR_PLACEHOLDER" if development else "SIDECAR_READY", "Not used in development mode." if development else "Packaged runtime owns the backend.")
+        add("port", "Backend port", "ok", "PORT_OWNED", f"127.0.0.1:{self.backend_port} is owned by the responding backend.")
+        active = self.task_service.scheduler.active_task_id
+        account_busy = bool(getattr(self.accounts, "is_busy", False))
+        add("crawler", "Active crawler", "warning" if active or account_busy else "ok", "CRAWLER_ACTIVE" if active or account_busy else "CRAWLER_IDLE", active or ("account operation" if account_busy else "No active crawler."))
+        profiles = self._profiles()
+        existing = sum(1 for profile in profiles if profile["exists"])
+        add("profiles", "Known profiles", "ok", "PROFILES_OK", f"{existing}/{len(profiles)} managed profiles exist.")
+        overall = "error" if any(item["status"] == "error" for item in checks) else "warning" if any(item["status"] == "warning" for item in checks) else "ok"
+        return {"generatedAt": datetime.now(timezone.utc).isoformat(), "overallStatus": overall, "checks": checks}
+
+    def report(self) -> dict:
+        diagnostics = self.diagnostics()
+        settings = self.get()
+        allowed = {
+            "generatedAt": diagnostics["generatedAt"],
+            "desktopVersion": self._version(),
+            "overallStatus": diagnostics["overallStatus"],
+            "configuration": {
+                "language": settings.general.language,
+                "theme": settings.general.theme,
+                "startBehavior": settings.general.start_behavior,
+                "browserMode": settings.browser.mode,
+                "proxyMode": settings.proxy.mode,
+                "defaultMaxItems": settings.advanced.default_max_items,
+                "commentsDefault": settings.advanced.comments_default,
+                "debugLogLevel": settings.advanced.debug_log_level,
+                "backendPort": self.backend_port,
+            },
+            "checks": diagnostics["checks"],
+        }
+        content = redact_text(json.dumps(allowed, ensure_ascii=False, indent=2))
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        return {"fileName": f"mediacrawler-diagnostics-{stamp}.json", "content": content}
+
+    def _profiles(self) -> list[dict]:
+        try:
+            browser_data = self.resolver.resolve().engine_root / "browser_data"
+        except Exception:
+            browser_data = None
+        return [
+            {
+                "platform": definition.id,
+                "platformName": definition.display_name,
+                "profileId": get_platform_adapter(definition.id).managed_profile,
+                "exists": bool(browser_data and (browser_data / get_platform_adapter(definition.id).managed_profile).is_dir()),
+            }
+            for definition in list_platforms()
+        ]
+
+    @staticmethod
+    def _browsers() -> list[dict]:
+        program_files = [os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), os.environ.get("LOCALAPPDATA")]
+        candidates = {
+            "chrome": [shutil.which("chrome"), shutil.which("google-chrome"), *(
+                str(Path(root) / "Google/Chrome/Application/chrome.exe") for root in program_files if root
+            )],
+            "edge": [shutil.which("msedge"), *(
+                str(Path(root) / "Microsoft/Edge/Application/msedge.exe") for root in program_files if root
+            )],
+        }
+        names = {"chrome": "Google Chrome", "edge": "Microsoft Edge"}
+        return [
+            {"id": identifier, "name": names[identifier], "installed": any(path and Path(path).is_file() for path in paths)}
+            for identifier, paths in candidates.items()
+        ]
+
+    @staticmethod
+    def _version() -> str:
+        try:
+            return version("mediacrawler-desktop")
+        except PackageNotFoundError:
+            return "0.1.0"

@@ -50,8 +50,13 @@ class ResultService:
         self.task_repository = task_repository
         self.engine_root = Path(engine_root).resolve()
         self.data_root = Path(data_root).resolve()
+        self.data_roots = {self.data_root}
         self._captures: dict[str, dict[Path, _FileState] | Exception] = {}
         self._folder_opener = folder_opener or self._default_folder_opener
+
+    def add_data_root(self, path: Path) -> None:
+        self.data_root = Path(path).resolve()
+        self.data_roots.add(self.data_root)
 
     def begin_capture(self, task: CrawlerTask) -> None:
         try:
@@ -237,7 +242,7 @@ class ResultService:
         temporary: Path | None = None
         try:
             directory = task.output_directory.resolve() / "exports"
-            if not directory.is_relative_to(self.data_root / "tasks"):
+            if not any(directory.is_relative_to(root / "tasks") for root in self.data_roots):
                 raise ResultExportError("export directory is outside the product task directory")
             directory.mkdir(parents=True, exist_ok=True)
             target = directory / f"{task.platform}_{file.dataset_type}_{uuid4().hex[:8]}.{output_format}"

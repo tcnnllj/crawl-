@@ -124,6 +124,25 @@ describe("desktop app", () => {
     await waitFor(() => expect(verify).toHaveBeenCalledWith("xhs"));
   });
 
+  it("renders settings, saves through the API client, and generates a redacted report", async () => {
+    window.location.hash = "#/settings";
+    const client = new MockTaskApiClient([], false);
+    const update = vi.spyOn(client, "updateSettings");
+    const report = vi.spyOn(client, "createDiagnosticsReport");
+    render(<App client={client} />);
+
+    expect(await screen.findByText("启动后打开")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("tab", { name: "环境检查" }));
+    expect(await screen.findByText("Desktop version")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "生成脱敏报告" }));
+    await waitFor(() => expect(report).toHaveBeenCalled());
+    expect(await screen.findByText("mediacrawler-diagnostics-mock.json")).toBeInTheDocument();
+    expect(screen.queryByText(/password/i)).not.toBeInTheDocument();
+  });
+
   it("starts and stops a task through the detail controls", async () => {
     const client = new MockTaskApiClient([], false);
     const task = await client.createTask(request);

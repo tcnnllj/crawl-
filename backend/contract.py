@@ -1,5 +1,6 @@
 import re
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -21,6 +22,8 @@ class CrawlerRequest(BaseModel):
     )
     headless: bool = False
     browser_mode: Literal["managed", "existing"] = Field("managed", alias="browserMode")
+    proxy_mode: Literal["none", "system", "manual"] = Field("none", alias="proxyMode")
+    proxy_url: str = Field("", alias="proxyUrl", max_length=2048)
     cookies: str = ""
 
     @model_validator(mode="after")
@@ -31,10 +34,16 @@ class CrawlerRequest(BaseModel):
         adapter = get_platform_adapter(self.platform)
         if "max_items" not in self.model_fields_set:
             self.max_items = adapter.definition.default_max_items
+            self.model_fields_set.discard("max_items")
         if self.sub_comments and not self.comments:
             raise ValueError("subComments requires comments")
         if self.login_type == "cookie" and not self.cookies.strip():
             raise ValueError("cookie login requires cookies")
+        self.proxy_url = self.proxy_url.strip()
+        if self.proxy_mode == "manual":
+            self.proxy_url = validate_proxy_url(self.proxy_url)
+        elif self.proxy_url:
+            raise ValueError("proxy URL is only allowed in manual mode")
         adapter.validate(
             self.crawler_type,
             self.login_type,
@@ -79,6 +88,14 @@ def build_command(request: CrawlerRequest) -> list[str]:
     ]
     if request.cookies:
         command.extend(["--cookies", request.cookies])
+    if request.proxy_mode == "manual":
+        command.extend([
+            "--enable_ip_proxy", "true",
+            "--ip_proxy_provider_name", "static",
+            "--static_proxy_url", request.proxy_url,
+        ])
+    else:
+        command.extend(["--enable_ip_proxy", "false"])
     return command
 
 
@@ -110,6 +127,21 @@ def command_for_log(command: list[str]) -> list[str]:
         if index < len(safe):
             safe[index] = "***"
     return [redact_text(argument) for argument in safe]
+
+
+def validate_proxy_url(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("manual proxy port is invalid") from exc
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or port is None:
+        raise ValueError("manual proxy must be an HTTP(S) URL with an explicit port")
+    if parsed.username or parsed.password:
+        raise ValueError("proxy credentials cannot be stored")
+    if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+        raise ValueError("manual proxy URL cannot contain a path, query, or fragment")
+    return value.rstrip("/")
 
 
 _SECRET_PATTERNS = (

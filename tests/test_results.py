@@ -208,7 +208,7 @@ def test_excel_metadata_missing_file_and_schema_migration(tmp_path):
     migrated = SQLiteTaskRepository(repository.path)
     assert migrated.get(task.id).id == task.id
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_partial_malformed_and_discovery_failure_do_not_change_task_status(tmp_path):

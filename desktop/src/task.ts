@@ -39,6 +39,7 @@ export interface CreateTaskRequest {
   subComments: boolean;
   saveOption: SaveOption;
   headless: boolean;
+  browserMode?: "managed" | "existing";
 }
 
 export interface Task {
@@ -145,6 +146,50 @@ export interface ResultExport {
   fileName: string;
   path: string;
   recordCount: number;
+}
+
+export interface AppSettings {
+  general: {
+    language: "zh-CN";
+    theme: "light" | "dark" | "system";
+    startBehavior: "dashboard" | "new" | "tasks";
+  };
+  browser: {
+    mode: "managed" | "existing";
+    currentBrowser: "chrome" | "edge" | null;
+    detectedBrowsers: { id: "chrome" | "edge"; name: string; installed: boolean }[];
+    managedProfiles: { platform: Platform; platformName: string; profileId: string; exists: boolean }[];
+  };
+  data: { dataDirectory: string; resultsDirectory: string; exportDirectory: string };
+  proxy: { mode: "none" | "system" | "manual"; url: string };
+  advanced: { defaultMaxItems: number; commentsDefault: boolean; debugLogLevel: "error" | "warning" | "info" | "debug"; backendPort: number };
+}
+
+export interface SettingsUpdate {
+  general: AppSettings["general"];
+  browser: Pick<AppSettings["browser"], "mode">;
+  data: Pick<AppSettings["data"], "dataDirectory">;
+  proxy: AppSettings["proxy"];
+  advanced: Omit<AppSettings["advanced"], "backendPort">;
+}
+
+export interface DiagnosticCheck {
+  id: string;
+  label: string;
+  status: "ok" | "warning" | "error";
+  code: string;
+  message: string;
+}
+
+export interface Diagnostics {
+  generatedAt: string;
+  overallStatus: "ok" | "warning" | "error";
+  checks: DiagnosticCheck[];
+}
+
+export interface DiagnosticsReport {
+  fileName: string;
+  content: string;
 }
 
 export class ApiError extends Error {

@@ -63,5 +63,7 @@ button, input { font: inherit; }
 .result-toolbar { margin-bottom: 16px; }
 .result-pagination { margin-top: 16px; text-align: right; }
 .raw-record { padding: 14px; overflow: auto; border-radius: 8px; background: #101827; color: #d7e0ec; white-space: pre-wrap; overflow-wrap: anywhere; }
+.settings-pane { max-width: 920px; min-height: 360px; padding: 4px 12px 12px; }
+.diagnostics-report { max-height: 320px; padding: 14px; overflow: auto; border-radius: 8px; background: #101827; color: #d7e0ec; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ant-layout-sider { position: relative; box-shadow: 2px 0 12px rgba(15,23,42,.12); }
 .ant-table-wrapper .ant-table { border-radius: 8px; }

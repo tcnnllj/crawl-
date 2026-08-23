@@ -31,6 +31,7 @@ from .runtime import ProcessManager, RuntimeResolver
 from .result import ResultError
 from .result_repository import SQLiteResultRepository
 from .result_service import ResultService
+from .settings import SettingsError, SettingsService, SettingsUpdate
 from .task import CrawlerTask, TaskStateError
 from .task_repository import SQLiteTaskRepository, TaskNotFoundError
 from .task_service import TaskService
@@ -249,9 +250,16 @@ def create_app(
     token: str | None = None,
     shutdown_callback: Callable[[], None] | None = None,
     account_service: AccountService | None = None,
+    settings_service: SettingsService | None = None,
 ) -> FastAPI:
     service = task_service or create_default_task_service()
     accounts = account_service or create_default_account_service(service)
+    settings = settings_service or SettingsService(
+        service.repository.path,
+        service,
+        accounts,
+        getattr(getattr(service.engine, "gateway", None), "resolver", None),
+    )
     api_token = token or os.environ.get("MEDIACRAWLER_API_TOKEN") or secrets.token_urlsafe(32)
     broker = TaskEventBroker()
 
@@ -270,6 +278,7 @@ def create_app(
     app = FastAPI(title="MediaCrawler Desktop API", version="0.1.0", lifespan=lifespan)
     app.state.task_service = service
     app.state.account_service = accounts
+    app.state.settings_service = settings
     app.state.event_broker = broker
     app.state.api_token = api_token
     app.add_middleware(
@@ -280,7 +289,7 @@ def create_app(
             "http://tauri.localhost",
             "tauri://localhost",
         ],
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PUT"],
         allow_headers=["Authorization", "Content-Type"],
     )
 
@@ -330,6 +339,13 @@ def create_app(
             status_code=exc.status_code,
         )
 
+    @app.exception_handler(SettingsError)
+    async def settings_error_handler(_request: Request, exc: SettingsError):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}},
+            status_code=exc.status_code,
+        )
+
     @app.exception_handler(Exception)
     async def internal_error_handler(_request: Request, _exc: Exception):
         return JSONResponse(
@@ -358,6 +374,22 @@ def create_app(
     )
     async def platforms():
         return [definition.as_dict() for definition in list_platforms()]
+
+    @app.get("/api/settings", dependencies=[Depends(require_token)])
+    async def get_settings():
+        return settings.response()
+
+    @app.put("/api/settings", dependencies=[Depends(require_token)])
+    async def update_settings(request: SettingsUpdate):
+        return settings.response(settings.update(request))
+
+    @app.get("/api/diagnostics", dependencies=[Depends(require_token)])
+    async def diagnostics():
+        return settings.diagnostics()
+
+    @app.post("/api/diagnostics/report", dependencies=[Depends(require_token)])
+    async def diagnostics_report():
+        return settings.report()
 
     @app.get(
         "/api/accounts",
@@ -416,6 +448,7 @@ def create_app(
 
     @app.post("/api/tasks", response_model=TaskResponse, dependencies=[Depends(require_token)])
     async def create_task(request: CrawlerRequest):
+        settings.apply_task_defaults(request)
         return TaskResponse.from_task(await service.create_task(request))
 
     @app.get("/api/tasks", response_model=list[TaskResponse], dependencies=[Depends(require_token)])

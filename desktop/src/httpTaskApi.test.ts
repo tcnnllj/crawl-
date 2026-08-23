@@ -110,6 +110,41 @@ describe("HttpTaskApiClient", () => {
     ]);
   });
 
+  it("uses authenticated settings and diagnostics routes", async () => {
+    const settings = {
+      general: { language: "zh-CN", theme: "light", startBehavior: "dashboard" },
+      browser: { mode: "managed", currentBrowser: "chrome", detectedBrowsers: [], managedProfiles: [] },
+      data: { dataDirectory: "C:\\data", resultsDirectory: "C:\\engine\\data", exportDirectory: "C:\\data\\tasks\\<task-id>\\exports" },
+      proxy: { mode: "none", url: "" },
+      advanced: { defaultMaxItems: 3, commentsDefault: false, debugLogLevel: "info", backendPort: 8765 },
+    } as const;
+    const update = {
+      general: settings.general,
+      browser: { mode: settings.browser.mode },
+      data: { dataDirectory: settings.data.dataDirectory },
+      proxy: settings.proxy,
+      advanced: { defaultMaxItems: 3, commentsDefault: false, debugLogLevel: "info" as const },
+    };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => response(settings))
+      .mockImplementationOnce(() => response(settings))
+      .mockImplementationOnce(() => response({ generatedAt: task.createdAt, overallStatus: "ok", checks: [] }))
+      .mockImplementationOnce(() => response({ fileName: "diagnostics.json", content: "{}" }));
+    const client = new HttpTaskApiClient({ baseUrl: "http://127.0.0.1:8765", token: "session-secret" }, fetcher);
+
+    expect((await client.getSettings()).advanced.backendPort).toBe(8765);
+    await client.updateSettings(update);
+    expect((await client.getDiagnostics()).overallStatus).toBe("ok");
+    expect((await client.createDiagnosticsReport()).fileName).toBe("diagnostics.json");
+    expect(fetcher.mock.calls.map((call) => [String(call[0]), call[1]?.method ?? "GET"])).toEqual([
+      ["http://127.0.0.1:8765/api/settings", "GET"],
+      ["http://127.0.0.1:8765/api/settings", "PUT"],
+      ["http://127.0.0.1:8765/api/diagnostics", "GET"],
+      ["http://127.0.0.1:8765/api/diagnostics/report", "POST"],
+    ]);
+    expect(fetcher.mock.calls.every((call) => new Headers(call[1]?.headers).get("Authorization") === "Bearer session-secret")).toBe(true);
+  });
+
   it("uses WebSocket subprotocol auth, reconnects from a fresh snapshot, and cleans up", async () => {
     vi.useFakeTimers();
     const sockets: FakeSocket[] = [];

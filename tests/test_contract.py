@@ -74,6 +74,27 @@ def test_xhs_browser_mode_is_explicit_and_deterministic():
     assert existing[existing.index("--cdp_connect_existing") + 1] == "true"
 
 
+def test_manual_proxy_uses_upstream_static_provider_without_credentials():
+    command = build_command(CrawlerRequest(
+        platform="xhs",
+        crawlerType="search",
+        input="x",
+        proxyMode="manual",
+        proxyUrl="http://127.0.0.1:7890",
+    ))
+    assert command[command.index("--enable_ip_proxy") + 1] == "true"
+    assert command[command.index("--ip_proxy_provider_name") + 1] == "static"
+    assert command[command.index("--static_proxy_url") + 1] == "http://127.0.0.1:7890"
+    with pytest.raises(ValidationError):
+        CrawlerRequest(
+            platform="xhs",
+            crawlerType="search",
+            input="x",
+            proxyMode="manual",
+            proxyUrl="http://user:password@127.0.0.1:7890",
+        )
+
+
 def test_bilibili_contract_uses_audited_capabilities_and_page_size():
     request = CrawlerRequest(platform="bili", crawlerType="search", input="public query")
     command = build_command(request)

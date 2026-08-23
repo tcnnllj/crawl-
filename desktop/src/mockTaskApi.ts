@@ -1,4 +1,4 @@
-import { ApiError, type CreateTaskRequest, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
+import { ApiError, type AppSettings, type CreateTaskRequest, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type Subscriber = (event: TaskEvent) => void;
@@ -66,6 +66,7 @@ export class MockTaskApiClient implements TaskApiClient {
   private readonly subscribers = new Map<string, Set<Subscriber>>();
   private readonly accounts = new Map<string, PlatformSession>();
   private readonly timers = new Map<string, number[]>();
+  private settings = structuredClone(mockSettings);
   private sequence = 0;
   private failNext = false;
 
@@ -89,6 +90,38 @@ export class MockTaskApiClient implements TaskApiClient {
 
   async listPlatforms(): Promise<PlatformDefinition[]> {
     return structuredClone(mockPlatforms);
+  }
+
+  async getSettings(): Promise<AppSettings> {
+    return structuredClone(this.settings);
+  }
+
+  async updateSettings(settings: SettingsUpdate): Promise<AppSettings> {
+    this.settings = {
+      general: settings.general,
+      browser: { ...this.settings.browser, ...settings.browser },
+      data: { ...this.settings.data, ...settings.data },
+      proxy: settings.proxy,
+      advanced: { ...settings.advanced, backendPort: this.settings.advanced.backendPort },
+    };
+    return this.getSettings();
+  }
+
+  async getDiagnostics(): Promise<Diagnostics> {
+    return structuredClone(mockDiagnostics);
+  }
+
+  async createDiagnosticsReport(): Promise<DiagnosticsReport> {
+    return {
+      fileName: "mediacrawler-diagnostics-mock.json",
+      content: JSON.stringify({
+        generatedAt: mockDiagnostics.generatedAt,
+        desktopVersion: "0.1.0",
+        overallStatus: mockDiagnostics.overallStatus,
+        configuration: { browserMode: this.settings.browser.mode, proxyMode: this.settings.proxy.mode },
+        checks: mockDiagnostics.checks,
+      }, null, 2),
+    };
   }
 
   async listAccounts(): Promise<PlatformSession[]> {
@@ -378,6 +411,43 @@ const mockAccounts: PlatformSession[] = [
     errorCode: null, errorMessage: null, supportsLogout: true,
   },
 ];
+
+const mockSettings: AppSettings = {
+  general: { language: "zh-CN", theme: "light", startBehavior: "dashboard" },
+  browser: {
+    mode: "managed",
+    currentBrowser: "chrome",
+    detectedBrowsers: [
+      { id: "chrome", name: "Google Chrome", installed: true },
+      { id: "edge", name: "Microsoft Edge", installed: true },
+    ],
+    managedProfiles: mockAccounts.map((account) => ({
+      platform: account.platform,
+      platformName: account.platformName,
+      profileId: account.profileId,
+      exists: account.status === "logged_in",
+    })),
+  },
+  data: {
+    dataDirectory: "C:\\MediaCrawler\\data",
+    resultsDirectory: "C:\\MediaCrawler-engine\\data",
+    exportDirectory: "C:\\MediaCrawler\\data\\tasks\\<task-id>\\exports",
+  },
+  proxy: { mode: "none", url: "" },
+  advanced: { defaultMaxItems: 3, commentsDefault: false, debugLogLevel: "info", backendPort: 8765 },
+};
+
+const mockDiagnostics: Diagnostics = {
+  generatedAt: now(),
+  overallStatus: "warning",
+  checks: [
+    { id: "desktop", label: "Desktop version", status: "ok", code: "DESKTOP_OK", message: "0.1.0" },
+    { id: "backend", label: "Backend health", status: "ok", code: "BACKEND_OK", message: "Local FastAPI service is responding." },
+    { id: "sqlite", label: "SQLite", status: "ok", code: "SQLITE_OK", message: "quick_check=ok; schema=4" },
+    { id: "browser", label: "Browser", status: "ok", code: "BROWSER_OK", message: "Google Chrome, Microsoft Edge" },
+    { id: "sidecar", label: "Packaged sidecar", status: "warning", code: "SIDECAR_PLACEHOLDER", message: "Not used in development mode." },
+  ],
+};
 
 function createdAtFor(tasks: Task[], id: string): string {
   return tasks.find((task) => task.id === id)?.createdAt ?? now();

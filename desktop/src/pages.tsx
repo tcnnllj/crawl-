@@ -26,8 +26,7 @@ import {
 import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, StatusTag, TaskTable } from "./components";
-import { useBackendRuntime } from "./desktopRuntime";
-import type { AccountStatus, CreateTaskRequest, CrawlerType, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, Task, TaskLog, TaskResult, TaskStatus } from "./task";
+import type { AccountStatus, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
 import { useTaskApi } from "./taskApi";
 
 export function DashboardPage() {
@@ -69,6 +68,7 @@ export function NewTaskPage() {
   const { message } = AntApp.useApp();
   const [form] = Form.useForm<CreateTaskRequest>();
   const [platforms, setPlatforms] = useState<PlatformDefinition[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
   const [platformError, setPlatformError] = useState<string | null>(null);
   const platformId = Form.useWatch("platform", form) ?? platforms[0]?.id;
   const platform = platforms.find((item) => item.id === platformId);
@@ -77,24 +77,25 @@ export function NewTaskPage() {
   const label = platform?.inputs[crawlerType] ?? "采集目标";
   useEffect(() => {
     let active = true;
-    api.listPlatforms().then(
-      (items) => { if (active) { setPlatforms(items); setPlatformError(null); } },
+    Promise.all([api.listPlatforms(), api.getSettings()]).then(
+      ([items, nextSettings]) => { if (active) { setPlatforms(items); setSettings(nextSettings); setPlatformError(null); } },
       (reason: Error) => active && setPlatformError(reason.message),
     );
     return () => { active = false; };
   }, [api]);
   const selectPlatform = (id: string) => {
     const next = platforms.find((item) => item.id === id);
-    if (!next) return;
+    if (!next || !settings) return;
     const currentType = form.getFieldValue("crawlerType");
     form.setFieldsValue({
       platform: id,
       crawlerType: next.crawlerTypes.includes(currentType) ? currentType : next.crawlerTypes[0],
       loginType: next.loginMethods[0],
-      maxItems: next.defaults.maxItems,
-      comments: next.defaults.comments,
+      maxItems: settingsMaxItems(next, next.crawlerTypes.includes(currentType) ? currentType : next.crawlerTypes[0], settings),
+      comments: settings.advanced.commentsDefault && next.capabilities.comments,
       subComments: next.defaults.subComments,
       headless: next.defaults.headless,
+      browserMode: settings.browser.mode,
       saveOption: next.result.formats[0],
     });
   };
@@ -108,7 +109,7 @@ export function NewTaskPage() {
     }
   };
   if (platformError) return <ErrorBlock message={platformError} />;
-  if (!platforms.length) return <LoadingBlock />;
+  if (!platforms.length || !settings) return <LoadingBlock />;
   return (
     <Page title="新建任务" subtitle="创建任务不会自动开始采集">
       <Card className="form-card">
@@ -119,11 +120,12 @@ export function NewTaskPage() {
             platform: platforms[0].id,
             crawlerType: platforms[0].crawlerTypes[0],
             loginType: platforms[0].loginMethods[0],
-            maxItems: platforms[0].defaults.maxItems,
-            comments: platforms[0].defaults.comments,
+            maxItems: settingsMaxItems(platforms[0], platforms[0].crawlerTypes[0], settings),
+            comments: settings.advanced.commentsDefault && platforms[0].capabilities.comments,
             subComments: platforms[0].defaults.subComments,
             saveOption: platforms[0].result.formats[0],
             headless: platforms[0].defaults.headless,
+            browserMode: settings.browser.mode,
           }}
           onFinish={submit}
         >
@@ -135,6 +137,7 @@ export function NewTaskPage() {
             <Input placeholder={`请输入${label}`} allowClear />
           </Form.Item>
           <Form.Item name="loginType" label="登录方式"><Select options={platform?.loginMethods.map((value) => ({ value, label: loginTypeLabel(value) }))} /></Form.Item>
+          <Form.Item name="browserMode" hidden><Input /></Form.Item>
           <Collapse ghost items={[{ key: "advanced", label: "高级选项", forceRender: true, children: (
             <Row gutter={16}>
               <Col span={12}><Form.Item name="maxItems" label="最大采集数量" rules={[{ required: true }]}><InputNumber min={crawlerType === "search" ? platform?.limits.minItems : 1} max={platform?.limits.maxItems} style={{ width: "100%" }} /></Form.Item></Col>
@@ -399,20 +402,120 @@ export function AccountsPage() {
   </Page>;
 }
 
-export function SettingsPage() {
-  const backend = useBackendRuntime();
-  const status = backend.status === "ready" ? "已连接" : backend.status === "starting" ? "启动中" : "已断开";
-  return <Page title="设置" subtitle="桌面应用基础配置预览"><Card><Descriptions column={1} items={[
-    { key: "theme", label: "主题", children: <Select value="light" disabled style={{ width: 180 }} options={[{ value: "light", label: "浅色" }]} /> },
-    { key: "language", label: "语言", children: <Select value="zh-CN" disabled style={{ width: 180 }} options={[{ value: "zh-CN", label: "简体中文" }]} /> },
-    { key: "data", label: "数据目录", children: <Typography.Text type="secondary">由本地服务管理</Typography.Text> },
-    { key: "backend", label: "本地服务", children: <Typography.Text type={backend.status === "ready" ? "success" : "danger"}>{status}</Typography.Text> },
-    { key: "address", label: "服务地址", children: <Typography.Text code>{backend.address}</Typography.Text> },
-  ]} /></Card></Page>;
+export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (settings: AppSettings) => void }) {
+  const api = useTaskApi();
+  const { message } = AntApp.useApp();
+  const [form] = Form.useForm<SettingsUpdate>();
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
+  const [report, setReport] = useState<{ fileName: string; content: string } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const proxyMode = Form.useWatch(["proxy", "mode"], form);
+
+  const refreshDiagnostics = async () => {
+    try {
+      setDiagnostics(await api.getDiagnostics());
+    } catch (reason) {
+      message.error(reason instanceof Error ? reason.message : "环境检查失败");
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([api.getSettings(), api.getDiagnostics()]).then(
+      ([nextSettings, nextDiagnostics]) => {
+        if (!active) return;
+        setSettings(nextSettings);
+        setDiagnostics(nextDiagnostics);
+        form.setFieldsValue(settingsUpdate(nextSettings));
+        setLoading(false);
+      },
+      (reason: Error) => { if (active) { setError(reason.message); setLoading(false); } },
+    );
+    return () => { active = false; };
+  }, [api, form]);
+
+  const save = async (values: SettingsUpdate) => {
+    setSaving(true);
+    try {
+      const updated = await api.updateSettings(values);
+      setSettings(updated);
+      form.setFieldsValue(settingsUpdate(updated));
+      onSaved(updated);
+      message.success("设置已保存；数据目录只用于后续新任务，不迁移历史数据");
+      await refreshDiagnostics();
+    } catch (reason) {
+      message.error(reason instanceof Error ? reason.message : "保存设置失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const createReport = async () => {
+    try {
+      setReport(await api.createDiagnosticsReport());
+    } catch (reason) {
+      message.error(reason instanceof Error ? reason.message : "生成诊断报告失败");
+    }
+  };
+
+  if (loading) return <LoadingBlock />;
+  if (error || !settings || !diagnostics) return <ErrorBlock message={error ?? "设置不可用"} />;
+  return <Page title="设置与诊断" subtitle="本地配置、运行环境检查与脱敏报告" actions={<Button type="primary" loading={saving} onClick={() => form.submit()}>保存设置</Button>}>
+    <Form<SettingsUpdate> form={form} layout="vertical" onFinish={save}>
+      <Card>
+        <Tabs tabPlacement="start" items={[
+          { key: "general", label: "通用", forceRender: true, children: <div className="settings-pane">
+            <Form.Item name={["general", "language"]} label="语言"><Select disabled options={[{ value: "zh-CN", label: "简体中文" }]} /></Form.Item>
+            <Form.Item name={["general", "theme"]} label="主题"><Select options={[{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }, { value: "system", label: "跟随系统" }]} /></Form.Item>
+            <Form.Item name={["general", "startBehavior"]} label="启动后打开"><Select options={[{ value: "dashboard", label: "工作台" }, { value: "new", label: "新建任务" }, { value: "tasks", label: "任务列表" }]} /></Form.Item>
+          </div> },
+          { key: "browser", label: "浏览器", forceRender: true, children: <div className="settings-pane">
+            <Form.Item name={["browser", "mode"]} label="浏览器模式"><Select options={[{ value: "managed", label: "应用托管窗口" }, { value: "existing", label: "连接已有浏览器" }]} /></Form.Item>
+            <Descriptions bordered size="small" column={1} items={[
+              { key: "current", label: "当前检测", children: settings.browser.currentBrowser ?? "未检测到" },
+              ...settings.browser.detectedBrowsers.map((browser) => ({ key: browser.id, label: browser.name, children: <Tag color={browser.installed ? "success" : "error"}>{browser.installed ? "已安装" : "未找到"}</Tag> })),
+              ...settings.browser.managedProfiles.map((profile) => ({ key: profile.platform, label: `${profile.platformName} 托管会话`, children: <Space><Typography.Text code>{profile.profileId}</Typography.Text><Tag color={profile.exists ? "success" : "default"}>{profile.exists ? "已创建" : "未创建"}</Tag></Space> })),
+            ]} />
+          </div> },
+          { key: "data", label: "数据", forceRender: true, children: <div className="settings-pane">
+            <Alert className="status-alert" type="info" showIcon title="不会迁移历史数据" description="修改后仅影响后续新任务及其导出；已有任务和结果保留在原目录。" />
+            <Form.Item name={["data", "dataDirectory"]} label="产品数据目录" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
+            <Descriptions bordered size="small" column={1} items={[
+              { key: "results", label: "采集结果目录", children: <Typography.Text code copyable>{settings.data.resultsDirectory}</Typography.Text> },
+              { key: "exports", label: "导出目录", children: <Typography.Text code copyable>{settings.data.exportDirectory}</Typography.Text> },
+            ]} />
+          </div> },
+          { key: "proxy", label: "代理", forceRender: true, children: <div className="settings-pane">
+            <Alert className="status-alert" type="warning" showIcon title="不保存代理凭据" description="手动代理只接受不含用户名和密码的 HTTP(S) 地址。" />
+            <Form.Item name={["proxy", "mode"]} label="代理模式"><Select options={[{ value: "none", label: "不使用代理" }, { value: "system", label: "系统代理" }, { value: "manual", label: "手动代理" }]} /></Form.Item>
+            {proxyMode === "manual" && <Form.Item name={["proxy", "url"]} label="代理地址" preserve={false} rules={[{ required: true, message: "请输入代理地址" }]}><Input placeholder="http://127.0.0.1:7890" /></Form.Item>}
+          </div> },
+          { key: "advanced", label: "高级", forceRender: true, children: <div className="settings-pane">
+            <Form.Item name={["advanced", "defaultMaxItems"]} label="默认最大采集数量"><InputNumber min={1} max={10_000} style={{ width: "100%" }} /></Form.Item>
+            <Form.Item name={["advanced", "commentsDefault"]} label="默认采集评论" valuePropName="checked"><Switch /></Form.Item>
+            <Form.Item name={["advanced", "debugLogLevel"]} label="日志级别"><Select options={["error", "warning", "info", "debug"].map((value) => ({ value, label: value.toUpperCase() }))} /></Form.Item>
+            <Descriptions bordered size="small" column={1} items={[{ key: "port", label: "后端端口（只读）", children: <Typography.Text code>{settings.advanced.backendPort}</Typography.Text> }]} />
+          </div> },
+          { key: "doctor", label: "环境检查", children: <div className="settings-pane">
+            <Space className="status-alert"><Button onClick={() => void refreshDiagnostics()}>重新检查</Button><Button type="primary" onClick={() => void createReport()}>生成脱敏报告</Button></Space>
+            <Descriptions bordered size="small" column={1} items={diagnostics.checks.map((check) => ({
+              key: check.id,
+              label: check.label,
+              children: <Space orientation="vertical" size={0}><Space>{diagnosticStatusTag(check.status)}<Typography.Text code>{check.code}</Typography.Text></Space><Typography.Text type="secondary">{check.message}</Typography.Text></Space>,
+            }))} />
+            {report && <Card className="section-card" size="small" title={report.fileName}><pre className="diagnostics-report">{report.content}</pre><Typography.Paragraph copyable={{ text: report.content }}>复制报告内容</Typography.Paragraph></Card>}
+          </div> },
+        ]} />
+      </Card>
+    </Form>
+  </Page>;
 }
 
 function ResultSummary({ result, onOpen }: { result: TaskResult; onOpen: () => void }) {
-  return <Space direction="vertical" size="middle">
+  return <Space orientation="vertical" size="middle">
     <Space><span>结果状态：</span>{resultStatusTag(result.status)}<span>记录数：{result.recordCount}</span></Space>
     <Typography.Text type="secondary">{result.datasets.map((dataset) => `${dataset.type} · ${dataset.recordCount}`).join("，") || "未发现结果文件"}</Typography.Text>
     <Button type="primary" onClick={onOpen}>在结果中心查看</Button>
@@ -522,6 +625,30 @@ function accountStatusTag(status: AccountStatus) {
     error: ["异常", "error"],
   };
   return <Tag color={meta[status][1]}>{meta[status][0]}</Tag>;
+}
+
+function diagnosticStatusTag(status: "ok" | "warning" | "error") {
+  const meta = { ok: ["正常", "success"], warning: ["注意", "warning"], error: ["异常", "error"] }[status];
+  return <Tag color={meta[1]}>{meta[0]}</Tag>;
+}
+
+function settingsMaxItems(platform: PlatformDefinition, crawlerType: CrawlerType, settings: AppSettings): number {
+  const minimum = crawlerType === "search" ? platform.limits.minItems : 1;
+  return Math.min(platform.limits.maxItems, Math.max(minimum, settings.advanced.defaultMaxItems));
+}
+
+function settingsUpdate(settings: AppSettings): SettingsUpdate {
+  return {
+    general: { ...settings.general },
+    browser: { mode: settings.browser.mode },
+    data: { dataDirectory: settings.data.dataDirectory },
+    proxy: { ...settings.proxy },
+    advanced: {
+      defaultMaxItems: settings.advanced.defaultMaxItems,
+      commentsDefault: settings.advanced.commentsDefault,
+      debugLogLevel: settings.advanced.debugLogLevel,
+    },
+  };
 }
 
 function Page({ title, subtitle, actions, children }: { title: string; subtitle: string; actions?: React.ReactNode; children: React.ReactNode }) {

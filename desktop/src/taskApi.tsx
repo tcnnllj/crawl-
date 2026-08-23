@@ -1,11 +1,15 @@
 import { createContext, type ReactNode, useContext } from "react";
-import type { CreateTaskRequest, HealthResponse, PlatformDefinition, PlatformSession, ResultExport, ResultRecordPage, Task, TaskEvent, TaskLog, TaskResult } from "./task";
+import type { AppSettings, CreateTaskRequest, Diagnostics, DiagnosticsReport, HealthResponse, PlatformDefinition, PlatformSession, ResultExport, ResultRecordPage, SettingsUpdate, Task, TaskEvent, TaskLog, TaskResult } from "./task";
 
 export type Unsubscribe = () => void;
 
 export interface TaskApiClient {
   health(): Promise<HealthResponse>;
   listPlatforms(): Promise<PlatformDefinition[]>;
+  getSettings(): Promise<AppSettings>;
+  updateSettings(settings: SettingsUpdate): Promise<AppSettings>;
+  getDiagnostics(): Promise<Diagnostics>;
+  createDiagnosticsReport(): Promise<DiagnosticsReport>;
   listAccounts(): Promise<PlatformSession[]>;
   getAccount(platform: string): Promise<PlatformSession>;
   verifyAccount(platform: string): Promise<PlatformSession>;

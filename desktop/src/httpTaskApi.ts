@@ -1,4 +1,4 @@
-import { ApiError, type CreateTaskRequest, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecordPage, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
+import { ApiError, type AppSettings, type CreateTaskRequest, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type SocketLike = {
@@ -42,6 +42,22 @@ export class HttpTaskApiClient implements TaskApiClient {
 
   listPlatforms(): Promise<PlatformDefinition[]> {
     return this.request("/api/platforms");
+  }
+
+  getSettings(): Promise<AppSettings> {
+    return this.request("/api/settings");
+  }
+
+  updateSettings(settings: SettingsUpdate): Promise<AppSettings> {
+    return this.request("/api/settings", { method: "PUT", body: JSON.stringify(settings) });
+  }
+
+  getDiagnostics(): Promise<Diagnostics> {
+    return this.request("/api/diagnostics");
+  }
+
+  createDiagnosticsReport(): Promise<DiagnosticsReport> {
+    return this.request("/api/diagnostics/report", { method: "POST" });
   }
 
   listAccounts(): Promise<PlatformSession[]> {
