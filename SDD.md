@@ -2,6 +2,8 @@
 
 > 状态：V1 设计基线
 >
+> 实现进度：Phase 8 COMPLETE；下一步 Phase 9 — Other Platforms（尚未开始）
+>
 > 更新日期：2026-08-23
 >
 > 产品边界：MediaCrawler 是可替换的采集引擎；GUI 只通过本地 API 使用它。

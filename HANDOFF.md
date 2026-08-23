@@ -4,6 +4,29 @@
 >
 > 最后更新：2026-08-23
 
+## 新对话快速接手
+
+```text
+WORKSPACE: E:\crawl\MediaCrawler-Desktop
+BRANCH: main
+PHASE_8_PRODUCT_COMMIT: b7a7f32 feat: add task result center
+CURRENT_PHASE: Phase 8 COMPLETE
+NEXT_PHASE: Phase 9 — Other Platforms
+PHASE_9_STARTED: NO
+UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新批准不得修改）
+```
+
+新对话按以下顺序接手：
+
+1. 完整读取本文件和 `SDD.md`；结果实现细节再读 `docs/RESULT_CENTER.md`；
+2. 执行 `git status`、`git branch --show-current`、`git log -5 --oneline`，保护已有修改；
+3. 不重做 Phase 0–8，不把上游运行输出误判为产品源码；
+4. Phase 9 开始前先选定一个平台和最小验收范围，不同时铺开抖音、Bilibili 等多个平台；
+5. 合适的阶段节点更新本文件；每次交付前运行与改动匹配的测试，并记录真实结果；
+6. 不在代码、文档、日志或回复中暴露 Cookie、token、真实采集内容或浏览器 Profile 数据。
+
+Phase 8 最终基线：Python `56 passed`，Desktop `18 passed` + build，Rust `cargo check` + `2 passed`；真实 Tauri XHS Search + Comments A/B、Result Center、重启恢复、导出和清理均 PASS。产品提交后工作树已确认 clean，当前仅为本次交接文档收尾。
+
 ## 当前目标
 
 以产品外层代码为主、仅允许已批准最小上游补丁，把 MediaCrawler CLI 包装为 Windows 本地 GUI 数据采集软件。唯一调用链：`GUI → FastAPI → 后端服务 → CLI subprocess → MediaCrawler`。
