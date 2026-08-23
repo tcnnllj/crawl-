@@ -26,7 +26,7 @@ class TaskRepository(Protocol):
 
 
 class SQLiteTaskRepository:
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path or Path(__file__).resolve().parents[1] / "data" / "app.db")
@@ -96,6 +96,16 @@ class SQLiteTaskRepository:
                 connection.execute("CREATE INDEX IF NOT EXISTS idx_result_files_task_id ON result_files(task_id)")
                 connection.execute("CREATE INDEX IF NOT EXISTS idx_result_files_dataset ON result_files(dataset_type)")
                 connection.execute("PRAGMA user_version = 2")
+            if version < 3:
+                connection.execute("""CREATE TABLE IF NOT EXISTS account_sessions (
+                    platform TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    last_verified_at TEXT,
+                    updated_at TEXT NOT NULL,
+                    error_code TEXT,
+                    error_message TEXT
+                )""")
+                connection.execute("PRAGMA user_version = 3")
 
     @staticmethod
     def _values(task: CrawlerTask) -> tuple:

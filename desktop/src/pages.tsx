@@ -13,7 +13,6 @@ import {
   Input,
   InputNumber,
   Pagination,
-  Result,
   Row,
   Select,
   Space,
@@ -28,7 +27,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, StatusTag, TaskTable } from "./components";
 import { useBackendRuntime } from "./desktopRuntime";
-import type { CreateTaskRequest, CrawlerType, PlatformDefinition, ResultDataset, ResultRecord, Task, TaskLog, TaskResult, TaskStatus } from "./task";
+import type { AccountStatus, CreateTaskRequest, CrawlerType, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, Task, TaskLog, TaskResult, TaskStatus } from "./task";
 import { useTaskApi } from "./taskApi";
 
 export function DashboardPage() {
@@ -327,7 +326,77 @@ export function ResultsPage() {
 }
 
 export function AccountsPage() {
-  return <Placeholder title="账号管理尚未接入" detail="平台账号与安全凭据管理将在后续阶段提供。" />;
+  const api = useTaskApi();
+  const { message, modal } = AntApp.useApp();
+  const [accounts, setAccounts] = useState<PlatformSession[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [acting, setActing] = useState<string | null>(null);
+  const pending = accounts.some((account) => ["verifying", "waiting_login"].includes(account.status));
+
+  useEffect(() => {
+    let active = true;
+    api.listAccounts().then(
+      (items) => { if (active) { setAccounts(items); setError(null); setLoading(false); } },
+      (reason: Error) => { if (active) { setError(reason.message); setLoading(false); } },
+    );
+    return () => { active = false; };
+  }, [api]);
+
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setInterval(() => void api.listAccounts().then(setAccounts, () => undefined), 1_000);
+    return () => window.clearInterval(timer);
+  }, [api, pending]);
+
+  const run = async (action: "verify" | "login" | "relogin" | "logout", account: PlatformSession) => {
+    setActing(`${account.platform}:${action}`);
+    try {
+      const updated = action === "verify" ? await api.verifyAccount(account.platform)
+        : action === "login" ? await api.loginAccount(account.platform)
+        : action === "relogin" ? await api.reloginAccount(account.platform)
+        : await api.logoutAccount(account.platform);
+      setAccounts((items) => items.map((item) => item.platform === updated.platform ? updated : item));
+      message.success(action === "logout" ? "已退出登录" : "账号操作已开始");
+    } catch (reason) {
+      message.error(reason instanceof Error ? reason.message : "账号操作失败");
+    } finally {
+      setActing(null);
+    }
+  };
+
+  const confirm = (action: "relogin" | "logout", account: PlatformSession) => modal.confirm({
+    title: action === "logout" ? `退出${account.platformName}登录？` : `重新登录${account.platformName}？`,
+    content: "这会删除该平台由本应用管理的浏览器会话，不会影响其他浏览器配置。",
+    okText: "继续",
+    okButtonProps: { danger: true },
+    cancelText: "取消",
+    onOk: () => run(action, account),
+  });
+
+  if (loading) return <LoadingBlock />;
+  if (error) return <ErrorBlock message={error} />;
+  return <Page title="账号管理" subtitle="验证和维护采集任务复用的平台登录会话">
+    <Alert className="status-alert" type="info" showIcon title="登录在独立浏览器窗口中完成" description="这里只保存会话状态与验证时间，不保存 Cookie、令牌或密码。" />
+    <Row gutter={[16, 16]}>
+      {accounts.map((account) => <Col xs={24} lg={12} key={account.platform}>
+        <Card title={account.platformName} extra={accountStatusTag(account.status)}>
+          {account.status === "waiting_login" && <Alert className="status-alert" type="warning" showIcon title="等待扫码登录" description={`请在已打开的浏览器中完成${account.platformName}登录。`} />}
+          {account.status === "error" && <Alert className="status-alert" type="error" showIcon title={account.errorCode ?? "账号操作失败"} description={account.errorMessage} />}
+          <Descriptions size="small" column={1} items={[
+            { key: "verified", label: "最后验证", children: formatTime(account.lastVerifiedAt) },
+            { key: "profile", label: "托管会话", children: <Typography.Text code>{account.profileId}</Typography.Text> },
+          ]} />
+          <Space wrap>
+            <Button disabled={pending} loading={acting === `${account.platform}:verify`} onClick={() => void run("verify", account)}>验证状态</Button>
+            {account.status !== "logged_in" && <Button type="primary" disabled={pending} loading={acting === `${account.platform}:login`} onClick={() => void run("login", account)}>登录</Button>}
+            {["logged_in", "expired", "error"].includes(account.status) && <Button disabled={pending} loading={acting === `${account.platform}:relogin`} onClick={() => confirm("relogin", account)}>重新登录</Button>}
+            {account.supportsLogout && account.status !== "logged_out" && <Button danger disabled={pending} loading={acting === `${account.platform}:logout`} onClick={() => confirm("logout", account)}>退出登录</Button>}
+          </Space>
+        </Card>
+      </Col>)}
+    </Row>
+  </Page>;
 }
 
 export function SettingsPage() {
@@ -340,10 +409,6 @@ export function SettingsPage() {
     { key: "backend", label: "本地服务", children: <Typography.Text type={backend.status === "ready" ? "success" : "danger"}>{status}</Typography.Text> },
     { key: "address", label: "服务地址", children: <Typography.Text code>{backend.address}</Typography.Text> },
   ]} /></Card></Page>;
-}
-
-function Placeholder({ title, detail }: { title: string; detail: string }) {
-  return <Card><Result status="info" title={title} subTitle={detail} /></Card>;
 }
 
 function ResultSummary({ result, onOpen }: { result: TaskResult; onOpen: () => void }) {
@@ -444,6 +509,19 @@ function resultStatusTag(status: TaskResult["status"]) {
     discovery_failed: ["发现失败", "error"], missing: ["文件缺失", "error"],
   }[status];
   return <Tag color={meta[1]}>{meta[0]}</Tag>;
+}
+
+function accountStatusTag(status: AccountStatus) {
+  const meta: Record<AccountStatus, [string, string]> = {
+    unknown: ["未知", "default"],
+    logged_out: ["未登录", "default"],
+    verifying: ["验证中", "processing"],
+    waiting_login: ["等待登录", "warning"],
+    logged_in: ["已登录", "success"],
+    expired: ["已失效", "error"],
+    error: ["异常", "error"],
+  };
+  return <Tag color={meta[status][1]}>{meta[status][0]}</Tag>;
 }
 
 function Page({ title, subtitle, actions, children }: { title: string; subtitle: string; actions?: React.ReactNode; children: React.ReactNode }) {

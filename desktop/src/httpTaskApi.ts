@@ -1,4 +1,4 @@
-import { ApiError, type CreateTaskRequest, type HealthResponse, type PlatformDefinition, type ResultExport, type ResultRecordPage, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
+import { ApiError, type CreateTaskRequest, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecordPage, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type SocketLike = {
@@ -42,6 +42,30 @@ export class HttpTaskApiClient implements TaskApiClient {
 
   listPlatforms(): Promise<PlatformDefinition[]> {
     return this.request("/api/platforms");
+  }
+
+  listAccounts(): Promise<PlatformSession[]> {
+    return this.request("/api/accounts");
+  }
+
+  getAccount(platform: string): Promise<PlatformSession> {
+    return this.request(`/api/accounts/${encodeURIComponent(platform)}`);
+  }
+
+  verifyAccount(platform: string): Promise<PlatformSession> {
+    return this.accountAction(platform, "verify");
+  }
+
+  loginAccount(platform: string): Promise<PlatformSession> {
+    return this.accountAction(platform, "login");
+  }
+
+  reloginAccount(platform: string): Promise<PlatformSession> {
+    return this.accountAction(platform, "relogin");
+  }
+
+  logoutAccount(platform: string): Promise<PlatformSession> {
+    return this.accountAction(platform, "logout");
   }
 
   createTask(request: CreateTaskRequest): Promise<Task> {
@@ -125,6 +149,10 @@ export class HttpTaskApiClient implements TaskApiClient {
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       socket?.close();
     };
+  }
+
+  private accountAction(platform: string, action: string): Promise<PlatformSession> {
+    return this.request(`/api/accounts/${encodeURIComponent(platform)}/${action}`, { method: "POST" });
   }
 
   private async request<T>(path: string, init: RequestInit = {}, authenticated = true): Promise<T> {

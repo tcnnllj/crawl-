@@ -86,6 +86,23 @@ def build_help_command() -> list[str]:
     return ["uv", "run", "python", "main.py", "--help"]
 
 
+def build_account_command(platform: str) -> list[str]:
+    get_platform_adapter(platform)
+    return [
+        "uv", "run", "python", "main.py",
+        "--platform", platform,
+        "--lt", "qrcode",
+        "--type", "creator",
+        "--creator_id", "__account_session_probe__",
+        "--crawler_max_notes_count", "0",
+        "--get_comment", "false",
+        "--get_sub_comment", "false",
+        "--save_data_option", "jsonl",
+        "--headless", "false",
+        "--cdp_connect_existing", "false",
+    ]
+
+
 def command_for_log(command: list[str]) -> list[str]:
     safe = command.copy()
     if "--cookies" in safe:

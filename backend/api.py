@@ -17,6 +17,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.websockets import WebSocketDisconnect
 
+from .account import (
+    AccountOperationError,
+    AccountService,
+    PlatformSession,
+    SQLiteAccountRepository,
+)
 from .contract import CrawlerRequest
 from .engine import CrawlerGateway, MediaCrawlerCliEngine
 from .events import TaskEvent, TaskEventBroker, TaskEventType
@@ -183,6 +189,33 @@ class PlatformResponse(BaseModel):
     result: PlatformResultResponse
 
 
+class AccountResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    platform: str
+    platform_name: str = Field(alias="platformName")
+    profile_id: str = Field(alias="profileId")
+    status: str
+    last_verified_at: datetime | None = Field(alias="lastVerifiedAt")
+    updated_at: datetime = Field(alias="updatedAt")
+    error_code: str | None = Field(alias="errorCode")
+    error_message: str | None = Field(alias="errorMessage")
+    supports_logout: bool = Field(True, alias="supportsLogout")
+
+    @classmethod
+    def from_session(cls, session: PlatformSession):
+        return cls(
+            platform=session.platform,
+            platform_name=get_platform_adapter(session.platform).definition.display_name,
+            profile_id=session.profile_id,
+            status=session.status.value,
+            last_verified_at=session.last_verified_at,
+            updated_at=session.updated_at,
+            error_code=session.error_code,
+            error_message=session.error_message,
+        )
+
+
 def create_default_task_service() -> TaskService:
     product_root = Path(__file__).resolve().parents[1]
     data_root = Path(os.environ.get("MEDIACRAWLER_DATA_ROOT", product_root / "data")).resolve()
@@ -200,12 +233,25 @@ def create_default_task_service() -> TaskService:
     return TaskService(task_repository, engine, data_root, result_service=result_service)
 
 
+def create_default_account_service(task_service: TaskService) -> AccountService:
+    return AccountService(
+        SQLiteAccountRepository(task_service.repository.path),
+        task_service.engine,
+        lambda: bool(
+            task_service.scheduler.active_task_id
+            or task_service.repository.oldest_queued()
+        ),
+    )
+
+
 def create_app(
     task_service: TaskService | None = None,
     token: str | None = None,
     shutdown_callback: Callable[[], None] | None = None,
+    account_service: AccountService | None = None,
 ) -> FastAPI:
     service = task_service or create_default_task_service()
+    accounts = account_service or create_default_account_service(service)
     api_token = token or os.environ.get("MEDIACRAWLER_API_TOKEN") or secrets.token_urlsafe(32)
     broker = TaskEventBroker()
 
@@ -218,10 +264,12 @@ def create_app(
     async def lifespan(app: FastAPI):
         await service.startup()
         yield
+        await accounts.shutdown()
         await service.shutdown()
 
     app = FastAPI(title="MediaCrawler Desktop API", version="0.1.0", lifespan=lifespan)
     app.state.task_service = service
+    app.state.account_service = accounts
     app.state.event_broker = broker
     app.state.api_token = api_token
     app.add_middleware(
@@ -275,6 +323,13 @@ def create_app(
         }.get(exc.code, 500)
         return JSONResponse({"error": {"code": exc.code, "message": str(exc)}}, status_code=status)
 
+    @app.exception_handler(AccountOperationError)
+    async def account_error_handler(_request: Request, exc: AccountOperationError):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}},
+            status_code=exc.status_code,
+        )
+
     @app.exception_handler(Exception)
     async def internal_error_handler(_request: Request, _exc: Exception):
         return JSONResponse(
@@ -304,6 +359,54 @@ def create_app(
     async def platforms():
         return [definition.as_dict() for definition in list_platforms()]
 
+    @app.get(
+        "/api/accounts",
+        response_model=list[AccountResponse],
+        dependencies=[Depends(require_token)],
+    )
+    async def list_accounts():
+        return [AccountResponse.from_session(session) for session in accounts.list_sessions()]
+
+    @app.get(
+        "/api/accounts/{platform}",
+        response_model=AccountResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def get_account(platform: str):
+        return AccountResponse.from_session(accounts.get_session(platform))
+
+    @app.post(
+        "/api/accounts/{platform}/verify",
+        response_model=AccountResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def verify_account(platform: str):
+        return AccountResponse.from_session(await accounts.verify(platform))
+
+    @app.post(
+        "/api/accounts/{platform}/login",
+        response_model=AccountResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def login_account(platform: str):
+        return AccountResponse.from_session(await accounts.login(platform))
+
+    @app.post(
+        "/api/accounts/{platform}/relogin",
+        response_model=AccountResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def relogin_account(platform: str):
+        return AccountResponse.from_session(await accounts.relogin(platform))
+
+    @app.post(
+        "/api/accounts/{platform}/logout",
+        response_model=AccountResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def logout_account(platform: str):
+        return AccountResponse.from_session(await accounts.logout(platform))
+
     @app.post("/api/shutdown", dependencies=[Depends(require_token)], status_code=202)
     async def shutdown_backend():
         if shutdown_callback is None:
@@ -325,6 +428,8 @@ def create_app(
 
     @app.post("/api/tasks/{task_id}/start", response_model=TaskResponse, dependencies=[Depends(require_token)])
     async def start_task(task_id: str):
+        if accounts.is_busy:
+            raise APIError(409, "ACCOUNT_BUSY", "An account operation is currently running.")
         try:
             return TaskResponse.from_task(await service.start_task(task_id))
         except (TaskNotFoundError, TaskStateError):

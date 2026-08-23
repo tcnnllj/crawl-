@@ -1,11 +1,17 @@
 import { createContext, type ReactNode, useContext } from "react";
-import type { CreateTaskRequest, HealthResponse, PlatformDefinition, ResultExport, ResultRecordPage, Task, TaskEvent, TaskLog, TaskResult } from "./task";
+import type { CreateTaskRequest, HealthResponse, PlatformDefinition, PlatformSession, ResultExport, ResultRecordPage, Task, TaskEvent, TaskLog, TaskResult } from "./task";
 
 export type Unsubscribe = () => void;
 
 export interface TaskApiClient {
   health(): Promise<HealthResponse>;
   listPlatforms(): Promise<PlatformDefinition[]>;
+  listAccounts(): Promise<PlatformSession[]>;
+  getAccount(platform: string): Promise<PlatformSession>;
+  verifyAccount(platform: string): Promise<PlatformSession>;
+  loginAccount(platform: string): Promise<PlatformSession>;
+  reloginAccount(platform: string): Promise<PlatformSession>;
+  logoutAccount(platform: string): Promise<PlatformSession>;
   createTask(request: CreateTaskRequest): Promise<Task>;
   listTasks(): Promise<Task[]>;
   getTask(id: string): Promise<Task>;

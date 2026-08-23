@@ -62,6 +62,9 @@ class PlatformAdapter:
     content_fields: dict[str, tuple[str, ...]]
     comment_fields: dict[str, tuple[str, ...]]
     dataset_aliases: dict[str, str]
+    managed_profile: str
+    account_logged_in_markers: tuple[str, ...]
+    account_logged_out_markers: tuple[str, ...]
     excel_directory: str | None = None
     auth_expired_markers: tuple[str, ...] = ()
     platform_limit_markers: tuple[str, ...] = ()
@@ -223,6 +226,9 @@ _ADAPTERS = {
         content_fields=_CONTENT_FIELDS,
         comment_fields=_COMMENT_FIELDS,
         dataset_aliases={"contents": "contents", "comments": "comments", "creators": "creators"},
+        managed_profile="cdp_xhs_user_data_dir",
+        account_logged_in_markers=("Login state result: True",),
+        account_logged_out_markers=("Login state result: False",),
     ),
     "bili": PlatformAdapter(
         definition=PlatformDefinition(
@@ -274,6 +280,9 @@ _ADAPTERS = {
             "comments": "comments",
             "creators": "creators",
         },
+        managed_profile="cdp_bili_user_data_dir",
+        account_logged_in_markers=("Use cache login state get web interface successfull!",),
+        account_logged_out_markers=("Begin login Bilibili",),
         excel_directory="bilibili",
     ),
 }

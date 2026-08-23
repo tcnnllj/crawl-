@@ -1,4 +1,4 @@
-import { ApiError, type CreateTaskRequest, type HealthResponse, type PlatformDefinition, type ResultExport, type ResultRecord, type ResultRecordPage, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
+import { ApiError, type CreateTaskRequest, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type Subscriber = (event: TaskEvent) => void;
@@ -64,6 +64,7 @@ export class MockTaskApiClient implements TaskApiClient {
   private readonly tasks = new Map<string, Task>();
   private readonly logs = new Map<string, TaskLog[]>();
   private readonly subscribers = new Map<string, Set<Subscriber>>();
+  private readonly accounts = new Map<string, PlatformSession>();
   private readonly timers = new Map<string, number[]>();
   private sequence = 0;
   private failNext = false;
@@ -74,6 +75,7 @@ export class MockTaskApiClient implements TaskApiClient {
     private readonly transitionDelay = 250,
   ) {
     for (const task of initialTasks) this.tasks.set(task.id, copy(task));
+    for (const account of mockAccounts) this.accounts.set(account.platform, { ...account });
     this.logs.set("task_mock_failed", [
       { timestamp: createdAtFor(initialTasks, "task_mock_failed"), source: "STDOUT", message: "采集进程已启动" },
       { timestamp: now(), source: "STDERR", message: "Mock 采集进程异常退出" },
@@ -87,6 +89,32 @@ export class MockTaskApiClient implements TaskApiClient {
 
   async listPlatforms(): Promise<PlatformDefinition[]> {
     return structuredClone(mockPlatforms);
+  }
+
+  async listAccounts(): Promise<PlatformSession[]> {
+    return [...this.accounts.values()].map((account) => ({ ...account }));
+  }
+
+  async getAccount(platform: string): Promise<PlatformSession> {
+    const account = this.accounts.get(platform);
+    if (!account) throw new ApiError("ACCOUNT_NOT_FOUND", "平台账号不存在。");
+    return { ...account };
+  }
+
+  verifyAccount(platform: string): Promise<PlatformSession> {
+    return this.setAccount(platform, "logged_in");
+  }
+
+  loginAccount(platform: string): Promise<PlatformSession> {
+    return this.setAccount(platform, "logged_in");
+  }
+
+  reloginAccount(platform: string): Promise<PlatformSession> {
+    return this.setAccount(platform, "logged_in");
+  }
+
+  logoutAccount(platform: string): Promise<PlatformSession> {
+    return this.setAccount(platform, "logged_out");
   }
 
   async createTask(request: CreateTaskRequest): Promise<Task> {
@@ -231,6 +259,13 @@ export class MockTaskApiClient implements TaskApiClient {
     return this.subscribers.get(id)?.size ?? 0;
   }
 
+  private async setAccount(platform: string, status: PlatformSession["status"]): Promise<PlatformSession> {
+    const account = await this.getAccount(platform);
+    const updated = { ...account, status, lastVerifiedAt: now(), updatedAt: now(), errorCode: null, errorMessage: null };
+    this.accounts.set(platform, updated);
+    return { ...updated };
+  }
+
   private resultSeed(): TaskResult[] {
     const task = this.tasks.get("task_mock_completed");
     if (!task) return [];
@@ -328,6 +363,19 @@ const mockPlatforms: PlatformDefinition[] = [
     defaults: { maxItems: 20, comments: false, subComments: false, headless: false },
     limits: { minItems: 20, maxItems: 10_000 },
     result: { datasets: ["contents", "comments"], formats: ["jsonl", "json", "csv", "excel"] },
+  },
+];
+
+const mockAccounts: PlatformSession[] = [
+  {
+    platform: "xhs", platformName: "小红书", profileId: "cdp_xhs_user_data_dir",
+    status: "logged_in", lastVerifiedAt: now(), updatedAt: now(),
+    errorCode: null, errorMessage: null, supportsLogout: true,
+  },
+  {
+    platform: "bili", platformName: "哔哩哔哩", profileId: "cdp_bili_user_data_dir",
+    status: "logged_out", lastVerifiedAt: null, updatedAt: now(),
+    errorCode: null, errorMessage: null, supportsLogout: true,
   },
 ];
 

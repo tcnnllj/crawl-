@@ -112,6 +112,18 @@ describe("desktop app", () => {
     expect(screen.getByText(/"xsec_token": "\*\*\*"/)).toBeInTheDocument();
   });
 
+  it("manages reusable platform sessions from the account center", async () => {
+    window.location.hash = "#/accounts";
+    const client = new MockTaskApiClient([], false);
+    const verify = vi.spyOn(client, "verifyAccount");
+    render(<App client={client} />);
+
+    expect(await screen.findByText("cdp_xhs_user_data_dir")).toBeInTheDocument();
+    expect(screen.getByText("cdp_bili_user_data_dir")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "验证状态" })[0]);
+    await waitFor(() => expect(verify).toHaveBeenCalledWith("xhs"));
+  });
+
   it("starts and stops a task through the detail controls", async () => {
     const client = new MockTaskApiClient([], false);
     const task = await client.createTask(request);

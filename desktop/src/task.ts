@@ -15,6 +15,19 @@ export type Platform = string;
 export type CrawlerType = "search" | "detail" | "creator";
 export type LoginType = "qrcode" | "phone" | "cookie";
 export type SaveOption = "csv" | "db" | "json" | "jsonl" | "sqlite" | "mongodb" | "excel" | "postgres";
+export type AccountStatus = "unknown" | "logged_out" | "verifying" | "waiting_login" | "logged_in" | "expired" | "error";
+
+export interface PlatformSession {
+  platform: Platform;
+  platformName: string;
+  profileId: string;
+  status: AccountStatus;
+  lastVerifiedAt: string | null;
+  updatedAt: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  supportsLogout: boolean;
+}
 
 export interface CreateTaskRequest {
   platform: Platform;

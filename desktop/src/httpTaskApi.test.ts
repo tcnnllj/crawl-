@@ -78,6 +78,38 @@ describe("HttpTaskApiClient", () => {
     expect(fetcher.mock.calls.every((call) => new Headers(call[1]?.headers).get("Authorization") === "Bearer session-secret")).toBe(true);
   });
 
+  it("uses authenticated account status and action routes", async () => {
+    const account = {
+      platform: "xhs", platformName: "小红书", profileId: "cdp_xhs_user_data_dir",
+      status: "unknown", lastVerifiedAt: null, updatedAt: task.createdAt,
+      errorCode: null, errorMessage: null, supportsLogout: true,
+    };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => response([account]))
+      .mockImplementationOnce(() => response(account))
+      .mockImplementationOnce(() => response({ ...account, status: "verifying" }))
+      .mockImplementationOnce(() => response({ ...account, status: "waiting_login" }))
+      .mockImplementationOnce(() => response({ ...account, status: "waiting_login" }))
+      .mockImplementationOnce(() => response({ ...account, status: "logged_out" }));
+    const client = new HttpTaskApiClient({ baseUrl: "http://127.0.0.1:8765", token: "session-secret" }, fetcher);
+
+    expect((await client.listAccounts())[0].platform).toBe("xhs");
+    await client.getAccount("xhs");
+    await client.verifyAccount("xhs");
+    await client.loginAccount("xhs");
+    await client.reloginAccount("xhs");
+    await client.logoutAccount("xhs");
+
+    expect(fetcher.mock.calls.map((call) => String(call[0]))).toEqual([
+      "http://127.0.0.1:8765/api/accounts",
+      "http://127.0.0.1:8765/api/accounts/xhs",
+      "http://127.0.0.1:8765/api/accounts/xhs/verify",
+      "http://127.0.0.1:8765/api/accounts/xhs/login",
+      "http://127.0.0.1:8765/api/accounts/xhs/relogin",
+      "http://127.0.0.1:8765/api/accounts/xhs/logout",
+    ]);
+  });
+
   it("uses WebSocket subprotocol auth, reconnects from a fresh snapshot, and cleans up", async () => {
     vi.useFakeTimers();
     const sockets: FakeSocket[] = [];
