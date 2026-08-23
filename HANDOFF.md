@@ -10,9 +10,13 @@
 WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
 PHASE_8_PRODUCT_COMMIT: b7a7f32 feat: add task result center
-CURRENT_PHASE: Phase 8 COMPLETE
-NEXT_PHASE: Phase 9 — Other Platforms
-PHASE_9_STARTED: NO
+CURRENT_PHASE: Phase 9 COMPLETE
+NEXT_PHASE: UNDEFINED — wait for explicit instruction
+PHASE_9_STARTED: YES — COMPLETE
+PLATFORMS: xhs, bili
+REAL_VERIFIED: xhs Search regression; bili Search / QR / FIFO / Stop / Result Center / export
+CAPABILITY_REGISTRY: backend/platforms.py; authenticated GET /api/platforms
+RESULT_NORMALIZATION: adapter-owned dataset aliases, directories and normalized fields
 UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新批准不得修改）
 ```
 
@@ -21,11 +25,11 @@ UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新
 1. 完整读取本文件和 `SDD.md`；结果实现细节再读 `docs/RESULT_CENTER.md`；
 2. 执行 `git status`、`git branch --show-current`、`git log -5 --oneline`，保护已有修改；
 3. 不重做 Phase 0–8，不把上游运行输出误判为产品源码；
-4. Phase 9 开始前先选定一个平台和最小验收范围，不同时铺开抖音、Bilibili 等多个平台；
+4. 不重做 Phase 9，不自行发明后续阶段；第三个平台只有在获得明确指令并能完成同等真实闭环时再加入；
 5. 合适的阶段节点更新本文件；每次交付前运行与改动匹配的测试，并记录真实结果；
 6. 不在代码、文档、日志或回复中暴露 Cookie、token、真实采集内容或浏览器 Profile 数据。
 
-Phase 8 最终基线：Python `56 passed`，Desktop `18 passed` + build，Rust `cargo check` + `2 passed`；真实 Tauri XHS Search + Comments A/B、Result Center、重启恢复、导出和清理均 PASS。产品提交后工作树已确认 clean，当前仅为本次交接文档收尾。
+Phase 9 最终基线：Python `63 passed`，Desktop `19 passed` + build，Rust `cargo check` + `2 passed`；真实 Tauri XHS Search 回归，以及 Bilibili Search / QR / FIFO / Stop / Result Center / 导出 / 清理均 PASS。未新增依赖或上游修改。
 
 ## 当前目标
 
@@ -33,7 +37,7 @@ Phase 8 最终基线：Python `56 passed`，Desktop `18 passed` + build，Rust `
 
 ## 当前真实状态
 
-- `CURRENT_PHASE: Phase 8 COMPLETE`；Result Center、任务增量归属、SQLite v2、预览/搜索/导出及真实 XHS Search + Comments A/B 验收通过；
+- `CURRENT_PHASE: Phase 9 COMPLETE`；XHS 与 Bilibili 已由同一平台注册表驱动，真实多平台 Desktop 闭环通过；
 - 产品仓库已实现 Phase 1 CLI Contract：`backend/contract.py` 提供 `CrawlerRequest`、确定性命令构建和 Cookie 脱敏；
 - `tests/test_contract.py` 覆盖 search/detail/creator、布尔值、数量边界、组合校验和 Cookie 脱敏；
 - Phase 2 已实现 `ProcessManager`、`CrawlerGateway`、`MediaCrawlerCliEngine`、`RuntimeResolver`、stdout/stderr 独立捕获、有界脱敏日志和 Windows 进程树清理；
@@ -43,8 +47,9 @@ Phase 8 最终基线：Python `56 passed`，Desktop `18 passed` + build，Rust `
 - Phase 6 已实现 Rust Backend 子进程生命周期、会话令牌、readiness、真实 `HttpTaskApiClient`、WebSocket 重连、关闭清理和断线重试 UI；
 - Phase 7 已实现 XHS 安全默认表单、QR `WAITING_LOGIN` best-effort 状态、集中错误映射、输出证据、XHS URL/响应 token 脱敏及 Desktop 中文错误 UX；
 - Phase 8 已实现 `TaskResult`、`ResultService`、SQLite 结果索引、JSONL/JSON/CSV 读取、Excel 元数据、脱敏预览/导出和 Desktop Result Center；
+- Phase 9 已实现 `PlatformDefinition`、`PlatformAdapter`、平台注册表、认证 `GET /api/platforms`、按能力动态表单、通用 runtime/error mapper 及平台结果归一化；
 - 上游 `XHS_BROWSER_001` 最小补丁增加 browser mode CLI override、owned/unowned CDP cleanup 和 XHS Search count slicing；默认兼容行为保持不变，未新增依赖；
-- 产品接口：任务控制/事件、`/api/results`、任务结果/记录/导出/打开目录，以及宿主专用的认证 `shutdown`；
+- 产品接口：平台能力、任务控制/事件、`/api/results`、任务结果/记录/导出/打开目录，以及宿主专用的认证 `shutdown`；
 - 上游本体自带的 `/api/crawler/*` 仅是只读参考，不属于产品调用链；
 - CLI 的真实参数定义位于 `../MediaCrawler-main/cmd_arg/arg.py`；
 - Tauri 默认使用真实本地 API；普通 Vite 浏览器开发和单元测试默认使用 Mock；
@@ -52,7 +57,7 @@ Phase 8 最终基线：Python `56 passed`，Desktop `18 passed` + build，Rust `
 
 ## 已确定决策
 
-- V1：Windows；先完成小红书闭环，再接抖音和 Bilibili；
+- V1：Windows；产品当前支持小红书和哔哩哔哩；
 - 同时只运行一个采集进程；
 - UI 不接触 CLI 参数；平台 core 仅允许已批准并记录的最小兼容补丁；
 - 相同请求生成确定的参数数组；
@@ -65,7 +70,7 @@ Phase 8 最终基线：Python `56 passed`，Desktop `18 passed` + build，Rust `
 
 ## 下一步（只做这一项）
 
-Phase 9 — Other Platforms。Phase 8 已完成；开始前必须另行确认首个平台与最小闭环，不要同时铺开全部平台。
+SDD 未定义 Phase 9 之后的阶段。停止开发，等待明确指令；不要自行开始 Packaging、Installer 或第三个平台。
 
 ## 关键文件
 
@@ -73,6 +78,7 @@ Phase 9 — Other Platforms。Phase 8 已完成；开始前必须另行确认首
 SDD.md                                                设计基线
 HANDOFF.md                                            当前接手状态
 backend/contract.py                                   产品请求校验、CLI 构建与日志脱敏
+backend/platforms.py                                  平台能力注册表、适配器、runtime/error 与结果归一化
 backend/runtime.py                                    异步进程、日志、退出结果与进程树清理
 backend/engine.py                                     Gateway 与单实例 CLI Engine
 backend/task.py                                       任务领域模型与合法状态转换
@@ -81,7 +87,6 @@ backend/task_service.py                               Service、FIFO Scheduler�
 backend/result.py                                     结果领域模型与稳定错误
 backend/result_repository.py                          SQLite 结果索引
 backend/result_service.py                             快照归属、格式读取、预览、导出与目录安全
-backend/xhs_runtime.py                               XHS runtime event parser、输出证据与错误映射
 backend/events.py                                     有界任务事件 broker
 backend/api.py                                        FastAPI composition、HTTP/WS、本地认证
 tests/test_contract.py                                Phase 1 测试
@@ -108,6 +113,8 @@ docs/DESKTOP_BACKEND_INTEGRATION.md                   Phase 6 生命周期、安
 docs/XHS_VERTICAL_SLICE.md                            Phase 7 能力审计、补丁解析与真实 smoke
 docs/UPSTREAM_PATCHES.md                              上游批准补丁、哈希与重放说明
 docs/RESULT_CENTER.md                                 Phase 8 结果契约、限制与真实 smoke
+docs/PLATFORMS.md                                     上游七平台审计与产品能力矩阵
+docs/MULTI_PLATFORM.md                                Phase 9 平台架构、API 与扩展规则
 pyproject.toml                                        Python 项目与测试配置
 ../MediaCrawler-main/api/main.py                         FastAPI 入口与环境检查（只读）
 ../MediaCrawler-main/api/routers/crawler.py              当前控制 API（只读）
@@ -175,6 +182,11 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-08-23：Phase 9 `uv run python -m compileall -q backend tests` PASS；`uv run pytest -q` 63 passed（1 个既有 Starlette 弃用警告）；`npm test -- --run` 19 passed；`npm run build` PASS（既有约 1.17 MB chunk 警告）；`cargo check` PASS；`cargo test` 2 passed（既有 Windows linker 信息）。
+- 2026-08-23：真实 Tauri Bilibili Search A/B 均 COMPLETED / exit 0；请求最小 20，实际新增分别为 19 / 18，JSONL 记录区间 `0+19` / `19+18` 严格不重叠，解析错误 0；QR 稳定标记、结果重启发现、19 行预览、脱敏导出及平台筛选 PASS。
+- 2026-08-23：真实 Bilibili 单进程 FIFO / Stop：运行任务取消后排队任务自动推进并 COMPLETED / exit 0；crawler/owned browser 无残留，未影响原有 7 个 Edge PID。
+- 2026-08-23：当前代码真实 XHS Search 回归 COMPLETED / exit 0，新增 3 条、解析错误 0；正常关闭后 Desktop/backend/crawler 进程为 0，8765/1420/9222/9223 均释放，原有 7 个 Edge PID 全部存活。
+- 2026-08-23：Phase 9 未修改上游源码或新增依赖；`XHS_BROWSER_001` 六个记录文件哈希复核一致。
 - 2026-08-23：Phase 8 `uv run python -m compileall -q backend tests` PASS；`uv run pytest -q` 56 passed（1 个既有 Starlette 弃用警告）；`npm test` 18 passed；`npm run build` PASS（既有约 1.17 MB chunk 警告）；`cargo check` PASS；`cargo test` 2 passed（既有 Windows linker 信息）。
 - 2026-08-23：真实 Tauri-owned Backend 连续完成两次 XHS Search + Comments；每次 3 条内容 + 30 条评论，A/B 同日文件记录区间严格不重叠，分页、脱敏预览、JSON/JSONL/CSV 导出、打开目录和 SQLite v2 重启恢复通过。真实 Tauri WebView 进入 Result Center 后可见内容/评论 tabs，内容表为 3 行，raw drawer 脱敏及 UI export PASS。
 - 2026-08-23：Phase 8 未修改上游源码/依赖/测试/文档；只产生真实采集输出和 managed profile 运行状态。正常 Desktop 关闭后 Desktop/backend/crawler 与 8765/1420/9222/9223 全部释放，原有 7 个 Chrome/Edge PID 未变化。
@@ -412,6 +424,34 @@ NEXT:
 Phase 9 — Other Platforms
 ```
 
+## Phase 9 交付摘要
+
+```text
+IMPLEMENTED:
+- upstream 七平台能力审计与产品矩阵
+- PlatformDefinition / PlatformAdapter / registry，GET /api/platforms
+- capability-driven contract、动态 New Task、平台显示名与 Result Center 筛选
+- XHS 迁移到通用 runtime/error path，无行为回退
+- Bilibili Search / Detail、QR、managed/existing、comments/sub-comments、结果目录/别名/字段归一化
+
+REAL DESKTOP:
+- XHS Search regression：COMPLETED / exit 0 / actual 3
+- Bilibili Search A/B：COMPLETED / exit 0 / actual 19 + 18 / non-overlapping attribution
+- Bilibili QR / FIFO / Stop / persistence / preview / filter / export / cleanup: PASS
+
+THIRD PLATFORM:
+NOT_DONE — 未牺牲第二平台真实闭环质量来凑平台数量
+
+MEDIA_CRAWLER_MAIN_MODIFIED:
+NO — only normal real-run output/profile state changed
+
+DEPENDENCIES ADDED:
+none
+
+NEXT:
+UNDEFINED — SDD has no post-Phase-9 phase; wait for explicit instruction
+```
+
 ## 未决事项
 
 - 上游补丁无独立 Git，升级后必须按 `docs/UPSTREAM_PATCHES.md` 重新审计和重放，不得盲目覆盖。
@@ -422,6 +462,9 @@ Phase 9 — Other Platforms
 - JSONL/CSV 预览和全部导出为流式；上游 JSON 数组预览仍需整文档解析，只有实测大文件需要时再引入流式 JSON parser。
 - Sub-comments 未验证；只有选定内容确实包含二级评论时再做最小真实验证。
 - managed profile 本次每个新 crawler 进程仍需要 QR 确认；未新增凭据数据库或登录绕过。
+- Bilibili Search 上游按完整 20 条分页请求，Desktop 因而不伪造 1–3 条上限；平台返回可能少于请求数，本次实际为 19 / 18。
+- Bilibili Creator 会无界抓取作者全部视频，产品明确拒绝；Detail、comments 与 sub-comments 已做能力/契约测试，但未纳入本次真实 smoke。
+- 第三平台未加入；只有明确选择且能完成真实 Search、结果归属、Stop 和清理验证时再扩展注册表。
 - `npm run tauri dev` 被 Ctrl+C 强制中断时可能绕过 Rust 正常退出清理；正常窗口关闭已通过。开发中强制中断后应检查 8765，打包阶段再验证 OS kill/崩溃恢复。
 - Windows Job Object 尚未引入；如果打包验证发现浏览器子进程会在树发现前脱离，再在打包阶段处理。
 - Vite 生产构建当前有约 1.14 MB 单包警告；等真实页面或启动性能需要时再按路由拆包。

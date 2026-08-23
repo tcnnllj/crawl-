@@ -43,7 +43,7 @@ export function TaskTable({
       width: 145,
       render: (id: string) => <Tooltip title={id}><Typography.Text code>{id.slice(0, 14)}</Typography.Text></Tooltip>,
     },
-    { title: "平台", dataIndex: "platform", width: 90, render: platformLabel },
+    { title: "平台", dataIndex: "platform", width: 100, render: (_, task) => task.platformName },
     { title: "模式", dataIndex: "crawlerType", width: 90, render: crawlerTypeLabel },
     { title: "目标", dataIndex: "input", ellipsis: true },
     { title: "状态", dataIndex: "status", width: 110, render: (status: TaskStatus) => <StatusTag status={status} /> },
@@ -84,10 +84,6 @@ export function LoadingBlock() {
 
 export function ErrorBlock({ message }: { message: string }) {
   return <div className="center-state"><Empty description={message} /></div>;
-}
-
-export function platformLabel(platform: Task["platform"]): string {
-  return { xhs: "小红书", dy: "抖音", ks: "快手", bili: "Bilibili", wb: "微博", tieba: "贴吧", zhihu: "知乎" }[platform];
 }
 
 export function crawlerTypeLabel(type: Task["crawlerType"]): string {

@@ -63,6 +63,28 @@ describe("desktop app", () => {
     })));
   });
 
+  it("builds a Bilibili request from registry capabilities", async () => {
+    window.location.hash = "#/new";
+    const client = new MockTaskApiClient([], false);
+    const create = vi.spyOn(client, "createTask");
+    render(<App client={client} />);
+
+    fireEvent.mouseDown(await screen.findByLabelText("平台"));
+    fireEvent.click(await screen.findByText("哔哩哔哩"));
+    await waitFor(() => expect(screen.getByLabelText("最大采集数量")).toHaveValue("20"));
+    fireEvent.mouseDown(screen.getByLabelText("采集模式"));
+    expect(screen.queryByText("指定作者")).not.toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("关键词"), { target: { value: "public query" } });
+    fireEvent.click(screen.getByRole("button", { name: /创建任务/ }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      platform: "bili",
+      crawlerType: "search",
+      loginType: "qrcode",
+      maxItems: 20,
+    })));
+  });
+
   it("shows browser login instructions for an XHS waiting task", async () => {
     window.location.hash = "#/tasks/task_mock_login";
     render(<App client={new MockTaskApiClient()} />);

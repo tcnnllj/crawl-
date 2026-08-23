@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from .contract import CrawlerRequest
 from .engine import CrawlerGateway, MediaCrawlerCliEngine
 from .events import TaskEvent, TaskEventBroker, TaskEventType
+from .platforms import get_platform_adapter, list_platforms
 from .runtime import ProcessManager, RuntimeResolver
 from .result import ResultError
 from .result_repository import SQLiteResultRepository
@@ -45,6 +46,7 @@ class TaskResponse(BaseModel):
 
     id: str
     platform: str
+    platform_name: str = Field(alias="platformName")
     crawler_type: str = Field(alias="crawlerType")
     input: str
     status: str
@@ -62,6 +64,7 @@ class TaskResponse(BaseModel):
         return cls(
             id=task.id,
             platform=task.platform,
+            platform_name=get_platform_adapter(task.platform).definition.display_name,
             crawler_type=task.crawler_type,
             input=task.input,
             status=task.status.value,
@@ -99,6 +102,7 @@ class TaskResultResponse(BaseModel):
     id: str
     task_id: str = Field(alias="taskId")
     platform: str
+    platform_name: str = Field(alias="platformName")
     crawler_type: str = Field(alias="crawlerType")
     task_status: str = Field(alias="taskStatus")
     status: str
@@ -113,6 +117,7 @@ class TaskResultResponse(BaseModel):
             id=result.id,
             task_id=result.task_id,
             platform=result.platform,
+            platform_name=get_platform_adapter(result.platform).definition.display_name,
             crawler_type=result.crawler_type,
             task_status=result.task_status,
             status=result.status.value,
@@ -135,6 +140,47 @@ class RecordPageResponse(BaseModel):
 
 class ExportRequest(BaseModel):
     format: Literal["json", "jsonl", "csv"] = "jsonl"
+
+
+class PlatformCapabilitiesResponse(BaseModel):
+    search: bool
+    detail: bool
+    creator: bool
+    comments: bool
+    sub_comments: bool = Field(alias="subComments")
+    media: bool
+
+
+class PlatformDefaultsResponse(BaseModel):
+    max_items: int = Field(alias="maxItems")
+    comments: bool
+    sub_comments: bool = Field(alias="subComments")
+    headless: bool
+
+
+class PlatformLimitsResponse(BaseModel):
+    min_items: int = Field(alias="minItems")
+    max_items: int = Field(alias="maxItems")
+
+
+class PlatformResultResponse(BaseModel):
+    datasets: list[str]
+    formats: list[str]
+
+
+class PlatformResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    name: str
+    crawler_types: list[str] = Field(alias="crawlerTypes")
+    login_methods: list[str] = Field(alias="loginMethods")
+    browser_modes: list[str] = Field(alias="browserModes")
+    inputs: dict[str, str]
+    capabilities: PlatformCapabilitiesResponse
+    defaults: PlatformDefaultsResponse
+    limits: PlatformLimitsResponse
+    result: PlatformResultResponse
 
 
 def create_default_task_service() -> TaskService:
@@ -249,6 +295,14 @@ def create_app(
             "scheduler": "running" if service.scheduler.is_running else "stopped",
             "activeTaskId": service.scheduler.active_task_id,
         }
+
+    @app.get(
+        "/api/platforms",
+        response_model=list[PlatformResponse],
+        dependencies=[Depends(require_token)],
+    )
+    async def platforms():
+        return [definition.as_dict() for definition in list_platforms()]
 
     @app.post("/api/shutdown", dependencies=[Depends(require_token)], status_code=202)
     async def shutdown_backend():

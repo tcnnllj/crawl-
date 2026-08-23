@@ -11,7 +11,7 @@ export const taskStatuses = [
 ] as const;
 
 export type TaskStatus = (typeof taskStatuses)[number];
-export type Platform = "xhs" | "dy" | "ks" | "bili" | "wb" | "tieba" | "zhihu";
+export type Platform = string;
 export type CrawlerType = "search" | "detail" | "creator";
 export type LoginType = "qrcode" | "phone" | "cookie";
 export type SaveOption = "csv" | "db" | "json" | "jsonl" | "sqlite" | "mongodb" | "excel" | "postgres";
@@ -31,6 +31,7 @@ export interface CreateTaskRequest {
 export interface Task {
   id: string;
   platform: Platform;
+  platformName: string;
   crawlerType: CrawlerType;
   input: string;
   status: TaskStatus;
@@ -79,6 +80,7 @@ export interface TaskResult {
   id: string;
   taskId: string;
   platform: Platform;
+  platformName: string;
   crawlerType: CrawlerType;
   taskStatus: TaskStatus;
   status: "available" | "empty" | "partial" | "discovery_failed" | "missing";
@@ -86,6 +88,31 @@ export interface TaskResult {
   errorMessage: string | null;
   recordCount: number;
   datasets: ResultDataset[];
+}
+
+export interface PlatformDefinition {
+  id: Platform;
+  name: string;
+  crawlerTypes: CrawlerType[];
+  loginMethods: LoginType[];
+  browserModes: ("managed" | "existing")[];
+  inputs: Partial<Record<CrawlerType, string>>;
+  capabilities: {
+    search: boolean;
+    detail: boolean;
+    creator: boolean;
+    comments: boolean;
+    subComments: boolean;
+    media: boolean;
+  };
+  defaults: {
+    maxItems: number;
+    comments: boolean;
+    subComments: boolean;
+    headless: boolean;
+  };
+  limits: { minItems: number; maxItems: number };
+  result: { datasets: string[]; formats: SaveOption[] };
 }
 
 export interface ResultRecord {

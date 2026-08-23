@@ -6,6 +6,7 @@ import { ApiError, type Task } from "./task";
 const task: Task = {
   id: "task_real",
   platform: "xhs",
+  platformName: "小红书",
   crawlerType: "search",
   input: "真实接口",
   status: "pending",
@@ -59,7 +60,7 @@ describe("HttpTaskApiClient", () => {
 
   it("uses authenticated result list, preview, export, and folder routes", async () => {
     const result = {
-      id: "result_real", taskId: task.id, platform: "xhs", crawlerType: "search", taskStatus: "completed",
+      id: "result_real", taskId: task.id, platform: "xhs", platformName: "小红书", crawlerType: "search", taskStatus: "completed",
       status: "available", discoveredAt: task.createdAt, errorMessage: null, recordCount: 1,
       datasets: [{ id: "dataset_real", type: "contents", format: "jsonl", recordCount: 1, parseErrors: 0 }],
     };

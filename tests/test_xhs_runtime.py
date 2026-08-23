@@ -1,21 +1,22 @@
-from backend.xhs_runtime import CrawlerErrorMapper, XhsRuntimeEventParser
+from backend.platforms import PlatformRuntimeParser, get_platform_adapter
 
 
-def parser_with(*lines: str) -> XhsRuntimeEventParser:
-    parser = XhsRuntimeEventParser()
+def parser_with(platform: str, *lines: str) -> PlatformRuntimeParser:
+    parser = get_platform_adapter(platform).runtime_parser()
     for line in lines:
         parser.feed(line)
     return parser
 
 
 def test_xhs_runtime_events_and_output_evidence():
-    parser = XhsRuntimeEventParser()
+    adapter = get_platform_adapter("xhs")
+    parser = adapter.runtime_parser()
 
     assert parser.feed("[XiaoHongShuLogin.login_by_qrcode] waiting for scan code login, remaining time is 120s") == "waiting_login"
     assert parser.feed("[XiaoHongShuLogin.check_login_state] Login status confirmed by Cookie") == "running"
     parser.feed("[store.xhs.update_xhs_note] xhs note: redacted")
     assert parser.output_seen
-    assert CrawlerErrorMapper.map_xhs(parser, 0) is None
+    assert adapter.map_failure(parser, 0) is None
 
 
 def test_xhs_error_mapping_uses_stable_evidence():
@@ -28,7 +29,20 @@ def test_xhs_error_mapping_uses_stable_evidence():
         ("XHS request blocked with HTTP 429", "PLATFORM_LIMIT"),
     ]
     for line, code in cases:
-        assert CrawlerErrorMapper.map_xhs(parser_with(line), 0).code == code
+        assert get_platform_adapter("xhs").map_failure(parser_with("xhs", line), 0).code == code
 
-    assert CrawlerErrorMapper.map_xhs(parser_with(), 2).code == "PROCESS_CRASH"
-    assert CrawlerErrorMapper.map_xhs(parser_with(), 0).code == "OUTPUT_ERROR"
+    assert get_platform_adapter("xhs").map_failure(parser_with("xhs"), 2).code == "PROCESS_CRASH"
+    assert get_platform_adapter("xhs").map_failure(parser_with("xhs"), 0).code == "OUTPUT_ERROR"
+
+
+def test_bilibili_runtime_events_and_output_evidence():
+    adapter = get_platform_adapter("bili")
+    parser = adapter.runtime_parser()
+
+    assert parser.feed("[BilibiliLogin.login_by_qrcode] Waiting for scan code login, remaining time is 120s") == "waiting_login"
+    assert parser.feed("[BilibiliLogin.login_by_qrcode] Login successful then wait 5 seconds") == "running"
+    parser.feed("[store.bilibili.update_bilibili_video] bilibili video id: redacted")
+
+    assert adapter.map_failure(parser, 0) is None
+    assert adapter.map_failure(parser_with("bili", "Login bilibili failed by qrcode login method"), 0).code == "AUTH_REQUIRED"
+    assert adapter.map_failure(parser_with("bili"), 0).code == "OUTPUT_ERROR"

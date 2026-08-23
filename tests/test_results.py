@@ -22,14 +22,21 @@ TOKEN = "result-test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
-def make_task(repository, tmp_path, task_id="task-result", save="jsonl", status=TaskStatus.COMPLETED):
+def make_task(
+    repository,
+    tmp_path,
+    task_id="task-result",
+    save="jsonl",
+    status=TaskStatus.COMPLETED,
+    platform="xhs",
+):
     now = utc_now()
     task = CrawlerTask(
         task_id,
-        "xhs",
+        platform,
         "search",
         task_id,
-        CrawlerRequest(platform="xhs", crawlerType="search", input=task_id, saveOption=save).model_dump(by_alias=True),
+        CrawlerRequest(platform=platform, crawlerType="search", input=task_id, saveOption=save).model_dump(by_alias=True),
         status,
         now,
         now,
@@ -142,6 +149,40 @@ def test_json_and_csv_adapters_attribute_only_new_records(tmp_path, save):
     result = service.finish_capture(task)
     records, total = service.get_records(task.id, result.files[0].id)
     assert total == 1 and records[0].normalized["id"] == "new"
+
+
+def test_bilibili_result_alias_and_normalization(tmp_path):
+    service, repository, engine_root = make_result_service(tmp_path)
+    task = make_task(repository, tmp_path, platform="bili")
+    service.begin_capture(task)
+    path = engine_root / "data" / "bili" / "jsonl" / "search_videos_2026-08-23.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps({"video_id": "BV1safe", "title": "Public title", "nickname": "Public author"}) + "\n",
+        encoding="utf-8",
+    )
+
+    result = service.finish_capture(task)
+    records, total = service.get_records(task.id, result.files[0].id)
+
+    assert result.files[0].dataset_type == "contents"
+    assert total == 1
+    assert records[0].normalized["platform"] == "bili"
+    assert records[0].normalized["id"] == "BV1safe"
+    assert records[0].normalized["title"] == "Public title"
+
+
+def test_bilibili_excel_uses_upstream_directory_name(tmp_path):
+    service, repository, engine_root = make_result_service(tmp_path)
+    task = make_task(repository, tmp_path, save="excel", platform="bili")
+    service.begin_capture(task)
+    workbook = engine_root / "data" / "bilibili" / "bilibili_search_20260823_120000.xlsx"
+    workbook.parent.mkdir(parents=True)
+    workbook.write_bytes(b"fake workbook")
+
+    result = service.finish_capture(task)
+
+    assert result.files[0].dataset_type == "workbook"
 
 
 def test_excel_metadata_missing_file_and_schema_migration(tmp_path):

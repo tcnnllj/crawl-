@@ -1,4 +1,4 @@
-import { ApiError, type CreateTaskRequest, type HealthResponse, type ResultExport, type ResultRecord, type ResultRecordPage, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
+import { ApiError, type CreateTaskRequest, type HealthResponse, type PlatformDefinition, type ResultExport, type ResultRecord, type ResultRecordPage, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type Subscriber = (event: TaskEvent) => void;
@@ -12,6 +12,7 @@ function seedTasks(): Task[] {
     {
       id: "task_mock_completed",
       platform: "xhs",
+      platformName: "小红书",
       crawlerType: "search",
       input: "人工智能",
       status: "completed",
@@ -27,6 +28,7 @@ function seedTasks(): Task[] {
     {
       id: "task_mock_failed",
       platform: "bili",
+      platformName: "哔哩哔哩",
       crawlerType: "search",
       input: "Python 教程",
       status: "failed",
@@ -42,6 +44,7 @@ function seedTasks(): Task[] {
     {
       id: "task_mock_login",
       platform: "xhs",
+      platformName: "小红书",
       crawlerType: "creator",
       input: "创作者示例",
       status: "waiting_login",
@@ -82,12 +85,17 @@ export class MockTaskApiClient implements TaskApiClient {
     return { status: "ok", service: "mediacrawler-desktop", apiVersion: "1", scheduler: "running", activeTaskId: active?.id ?? null };
   }
 
+  async listPlatforms(): Promise<PlatformDefinition[]> {
+    return structuredClone(mockPlatforms);
+  }
+
   async createTask(request: CreateTaskRequest): Promise<Task> {
     const createdAt = now();
     const id = `task_mock_${String(++this.sequence).padStart(4, "0")}`;
     const task: Task = {
       id,
       platform: request.platform,
+      platformName: mockPlatforms.find((platform) => platform.id === request.platform)?.name ?? request.platform,
       crawlerType: request.crawlerType,
       input: request.input.trim(),
       status: "pending",
@@ -230,6 +238,7 @@ export class MockTaskApiClient implements TaskApiClient {
       id: "result_mock_completed",
       taskId: task.id,
       platform: task.platform,
+      platformName: task.platformName,
       crawlerType: task.crawlerType,
       taskStatus: task.status,
       status: "available",
@@ -292,6 +301,33 @@ const mockRecords: ResultRecord[] = [
   {
     normalized: { id: "note_mock_1", title: "人工智能入门", content: "Mock 采集结果", author: "示例作者", likes: 12, comments: 3 },
     raw: { note_id: "note_mock_1", title: "人工智能入门", desc: "Mock 采集结果", nickname: "示例作者", xsec_token: "***" },
+  },
+];
+
+const mockPlatforms: PlatformDefinition[] = [
+  {
+    id: "xhs",
+    name: "小红书",
+    crawlerTypes: ["search", "detail", "creator"],
+    loginMethods: ["qrcode"],
+    browserModes: ["managed", "existing"],
+    inputs: { search: "关键词", detail: "内容 ID / 内容链接", creator: "作者 ID / 作者主页链接" },
+    capabilities: { search: true, detail: true, creator: true, comments: true, subComments: true, media: false },
+    defaults: { maxItems: 3, comments: false, subComments: false, headless: false },
+    limits: { minItems: 1, maxItems: 10_000 },
+    result: { datasets: ["contents", "comments"], formats: ["jsonl", "json", "csv", "excel"] },
+  },
+  {
+    id: "bili",
+    name: "哔哩哔哩",
+    crawlerTypes: ["search", "detail"],
+    loginMethods: ["qrcode"],
+    browserModes: ["managed", "existing"],
+    inputs: { search: "关键词", detail: "视频 BV 号 / 视频链接" },
+    capabilities: { search: true, detail: true, creator: false, comments: true, subComments: true, media: false },
+    defaults: { maxItems: 20, comments: false, subComments: false, headless: false },
+    limits: { minItems: 20, maxItems: 10_000 },
+    result: { datasets: ["contents", "comments"], formats: ["jsonl", "json", "csv", "excel"] },
   },
 ];
 

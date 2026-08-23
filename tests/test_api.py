@@ -70,6 +70,20 @@ def test_health_auth_validation_and_not_found(tmp_path):
         assert missing.json()["error"]["code"] == "TASK_NOT_FOUND"
 
 
+def test_platform_registry_is_authenticated_and_explicit(tmp_path):
+    client, _, _ = setup_api(tmp_path)
+    with client:
+        assert client.get("/api/platforms").status_code == 401
+        platforms = client.get("/api/platforms", headers=AUTH).json()
+
+    assert [platform["id"] for platform in platforms] == ["xhs", "bili"]
+    bili = platforms[1]
+    assert bili["crawlerTypes"] == ["search", "detail"]
+    assert bili["loginMethods"] == ["qrcode"]
+    assert bili["browserModes"] == ["managed", "existing"]
+    assert bili["defaults"]["maxItems"] == bili["limits"]["minItems"] == 20
+
+
 def test_runner_rejects_non_loopback(monkeypatch):
     monkeypatch.setenv("MEDIACRAWLER_API_HOST", "0.0.0.0")
     with pytest.raises(RuntimeError, match="loopback"):

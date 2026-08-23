@@ -3,11 +3,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .platforms import get_platform_adapter
+
 
 class CrawlerRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    platform: Literal["xhs", "dy", "ks", "bili", "wb", "tieba", "zhihu"]
+    platform: str
     crawler_type: Literal["search", "detail", "creator"] = Field(alias="crawlerType")
     input: str
     login_type: Literal["qrcode", "phone", "cookie"] = Field("qrcode", alias="loginType")
@@ -26,12 +28,20 @@ class CrawlerRequest(BaseModel):
         self.input = self.input.strip()
         if not self.input:
             raise ValueError(f"{self.crawler_type} mode requires input")
+        adapter = get_platform_adapter(self.platform)
+        if "max_items" not in self.model_fields_set:
+            self.max_items = adapter.definition.default_max_items
         if self.sub_comments and not self.comments:
             raise ValueError("subComments requires comments")
         if self.login_type == "cookie" and not self.cookies.strip():
             raise ValueError("cookie login requires cookies")
-        if self.platform == "xhs" and self.login_type == "phone":
-            raise ValueError("xhs phone login is not available through the current CLI")
+        adapter.validate(
+            self.crawler_type,
+            self.login_type,
+            self.max_items,
+            self.comments,
+            self.sub_comments,
+        )
         return self
 
 
@@ -88,11 +98,11 @@ def command_for_log(command: list[str]) -> list[str]:
 _SECRET_PATTERNS = (
     re.compile(r"(?i)\b(cookie|authorization)\b(\s*:\s*)[^\r\n]+"),
     re.compile(
-        r"(?i)([\"'])(cookie|authorization|password|(?:[\w-]*token)|(?:web_)?session)\1"
+        r"(?i)([\"'])(cookie|authorization|password|(?:[\w-]*token)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\1"
         r"(\s*[:=]\s*)([\"']).*?\4"
     ),
     re.compile(
-        r"(?i)\b(cookie|authorization|password|(?:[\w-]*token)|(?:web_)?session)\b"
+        r"(?i)\b(cookie|authorization|password|(?:[\w-]*token)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\b"
         r"(\s*[:=]\s*)[^\s,&}\]]+"
     ),
     re.compile(r"(?i)(https?://)([^\s/@:]+):([^\s/@]+)@"),

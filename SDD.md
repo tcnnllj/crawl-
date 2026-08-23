@@ -2,7 +2,7 @@
 
 > 状态：V1 设计基线
 >
-> 实现进度：Phase 8 COMPLETE；下一步 Phase 9 — Other Platforms（尚未开始）
+> 实现进度：Phase 9 COMPLETE；SDD 未定义后续阶段，等待明确指令
 >
 > 更新日期：2026-08-23
 >
@@ -14,7 +14,7 @@
 
 V1 将现有 MediaCrawler CLI 包装成本地可视化采集软件，使用户可以创建、停止和查看采集任务，而无需接触 Python、uv、Playwright 或 CLI 参数。
 
-首个完整闭环只覆盖 Windows + 小红书；闭环稳定后再接入抖音和 Bilibili。V1 同一时间只运行一个采集进程。
+首个完整闭环覆盖 Windows + 小红书；Phase 9 已以哔哩哔哩作为第二个真实平台验证多平台架构。V1 同一时间只运行一个采集进程。
 
 不在 V1 范围：多任务并发、远程/SaaS 部署、数据分析、定时任务、自动更新、验证码或风控绕过。
 
@@ -101,6 +101,7 @@ Desktop 当前链路为 `Tauri Runtime → React Pages → TaskApiClient → Htt
 
 ```text
 POST   /api/tasks
+GET    /api/platforms
 POST   /api/tasks/{id}/start
 POST   /api/tasks/{id}/stop
 GET    /api/tasks
@@ -149,6 +150,8 @@ Phase 4 的 HTTP 错误统一为 `{ "error": { "code": "...", "message": "..." }
 
 Phase 7 在产品层集中加入 XHS runtime event parser 和 error mapper。稳定 QR 等待/成功标记驱动 best-effort `WAITING_LOGIN`，稳定 store 标记提供最小输出证据；真实 Search、Detail、Creator、Comments、队列、停止和浏览器所有权验收见 `docs/XHS_VERTICAL_SLICE.md`。XHS URL 中的 token 与 Cookie 一样只在当前进程内存使用，进入内存日志、持久化或 API 前脱敏。
 
+Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册表：任务能力与数量边界、runtime 标记、错误映射、结果目录/别名/字段归一化由同一权威源提供；Task、Scheduler、API、Desktop 和 Result Center 不新增平台专用状态机。`GET /api/platforms` 是 Desktop 表单的能力来源。产品当前只注册 XHS 与 Bilibili；审计矩阵和扩展规则见 `docs/PLATFORMS.md`、`docs/MULTI_PLATFORM.md`。
+
 上游 `XHS_BROWSER_001` 仅增加 browser mode CLI override、managed/existing ownership cleanup 和 XHS Search remaining-count slicing。默认上游行为保持 existing；Desktop 显式选择 managed，并复用上游已有的系统 Chrome/Edge 启动器和隔离 profile，不新增 Playwright browser dependency。
 
 ## 7. 安全、合规与许可
@@ -169,10 +172,13 @@ Phase 7 在产品层集中加入 XHS runtime event parser 和 error mapper。稳
 6. 接通 Desktop 与 localhost Backend（已完成）。
 7. 完成小红书最小 GUI 闭环（已完成：真实 Search、Detail、Creator、Comments、QR、队列、停止与浏览器清理通过；Sub-comments 未验证）。
 8. 加入 Result Center 和任务结果归属；平台扩展在结果闭环稳定后进行。
+9. 建立平台能力注册表与适配边界，并以 Bilibili 真实闭环验证 Task、Scheduler、API、Desktop 和 Result Center 的平台无关性（已完成）。
 
-Phase 8 已完成：任务增量归属、SQLite v2、格式适配、脱敏预览/导出、结果 API 与 Desktop Result Center 均通过自动化和真实 XHS Search + Comments 验收。下一阶段为 Phase 9 — Other Platforms，本阶段不提前实现。
+Phase 8 已完成：任务增量归属、SQLite v2、格式适配、脱敏预览/导出、结果 API 与 Desktop Result Center 均通过自动化和真实 XHS Search + Comments 验收。
 
-每阶段至少通过：确定性命令单测、进程启停测试、API 测试；真实平台 smoke test 只采集 1–3 条数据。
+Phase 9 已完成：完整审计上游七个平台；产品注册 XHS 与 Bilibili；动态 New Task、平台能力校验、通用 runtime/error 映射和结果归一化通过自动化及真实 Tauri 验收。Bilibili Search 按其上游完整分页约束请求最小 20 条，两次结果区间不重叠；QR、FIFO、Stop、持久化、筛选、预览、导出和进程清理通过。第三个平台未加入，以避免在未完成同等真实验证时扩大产品支持面。SDD 未定义 Phase 9 之后的阶段，完成后停止并等待明确指令。
+
+每阶段至少通过：确定性命令单测、进程启停测试、API 测试；真实平台 smoke test 使用平台可可靠支持的最低数量（XHS 为 1–3，Bilibili Search 为一页 20 条请求上限）。
 
 ## 9. 设计变更规则
 

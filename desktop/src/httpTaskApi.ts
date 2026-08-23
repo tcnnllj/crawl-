@@ -1,4 +1,4 @@
-import { ApiError, type CreateTaskRequest, type HealthResponse, type ResultExport, type ResultRecordPage, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
+import { ApiError, type CreateTaskRequest, type HealthResponse, type PlatformDefinition, type ResultExport, type ResultRecordPage, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type SocketLike = {
@@ -38,6 +38,10 @@ export class HttpTaskApiClient implements TaskApiClient {
 
   health(): Promise<HealthResponse> {
     return this.request("/api/health", {}, false);
+  }
+
+  listPlatforms(): Promise<PlatformDefinition[]> {
+    return this.request("/api/platforms");
   }
 
   createTask(request: CreateTaskRequest): Promise<Task> {

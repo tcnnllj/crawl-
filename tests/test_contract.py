@@ -74,6 +74,23 @@ def test_xhs_browser_mode_is_explicit_and_deterministic():
     assert existing[existing.index("--cdp_connect_existing") + 1] == "true"
 
 
+def test_bilibili_contract_uses_audited_capabilities_and_page_size():
+    request = CrawlerRequest(platform="bili", crawlerType="search", input="public query")
+    command = build_command(request)
+
+    assert request.max_items == 20
+    assert command[command.index("--platform") + 1] == "bili"
+    assert command[command.index("--crawler_max_notes_count") + 1] == "20"
+    for payload in (
+        {"platform": "bili", "crawlerType": "search", "input": "x", "maxItems": 3},
+        {"platform": "bili", "crawlerType": "creator", "input": "x"},
+        {"platform": "bili", "crawlerType": "search", "input": "x", "loginType": "phone"},
+        {"platform": "unknown", "crawlerType": "search", "input": "x"},
+    ):
+        with pytest.raises(ValidationError):
+            CrawlerRequest.model_validate(payload)
+
+
 def test_xhs_url_token_is_passed_to_process_but_redacted_from_log():
     target = "https://www.xiaohongshu.com/explore/note?xsec_token=top-secret&xsec_source=pc_search"
     command = build_command(CrawlerRequest(platform="xhs", crawlerType="detail", input=target))
@@ -92,6 +109,8 @@ def test_xhs_url_token_is_passed_to_process_but_redacted_from_log():
         "proxy=http://user:secret_value@example.com:8080",
         "note_url=https://www.xiaohongshu.com/explore/id?xsec_token=secret_value&xsec_source=pc_search",
         "web_session=secret_value",
+        "SESSDATA=secret_value",
+        "bili_jct=secret_value",
         "Search notes response: {'xsec_token': 'secret_value', 'user': {'web_session': 'other_secret'}}",
     ],
 )

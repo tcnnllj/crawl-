@@ -9,11 +9,11 @@ from typing import Callable, Protocol
 from uuid import uuid4
 
 from .contract import CrawlerRequest, redact_text
+from .platforms import PlatformRuntimeParser, get_platform_adapter
 from .runtime import LogLine, ProcessResult
 from .result_service import ResultService
 from .task import ACTIVE_STATUSES, TERMINAL_STATUSES, CrawlerTask, TaskStateError, TaskStatus, utc_now
 from .task_repository import TaskRepository
-from .xhs_runtime import CrawlerErrorMapper, XhsRuntimeEventParser
 
 
 class CrawlerEngine(Protocol):
@@ -124,14 +124,14 @@ class TaskScheduler:
             return self._runtime_configs[task.id]
         return CrawlerRequest.model_validate(task.configuration)
 
-    def _log_sink(self, task: CrawlerTask, parser: XhsRuntimeEventParser | None = None):
+    def _log_sink(self, task: CrawlerTask, parser: PlatformRuntimeParser):
         log_path = task.output_directory / "logs" / "crawler.log"
 
         def write(line: LogLine) -> None:
             message = redact_text(line.text)
             with log_path.open("a", encoding="utf-8") as file:
                 file.write(f"{line.timestamp.isoformat()} {line.source.upper()} {message}\n")
-            if parser and (event := parser.feed(message)):
+            if event := parser.feed(message):
                 self._apply_runtime_event(task.id, event)
             if self.event_sink:
                 try:
@@ -158,7 +158,8 @@ class TaskScheduler:
 
     async def _execute(self, task: CrawlerTask) -> None:
         self._active_task_id = task.id
-        parser = XhsRuntimeEventParser() if task.platform == "xhs" else None
+        adapter = get_platform_adapter(task.platform)
+        parser = adapter.runtime_parser()
         capture_started = False
         try:
             task.transition_to(TaskStatus.STARTING)
@@ -185,7 +186,7 @@ class TaskScheduler:
                 if task.status == TaskStatus.STOPPING:
                     task.transition_to(TaskStatus.CANCELLED)
             else:
-                failure = CrawlerErrorMapper.map_xhs(parser, result.exit_code) if parser else None
+                failure = adapter.map_failure(parser, result.exit_code)
                 if failure:
                     task.transition_to(TaskStatus.FAILED)
                     task.error_code = failure.code

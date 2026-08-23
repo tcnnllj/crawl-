@@ -11,6 +11,7 @@ from typing import Any, Callable, Iterator
 from uuid import uuid4
 
 from .contract import redact_text
+from .platforms import get_platform_adapter
 from .result import (
     ResultDiscoveryError,
     ResultExportError,
@@ -65,6 +66,7 @@ class ResultService:
                 raise before
             after = self._snapshot(task)
             result_id = f"result_{uuid4().hex}"
+            adapter = get_platform_adapter(task.platform)
             files: list[ResultFile] = []
             for path, state in after.items():
                 previous = before.get(path)
@@ -80,7 +82,7 @@ class ResultService:
                         id=f"dataset_{uuid4().hex}",
                         result_id=result_id,
                         task_id=task.id,
-                        dataset_type=self._dataset_type(path),
+                        dataset_type=adapter.dataset_type(path.stem, path.suffix.lower()),
                         format=self._format(path),
                         path=path,
                         size=state.size,
@@ -110,18 +112,21 @@ class ResultService:
         save_format = str(task.configuration.get("saveOption", "jsonl")).lower()
         if save_format not in self.SUPPORTED_FORMATS:
             return {}
-        root = self.engine_root / "data" / task.platform
+        adapter = get_platform_adapter(task.platform)
+        root = self.engine_root / "data" / adapter.result_directory(save_format)
         if not root.is_dir():
             return {}
         pattern = (
-            f"{task.platform}_{task.crawler_type}_*.xlsx"
+            f"{adapter.result_directory(save_format)}_{task.crawler_type}_*.xlsx"
             if save_format == "excel"
             else f"{task.crawler_type}_*.{save_format}"
         )
         search_root = root if save_format == "excel" else root / save_format
         states: dict[Path, _FileState] = {}
         for path in search_root.glob(pattern) if search_root.is_dir() else ():
-            if self._dataset_type(path) not in {"contents", "comments", "creators", "workbook"}:
+            if adapter.dataset_type(path.stem, path.suffix.lower()) not in {
+                "contents", "comments", "creators", "workbook"
+            }:
                 continue
             stat = path.stat()
             count, errors = self._count(path)
@@ -131,14 +136,6 @@ class ResultService:
     @staticmethod
     def _format(path: Path) -> str:
         return "excel" if path.suffix.lower() == ".xlsx" else path.suffix.lower().lstrip(".")
-
-    @staticmethod
-    def _dataset_type(path: Path) -> str:
-        stem = path.stem.lower()
-        for value in ("comments", "contents", "creators"):
-            if f"_{value}_" in f"_{stem}_" or stem.endswith(f"_{value}"):
-                return value
-        return "workbook" if path.suffix.lower() == ".xlsx" else "unknown"
 
     def _count(self, path: Path) -> tuple[int, int]:
         if path.suffix.lower() == ".xlsx":
@@ -217,8 +214,9 @@ class ResultService:
         records: list[ResultRecord] = []
         total = 0
         wanted = query.casefold().strip()
+        adapter = get_platform_adapter(self.task_repository.get(task_id).platform)
         for safe in self._task_records(file):
-            normalized = self._normalize(file.dataset_type, safe)
+            normalized = adapter.normalize(file.dataset_type, safe)
             if wanted and wanted not in " ".join(
                 str(normalized.get(key, "")) for key in ("title", "content", "author")
             ).casefold():
@@ -322,27 +320,3 @@ class ResultService:
         if isinstance(value, list):
             return [cls._sanitize(item) for item in value]
         return redact_text(value) if isinstance(value, str) else value
-
-    @staticmethod
-    def _normalize(dataset_type: str, raw: dict[str, Any]) -> dict[str, Any]:
-        if dataset_type == "comments":
-            return {
-                "id": raw.get("comment_id"),
-                "contentId": raw.get("note_id"),
-                "author": raw.get("nickname"),
-                "content": raw.get("content"),
-                "publishTime": raw.get("create_time"),
-                "likes": raw.get("like_count"),
-                "parentId": raw.get("parent_comment_id"),
-            }
-        return {
-            "id": raw.get("note_id"),
-            "title": raw.get("title"),
-            "content": raw.get("desc"),
-            "author": raw.get("nickname"),
-            "url": raw.get("note_url"),
-            "publishTime": raw.get("time"),
-            "likes": raw.get("liked_count"),
-            "comments": raw.get("comment_count"),
-            "collects": raw.get("collected_count"),
-        }

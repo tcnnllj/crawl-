@@ -26,9 +26,9 @@ import {
 } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, platformLabel, StatusTag, TaskTable } from "./components";
+import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, StatusTag, TaskTable } from "./components";
 import { useBackendRuntime } from "./desktopRuntime";
-import type { CreateTaskRequest, ResultDataset, ResultRecord, Task, TaskLog, TaskResult, TaskStatus } from "./task";
+import type { CreateTaskRequest, CrawlerType, PlatformDefinition, ResultDataset, ResultRecord, Task, TaskLog, TaskResult, TaskStatus } from "./task";
 import { useTaskApi } from "./taskApi";
 
 export function DashboardPage() {
@@ -69,9 +69,36 @@ export function NewTaskPage() {
   const navigate = useNavigate();
   const { message } = AntApp.useApp();
   const [form] = Form.useForm<CreateTaskRequest>();
-  const crawlerType = Form.useWatch("crawlerType", form) ?? "search";
+  const [platforms, setPlatforms] = useState<PlatformDefinition[]>([]);
+  const [platformError, setPlatformError] = useState<string | null>(null);
+  const platformId = Form.useWatch("platform", form) ?? platforms[0]?.id;
+  const platform = platforms.find((item) => item.id === platformId);
+  const crawlerType = Form.useWatch("crawlerType", form) ?? platform?.crawlerTypes[0] ?? "search";
   const comments = Form.useWatch("comments", form) ?? false;
-  const label = { search: "关键词", detail: "内容 ID / 内容链接", creator: "作者 ID / 作者主页链接" }[crawlerType];
+  const label = platform?.inputs[crawlerType] ?? "采集目标";
+  useEffect(() => {
+    let active = true;
+    api.listPlatforms().then(
+      (items) => { if (active) { setPlatforms(items); setPlatformError(null); } },
+      (reason: Error) => active && setPlatformError(reason.message),
+    );
+    return () => { active = false; };
+  }, [api]);
+  const selectPlatform = (id: string) => {
+    const next = platforms.find((item) => item.id === id);
+    if (!next) return;
+    const currentType = form.getFieldValue("crawlerType");
+    form.setFieldsValue({
+      platform: id,
+      crawlerType: next.crawlerTypes.includes(currentType) ? currentType : next.crawlerTypes[0],
+      loginType: next.loginMethods[0],
+      maxItems: next.defaults.maxItems,
+      comments: next.defaults.comments,
+      subComments: next.defaults.subComments,
+      headless: next.defaults.headless,
+      saveOption: next.result.formats[0],
+    });
+  };
   const submit = async (request: CreateTaskRequest) => {
     try {
       const task = await api.createTask(request);
@@ -81,29 +108,40 @@ export function NewTaskPage() {
       message.error(error instanceof Error ? error.message : "创建任务失败");
     }
   };
+  if (platformError) return <ErrorBlock message={platformError} />;
+  if (!platforms.length) return <LoadingBlock />;
   return (
     <Page title="新建任务" subtitle="创建任务不会自动开始采集">
       <Card className="form-card">
         <Form<CreateTaskRequest>
           form={form}
           layout="vertical"
-          initialValues={{ platform: "xhs", crawlerType: "search", loginType: "qrcode", maxItems: 3, comments: false, subComments: false, saveOption: "jsonl", headless: false }}
+          initialValues={{
+            platform: platforms[0].id,
+            crawlerType: platforms[0].crawlerTypes[0],
+            loginType: platforms[0].loginMethods[0],
+            maxItems: platforms[0].defaults.maxItems,
+            comments: platforms[0].defaults.comments,
+            subComments: platforms[0].defaults.subComments,
+            saveOption: platforms[0].result.formats[0],
+            headless: platforms[0].defaults.headless,
+          }}
           onFinish={submit}
         >
           <Row gutter={16}>
-            <Col span={12}><Form.Item name="platform" label="平台" rules={[{ required: true }]}><Select options={platformOptions} /></Form.Item></Col>
-            <Col span={12}><Form.Item name="crawlerType" label="采集模式" rules={[{ required: true }]}><Select options={crawlerOptions} /></Form.Item></Col>
+            <Col span={12}><Form.Item name="platform" label="平台" rules={[{ required: true }]}><Select onChange={selectPlatform} options={platforms.map((item) => ({ value: item.id, label: item.name }))} /></Form.Item></Col>
+            <Col span={12}><Form.Item name="crawlerType" label="采集模式" rules={[{ required: true }]}><Select options={crawlerOptions.filter((item) => platform?.crawlerTypes.includes(item.value))} /></Form.Item></Col>
           </Row>
           <Form.Item name="input" label={label} rules={[{ required: true, whitespace: true, message: `请输入${label}` }]}>
             <Input placeholder={`请输入${label}`} allowClear />
           </Form.Item>
-          <Form.Item name="loginType" label="登录方式"><Select options={[{ value: "qrcode", label: "扫码登录" }]} /></Form.Item>
+          <Form.Item name="loginType" label="登录方式"><Select options={platform?.loginMethods.map((value) => ({ value, label: loginTypeLabel(value) }))} /></Form.Item>
           <Collapse ghost items={[{ key: "advanced", label: "高级选项", forceRender: true, children: (
             <Row gutter={16}>
-              <Col span={12}><Form.Item name="maxItems" label="最大采集数量" rules={[{ required: true }]}><InputNumber min={1} max={10000} style={{ width: "100%" }} /></Form.Item></Col>
-              <Col span={12}><Form.Item name="saveOption" label="保存格式"><Select options={saveOptions} /></Form.Item></Col>
-              <Col span={8}><Form.Item name="comments" label="采集评论" valuePropName="checked"><Switch /></Form.Item></Col>
-              <Col span={8}><Form.Item name="subComments" label="采集二级评论" valuePropName="checked" rules={[{ validator: (_, value) => value && !comments ? Promise.reject(new Error("采集二级评论需要同时采集评论")) : Promise.resolve() }]}><Switch disabled={!comments} /></Form.Item></Col>
+              <Col span={12}><Form.Item name="maxItems" label="最大采集数量" rules={[{ required: true }]}><InputNumber min={crawlerType === "search" ? platform?.limits.minItems : 1} max={platform?.limits.maxItems} style={{ width: "100%" }} /></Form.Item></Col>
+              <Col span={12}><Form.Item name="saveOption" label="保存格式"><Select options={platform?.result.formats.map((value) => ({ value, label: value.toUpperCase() }))} /></Form.Item></Col>
+              {platform?.capabilities.comments && <Col span={8}><Form.Item name="comments" label="采集评论" valuePropName="checked"><Switch /></Form.Item></Col>}
+              {platform?.capabilities.subComments && <Col span={8}><Form.Item name="subComments" label="采集二级评论" valuePropName="checked" rules={[{ validator: (_, value) => value && !comments ? Promise.reject(new Error("采集二级评论需要同时采集评论")) : Promise.resolve() }]}><Switch disabled={!comments} /></Form.Item></Col>}
               <Col span={8}><Form.Item name="headless" label="无头模式" valuePropName="checked"><Switch /></Form.Item></Col>
             </Row>
           ) }]} />
@@ -202,7 +240,7 @@ export function TaskDetailPage() {
         {["queued", "starting", "waiting_login", "running"].includes(task.status) && <Button danger icon={<StopOutlined />} onClick={() => void act("stop")}>停止任务</Button>}
       </Space>
     )}>
-      {task.status === "waiting_login" && <Alert className="status-alert" type="warning" showIcon title="等待登录" description="请在已打开的浏览器中完成小红书登录。登录完成后任务会自动继续。" />}
+      {task.status === "waiting_login" && <Alert className="status-alert" type="warning" showIcon title="等待登录" description={`请在已打开的浏览器中完成${task.platformName}登录。登录完成后任务会自动继续。`} />}
       {task.status === "failed" && <Alert className="status-alert" type="error" showIcon title={errorText(task).title} description={errorText(task).detail} />}
       <Card>
         <Tabs items={[
@@ -221,7 +259,7 @@ function TaskOverview({ task }: { task: Task }) {
   return <Descriptions bordered size="small" column={2} items={[
     { key: "id", label: "任务 ID", children: <Typography.Text copyable>{task.id}</Typography.Text> },
     { key: "status", label: "状态", children: <StatusTag status={task.status} /> },
-    { key: "platform", label: "平台", children: platformLabel(task.platform) },
+    { key: "platform", label: "平台", children: task.platformName },
     { key: "type", label: "模式", children: crawlerTypeLabel(task.crawlerType) },
     { key: "input", label: "目标", children: task.input, span: 2 },
     { key: "created", label: "创建时间", children: formatTime(task.createdAt) },
@@ -248,6 +286,7 @@ export function ResultsPage() {
   const [results, setResults] = useState<TaskResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [platformFilter, setPlatformFilter] = useState<string>();
   const selectedId = search.get("task");
   useEffect(() => {
     let active = true;
@@ -260,18 +299,20 @@ export function ResultsPage() {
   if (loading) return <LoadingBlock />;
   if (error) return <ErrorBlock message={error} />;
   const selected = results.find((item) => item.taskId === selectedId) ?? null;
+  const visibleResults = platformFilter ? results.filter((item) => item.platform === platformFilter) : results;
+  const resultPlatforms = [...new Map(results.map((item) => [item.platform, item.platformName])).entries()];
   return (
     <Page title="结果中心" subtitle="浏览、搜索并导出任务采集结果">
-      <Card>
+      <Card extra={<Select allowClear placeholder="全部平台" value={platformFilter} onChange={setPlatformFilter} style={{ width: 150 }} options={resultPlatforms.map(([value, label]) => ({ value, label }))} />}>
         <Table<TaskResult>
           rowKey="id"
           size="middle"
-          dataSource={results}
+          dataSource={visibleResults}
           pagination={{ pageSize: 8, hideOnSinglePage: true }}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无采集结果" /> }}
           columns={[
             { title: "任务 ID", dataIndex: "taskId", render: (value: string) => <Typography.Text code>{value.slice(0, 18)}</Typography.Text> },
-            { title: "平台", dataIndex: "platform", width: 100, render: platformLabel },
+            { title: "平台", dataIndex: "platform", width: 100, render: (_, result) => result.platformName },
             { title: "模式", dataIndex: "crawlerType", width: 100, render: crawlerTypeLabel },
             { title: "结果状态", dataIndex: "status", width: 120, render: resultStatusTag },
             { title: "记录数", dataIndex: "recordCount", width: 100 },
@@ -409,14 +450,20 @@ function Page({ title, subtitle, actions, children }: { title: string; subtitle:
   return <div className="page"><div className="page-header"><div><Typography.Title level={2}>{title}</Typography.Title><Typography.Text type="secondary">{subtitle}</Typography.Text></div>{actions}</div>{children}</div>;
 }
 
-const platformOptions = [{ value: "xhs", label: "小红书" }];
-const crawlerOptions = [{ value: "search", label: "关键词搜索" }, { value: "detail", label: "指定内容" }, { value: "creator", label: "指定作者" }];
-const saveOptions = ["jsonl", "json", "csv", "excel"].map((value) => ({ value, label: value.toUpperCase() }));
+const crawlerOptions: { value: CrawlerType; label: string }[] = [
+  { value: "search", label: "关键词搜索" },
+  { value: "detail", label: "指定内容" },
+  { value: "creator", label: "指定作者" },
+];
+
+function loginTypeLabel(value: CreateTaskRequest["loginType"]): string {
+  return { qrcode: "扫码登录", cookie: "Cookie 登录", phone: "手机号登录" }[value];
+}
 
 function errorText(task: Task): { title: string; detail: string | null } {
   const known: Record<string, { title: string; detail: string }> = {
-    AUTH_REQUIRED: { title: "需要登录小红书", detail: "请在浏览器中完成登录后重试。" },
-    AUTH_EXPIRED: { title: "小红书登录已失效", detail: "请重新登录后重试。" },
+    AUTH_REQUIRED: { title: `需要登录${task.platformName}`, detail: "请在浏览器中完成登录后重试。" },
+    AUTH_EXPIRED: { title: `${task.platformName}登录已失效`, detail: "请重新登录后重试。" },
     NETWORK_ERROR: { title: "网络连接异常", detail: "请检查网络或代理设置。" },
     PLATFORM_LIMIT: { title: "平台暂时限制访问", detail: "请稍后再试。" },
     BROWSER_ERROR: { title: "浏览器启动失败", detail: "请确认 Chrome、Edge 或 Playwright 浏览器可用。" },

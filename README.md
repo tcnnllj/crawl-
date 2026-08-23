@@ -2,7 +2,7 @@
 
 MediaCrawler 的本地桌面产品层。上游爬虫本体位于相邻的 `../MediaCrawler-main/`；它包含一个经明确批准、记录哈希的 Phase 7 最小兼容补丁，详见 [docs/UPSTREAM_PATCHES.md](docs/UPSTREAM_PATCHES.md)。产品代码仍只放在本仓库。
 
-Phase 8 已完成 Result Center：按任务索引上游 JSONL/JSON/CSV/Excel 输出，提供内容/评论预览、分页搜索、脱敏导出和打开结果目录。原始结果仍由上游文件负责，SQLite 保存每个任务的增量记录区间，不复制或改写原文件。结果设计与真实验收见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)，XHS 闭环见 [docs/XHS_VERTICAL_SLICE.md](docs/XHS_VERTICAL_SLICE.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
+Phase 9 已完成多平台架构与哔哩哔哩接入：Desktop 通过后端平台注册表动态展示小红书和哔哩哔哩能力，任务校验、运行事件和结果归一化均由平台适配器负责。原始结果仍由上游文件负责，SQLite 保存每个任务的增量记录区间，不复制或改写原文件。平台矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)，扩展边界见 [docs/MULTI_PLATFORM.md](docs/MULTI_PLATFORM.md)，结果设计见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
 
 ```powershell
 uv run pytest
