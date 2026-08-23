@@ -13,12 +13,13 @@ PHASE_8_PRODUCT_COMMIT: b7a7f32 feat: add task result center
 PHASE_9_PRODUCT_COMMIT: 047fb52 feat: add multi-platform crawler support
 PHASE_10_PRODUCT_COMMIT: afde3ab feat: add platform account center
 PHASE_11_PRODUCT_COMMIT: bde0a0d feat: add local settings and diagnostics
-CURRENT_PHASE: Phase 12.1 Production Packaging Audit COMPLETE
-NEXT_PHASE: Phase 12.2 — Backend Sidecar Prototype
+PHASE_12_2_PRODUCT_COMMIT: bf8e664 feat: add backend sidecar prototype
+CURRENT_PHASE: Phase 12.2 Backend Sidecar Prototype COMPLETE
+NEXT_PHASE: Phase 12.3 — Tauri Resource + User Data Integration
 PHASE_9_STARTED: YES — COMPLETE
 PHASE_10_STARTED: YES — COMPLETE
 PHASE_11_STARTED: YES — COMPLETE
-ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype → Phase 12 Tauri/Installer Verification → Phase 13 Release Gate
+ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype COMPLETE → Phase 12.3 Tauri Resource + User Data Integration → Phase 12 Installer Verification → Phase 13 Release Gate
 NO_CLOUD_DEPLOYMENT_REQUIRED: YES
 PLATFORMS: xhs, bili
 REAL_VERIFIED: Phase 11 Tauri Settings/Doctor/report/normal-close; xhs + bili Account verify; xhs managed-session Task reuse; prior dual-platform Task/Result flows
@@ -32,11 +33,11 @@ UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新
 1. 完整读取本文件和 `SDD.md`；结果实现细节再读 `docs/RESULT_CENTER.md`；
 2. 执行 `git status`、`git branch --show-current`、`git log -5 --oneline`，保护已有修改；
 3. 不重做 Phase 0–11，不把上游运行输出误判为产品源码；
-4. Phase 12.1 只读打包审计已完成；只有用户明确要求后才开始 Phase 12.2，不提前创建 installer 或 updater；
+4. Phase 12.2 Backend sidecar 原型已完成；只有用户明确要求后才开始 Phase 12.3，不提前创建 installer 或 updater；
 5. 合适的阶段节点更新本文件；每次交付前运行与改动匹配的测试，并记录真实结果；
 6. 不在代码、文档、日志或回复中暴露 Cookie、token、真实采集内容或浏览器 Profile 数据。
 
-Phase 11 最终基线：Python `71 passed`，Desktop `23 passed` + build，Rust `2 passed` + cargo check；真实 Tauri Settings、Environment Doctor、allowlisted report 与正常关闭清理均 PASS。未新增依赖或上游修改。
+Phase 12.2 最终基线：Python `72 passed`；PyInstaller onedir 连续两次构建 PASS；`backend.exe` health/auth/WebSocket/shutdown smoke PASS。Tauri 和 MediaCrawler-main 未修改。
 
 ## 当前目标
 
@@ -44,7 +45,7 @@ Phase 11 最终基线：Python `71 passed`，Desktop `23 passed` + build，Rust 
 
 ## 当前真实状态
 
-- `CURRENT_PHASE: Phase 12.1 Production Packaging Audit COMPLETE`；审计结论见 `docs/PRODUCTION_PACKAGING_AUDIT.md`，当前尚未生成 sidecar 或 installer；
+- `CURRENT_PHASE: Phase 12.2 Backend Sidecar Prototype COMPLETE`；已生成可重建的 `dist/backend/backend.exe` onedir 原型，尚未连接 Tauri、捆绑 engine 或生成 installer；
 - 产品仓库已实现 Phase 1 CLI Contract：`backend/contract.py` 提供 `CrawlerRequest`、确定性命令构建和 Cookie 脱敏；
 - `tests/test_contract.py` 覆盖 search/detail/creator、布尔值、数量边界、组合校验和 Cookie 脱敏；
 - Phase 2 已实现 `ProcessManager`、`CrawlerGateway`、`MediaCrawlerCliEngine`、`RuntimeResolver`、stdout/stderr 独立捕获、有界脱敏日志和 Windows 进程树清理；
@@ -79,7 +80,7 @@ Phase 11 最终基线：Python `71 passed`，Desktop `23 passed` + build，Rust 
 
 ## 下一步（只做这一项）
 
-Phase 12.2 — Backend Sidecar Prototype。Phase 12.1 已完成当前开发链、sidecar 方案、engine/resource/user-data、Tauri、Windows installer、升级、安全和依赖审计；下一次接手必须先确认用户明确要求，再按 `docs/PRODUCTION_PACKAGING_AUDIT.md` 只实现 PyInstaller onedir sidecar 原型。不要提前创建 installer、自动更新或 Phase 13。
+Phase 12.3 — Tauri Resource + User Data Integration。开始前必须先确认用户明确要求；只将已验证 Backend sidecar 接入 Tauri 资源解析、会话令牌和 `app_local_data_dir`，并明确 engine/resource/data 路径边界。不要提前创建 installer、自动更新或 Phase 13。
 
 ## 已批准路线
 
@@ -570,14 +571,47 @@ DEPENDENCIES ADDED:
 none
 
 NEXT:
-Phase 12.2 — Backend Sidecar Prototype（尚未开始，需用户明确要求）
+Phase 12.2 — Backend Sidecar Prototype（已完成）
+```
+
+## Phase 12.2 交付摘要
+
+```text
+IMPLEMENTED:
+- PyInstaller 6.22.2 onedir 可重复构建脚本与薄 executable entry
+- frozen mode 的 data/engine 相对路径默认值；显式环境变量仍可覆盖
+- Backend 启动与 engine/uv 验证解耦；真正启动 crawler 时仍执行原有完整验证
+- executable health/auth/WebSocket/shutdown smoke
+
+BUILD:
+- scripts/build_backend_sidecar.ps1: PASS twice
+- output: dist/backend/backend.exe (onedir, 50 files, 32.1 MiB)
+
+AUTOMATED:
+- Python: 72 passed
+- executable smoke after final rebuild: 1 passed
+
+UNCHANGED:
+- Tauri files, API/CLI contracts, platform adapters and MediaCrawler-main
+
+DEPENDENCIES ADDED:
+- dev/build only: pyinstaller 6.22.2
+
+LIMITATIONS:
+- Backend only; crawler engine/runtime is not bundled and task start still requires external MediaCrawler-main + uv
+- packaged data defaults beside backend.exe are prototype-only; Tauri app_local_data_dir belongs to Phase 12.3
+- no Tauri externalBin/resource integration, installer, signing or clean-machine verification
+
+NEXT:
+Phase 12.3 — Tauri Resource + User Data Integration（尚未开始，需用户明确要求）
 ```
 
 ## 未决事项
 
 - Phase 12.1 production packaging 审计见 `docs/PRODUCTION_PACKAGING_AUDIT.md`；P0/P1 blocker 未关闭前不得标记可发布。
 - upstream 许可证限制非商业学习/研究用途；安装包分发和任何商业用途须先获得书面授权/法律确认。
-- Rust launcher 仍将 build machine `CARGO_MANIFEST_DIR`、产品 `.venv`、相邻 engine 和 `uv` 作为运行前提；Phase 12.2 才替换。
+- Rust launcher 仍将 build machine `CARGO_MANIFEST_DIR`、产品 `.venv`、相邻 engine 和 `uv` 作为运行前提；Phase 12.2 仅产出独立原型，Phase 12.3 才接入 Tauri。
+- PyInstaller analysis 报告可选 `tzdata` hidden import 未找到；当前 Windows 本地 API executable smoke 全部通过，只在后续时区功能真实失败时补充。
 - upstream profile/result/resource 仍混用 engine cwd；后续必须分离 immutable resource root、writable profile root 和 result root。
 - 上游补丁无独立 Git，升级后必须按 `docs/UPSTREAM_PATCHES.md` 重新审计和重放，不得盲目覆盖。
 - 上游结果仍写入共享的 `data/xhs/<format>/`；Phase 8 以记录区间归属，若无关外部进程在同一任务窗口写同一文件，无法区分该外部增量。
@@ -598,7 +632,7 @@ Phase 12.2 — Backend Sidecar Prototype（尚未开始，需用户明确要求�
 - SQLite schema v4 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
 - Phase 11 数据目录切换只作用于后续任务/导出，配置数据库仍留在启动时 data root，历史任务不迁移；Phase 12 统一 Windows user-data 路径时必须制定一次性迁移/保留策略。
 - 代理设置不保存凭据：manual 仅支持无用户名/密码的 HTTP(S) host:port，system 依赖浏览器/系统已有行为；只有明确需要代理认证时才选择并审计 Windows 安全存储。
-- Environment Doctor 在开发模式固定报告 `SIDECAR_PLACEHOLDER` warning；这不是故障，Phase 12 打包后替换为真实 sidecar 检查。
+- Environment Doctor 在开发模式固定报告 `SIDECAR_PLACEHOLDER` warning；这不是故障，Phase 12.3 接入 Tauri 后才替换为真实 sidecar 检查。
 - WebSocket 事件不重放；慢客户端收到 1013 后从 SQLite 任务详情恢复。
-- Phase 6 开发 launcher 仍依赖仓库 `.venv` Python 环境；Phase 12 打包时替换为受控 sidecar。
+- Phase 6 开发 launcher 仍依赖仓库 `.venv` Python 环境；Phase 12.3 才替换为已验证 sidecar 原型。
 - Backend 端口暂固定为 8765；占用时稳定报错，不接管或终止未知进程。

@@ -2,7 +2,7 @@
 
 > 状态：V1 设计基线
 >
-> 实现进度：Phase 11 COMPLETE；Phase 12.1 Production Packaging Audit COMPLETE；下一步 Phase 12.2 — Backend Sidecar Prototype（尚未开始）
+> 实现进度：Phase 12.2 Backend Sidecar Prototype COMPLETE；下一步 Phase 12.3 — Tauri Resource + User Data Integration（尚未开始）
 >
 > 更新日期：2026-08-23
 >
@@ -253,7 +253,7 @@ Phase 10 已完成：Account Center、真实 session 验证、QR 登录/重新�
 - 设置重启后按定义恢复，非法目录、端口或代理输入有明确错误；
 - Environment Doctor 可生成经过自动化敏感字段检查的安全诊断报告。
 
-Phase 11 已完成并通过：SQLite schema v4 migration、认证 Settings/Diagnostics API、React Settings/Environment Doctor、非法目录/权限/代理校验、诊断 allowlist 测试，以及真实 Tauri 设置页、报告生成和正常关闭清理。开发模式 `SIDECAR_PLACEHOLDER` 为预期 warning；Phase 12 才实现 packaged sidecar。
+Phase 11 已完成并通过：SQLite schema v4 migration、认证 Settings/Diagnostics API、React Settings/Environment Doctor、非法目录/权限/代理校验、诊断 allowlist 测试，以及真实 Tauri 设置页、报告生成和正常关闭清理。Phase 12.2 已产出独立 Backend executable 原型；Tauri 仍未连接该产物，因此开发模式 `SIDECAR_PLACEHOLDER` 仍是预期 warning。
 
 ## 11. Phase 12 — Production Packaging
 
@@ -263,7 +263,7 @@ Phase 11 已完成并通过：SQLite schema v4 migration、认证 Settings/Diagn
 
 ### Scope
 
-- 将 Python Backend 打成 self-contained sidecar；当前首选 PyInstaller，但以真实验证结果为准，不锁死 freezer；
+- 将 Python Backend 打成 self-contained sidecar；Phase 12.2 已验证 PyInstaller onedir 原型；
 - 将已审计的 MediaCrawler Python code、runtime dependencies、platform configs 和 `XHS_BROWSER_001` 纳入构建输入，用户无需另行下载上游仓库；
 - Tauri 负责 Desktop executable、sidecar 生命周期、bundle resources、应用元数据和 Windows installer；
 - 优先复用系统 Chrome / Edge，不默认捆绑体积巨大的 Playwright Chromium；
@@ -288,7 +288,7 @@ Phase 11 已完成并通过：SQLite schema v4 migration、认证 Settings/Diagn
 - XHS 与 Bilibili Task、Account Center 和 Result Center 可运行，关闭后 Desktop/backend/crawler/owned browser 无残留且端口释放；
 - 安装、升级、卸载及用户数据保留策略通过验证；bundle 不含开发绝对路径或未审计 upstream。
 
-Phase 12.1 只读审计已完成，结论与 blocker 见 `docs/PRODUCTION_PACKAGING_AUDIT.md`；当前未执行 freezer、Tauri bundle 或 installer build。下一步仅为 Phase 12.2 Backend Sidecar Prototype，需用户明确授权。
+Phase 12.1 只读审计已完成，结论与 blocker 见 `docs/PRODUCTION_PACKAGING_AUDIT.md`。Phase 12.2 已用 PyInstaller 6.22.2 onedir 构建 `dist/backend/backend.exe`，并通过 health、auth、WebSocket 和 shutdown 的 executable smoke；开发入口 `python -m backend.api` 与 API 契约未变。本阶段未修改 Tauri，未捆绑 engine，也未构建 installer。下一步仅为 Phase 12.3 — Tauri Resource + User Data Integration。
 
 ## 12. Phase 13 — Release Gate
 
