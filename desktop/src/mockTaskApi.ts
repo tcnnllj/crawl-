@@ -41,7 +41,7 @@ function seedTasks(): Task[] {
     },
     {
       id: "task_mock_login",
-      platform: "zhihu",
+      platform: "xhs",
       crawlerType: "creator",
       input: "创作者示例",
       status: "waiting_login",

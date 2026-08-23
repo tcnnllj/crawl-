@@ -26,6 +26,7 @@ class FakeEngine:
         self.runs = {}
         self.loops = {}
         self.logs = {}
+        self.log_sinks = {}
         self.fail_start_for = set()
 
     async def start(self, config, log_sink=None):
@@ -39,13 +40,19 @@ class FakeEngine:
         self.loops[run_id] = loop
         self.runs[run_id] = loop.create_future()
         self.logs[run_id] = [
-            LogLine(datetime.now(timezone.utc), "stdout", f"hello {config.input}"),
+            LogLine(datetime.now(timezone.utc), "stdout", "[store.xhs.update_xhs_note] xhs note: fake"),
             LogLine(datetime.now(timezone.utc), "stderr", "Cookie: super-secret"),
         ]
+        self.log_sinks[run_id] = log_sink
         if log_sink:
             for line in self.logs[run_id]:
                 log_sink(line)
         return FakeRun(run_id, 1000 + len(self.started))
+
+    def emit(self, index, text, source="stdout"):
+        sink = self.log_sinks[f"run-{index}"]
+        if sink:
+            sink(LogLine(datetime.now(timezone.utc), source, text))
 
     async def wait(self, run_id):
         result = await self.runs[run_id]
@@ -256,6 +263,42 @@ def test_snapshots_logs_and_database_never_store_secret(tmp_path):
         assert "STDOUT" in log and "STDERR" in log
         assert "super-secret" not in log
         assert secret not in snapshot and secret.encode() not in database
+        await service.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_waiting_login_runtime_events_update_task_state(tmp_path):
+    engine = FakeEngine()
+    service, _ = make_service(tmp_path, engine)
+
+    async def scenario():
+        task = await service.create_task(CrawlerRequest(platform="xhs", crawlerType="search", input="x"), True)
+        await wait_for(service, task.id, TaskStatus.RUNNING)
+        engine.emit(0, "[XiaoHongShuLogin.login_by_qrcode] waiting for scan code login, remaining time is 120s")
+        assert (await service.get_task(task.id)).status == TaskStatus.WAITING_LOGIN
+        engine.emit(0, "[XiaoHongShuLogin.login_by_qrcode] Login successful then wait for 5 seconds redirect")
+        assert (await service.get_task(task.id)).status == TaskStatus.RUNNING
+        engine.finish(0)
+        await wait_for(service, task.id, TaskStatus.COMPLETED)
+        await service.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_xhs_url_token_is_runtime_only(tmp_path):
+    service, repository = make_service(tmp_path)
+    secret = "https://www.xiaohongshu.com/explore/id?xsec_token=do-not-store&xsec_source=pc_search"
+
+    async def scenario():
+        task = await service.create_task(CrawlerRequest(platform="xhs", crawlerType="detail", input=secret))
+        snapshot = (task.output_directory / "task.json").read_text(encoding="utf-8")
+        database = repository.path.read_bytes()
+
+        assert "do-not-store" not in task.input
+        assert "do-not-store" not in snapshot
+        assert b"do-not-store" not in database
+        assert task.configuration["requiresRuntimeSecret"] is True
         await service.shutdown()
 
     asyncio.run(scenario())

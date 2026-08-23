@@ -2,11 +2,11 @@
 
 > 状态：V1 设计基线
 >
-> 更新日期：2026-08-20
+> 更新日期：2026-08-23
 >
 > 产品边界：MediaCrawler 是可替换的采集引擎；GUI 只通过本地 API 使用它。
 
-产品代码位于本仓库。相邻的 `../MediaCrawler-main/` 是调用和查看用的只读上游本体；桌面软件的新代码、测试和文档均放在本仓库。
+产品代码位于本仓库。相邻的 `../MediaCrawler-main/` 是上游本体加经批准的 `XHS_BROWSER_001` 最小兼容补丁；补丁范围与哈希记录在 `docs/UPSTREAM_PATCHES.md`。桌面软件的新代码、测试和文档仍只放在本仓库，后续上游修改必须有新的明确理由。
 
 ## 1. 目标与范围
 
@@ -18,7 +18,7 @@ V1 将现有 MediaCrawler CLI 包装成本地可视化采集软件，使用户�
 
 ## 2. 现状基线
 
-只读本体 `../MediaCrawler-main/` 已经具备：
+上游本体 `../MediaCrawler-main/` 已经具备：
 
 - `../MediaCrawler-main/main.py`：CLI 入口；
 - `../MediaCrawler-main/cmd_arg/arg.py`：CLI 参数定义；
@@ -44,7 +44,7 @@ Desktop 当前链路为 `Tauri Runtime → React Pages → TaskApiClient → Htt
 强制边界：
 
 - UI 不导入或调用 `media_platform/*`；
-- `../MediaCrawler-main/` 保持只读，平台采集 core 不感知 GUI；
+- 除已批准并记录的最小兼容补丁外，不修改 `../MediaCrawler-main/`，平台采集 core 不感知 GUI；
 - CLI 参数只由后端构建；
 - TaskService 管业务状态，CrawlerGateway 只管命令和进程；
 - stdout 是日志来源，不是任务状态数据库；
@@ -60,10 +60,10 @@ Desktop 当前链路为 `Tauri Runtime → React Pages → TaskApiClient → Htt
   "crawlerType": "search",
   "input": "人工智能",
   "loginType": "qrcode",
-  "maxItems": 100,
-  "comments": true,
+  "maxItems": 3,
+  "comments": false,
   "subComments": false,
-  "saveOption": "excel",
+  "saveOption": "jsonl",
   "headless": false
 }
 ```
@@ -85,8 +85,9 @@ Desktop 当前链路为 `Tauri Runtime → React Pages → TaskApiClient → Htt
 | `subComments` | `--get_sub_comment` |
 | `saveOption` | `--save_data_option` |
 | `headless` | `--headless` |
+| internal `browserMode` | `--cdp_connect_existing` |
 
-相同输入必须生成相同参数列表。启动进程时使用参数数组，不拼接 shell 字符串。
+相同输入必须生成相同参数列表。启动进程时使用参数数组，不拼接 shell 字符串。Desktop 不暴露技术字段并显式使用 managed 模式；未传新参数的上游调用仍保持 existing 模式默认值。
 
 ### 4.3 任务模型
 
@@ -110,7 +111,7 @@ WS     /api/tasks/{id}/events
 
 ## 5. 持久化与文件布局
 
-任务元数据使用 SQLite。采集产物仍由 MediaCrawler 生成，但每个任务必须指定独立目录：
+任务元数据使用 SQLite。产品为每个任务建立独立元数据/日志目录：
 
 ```text
 data/tasks/<task-id>/
@@ -122,6 +123,8 @@ data/tasks/<task-id>/
 ```
 
 SQLite 是任务列表的事实来源；`task.json` 用于导出和故障恢复。删除任务不得默认删除结果文件，文件删除需单独明确操作。
+
+当前 MediaCrawler 的采集结果仍写入引擎自身 `data/<platform>/<format>/`；尚未路由到上述任务目录。Phase 8 才建立结果发现和每任务归属，Phase 7 不搬运上游文件。
 
 Phase 3 使用标准库 SQLite schema v1，状态和运行元数据按关键转换即时提交。含 Cookie 的配置只在当前进程内存中保留明文；持久层仅保存脱敏值，因此这类排队任务重启后以 `MISSING_RUNTIME_SECRET` 失败。
 
@@ -136,6 +139,10 @@ Phase 3 使用标准库 SQLite schema v1，状态和运行元数据按关键转�
 Phase 2 已实现 `asyncio.create_subprocess_exec` 运行时：stdout/stderr 并行独立消费，合并日志使用有界队列；停止时用 `psutil` 仅递归处理当前 crawler 的进程树，超时后强杀残留。开发环境由 `RuntimeResolver` 定位相邻引擎或 `MEDIACRAWLER_ENGINE_ROOT` 覆盖值，并使用 `uv` 启动。
 
 Phase 4 的 HTTP 错误统一为 `{ "error": { "code": "...", "message": "..." } }`。任务响应是显式投影，不返回持久化配置、Cookie 或运行时凭据；日志从任务目录按尾部行数读取，并在 API 边界再次脱敏。
+
+Phase 7 在产品层集中加入 XHS runtime event parser 和 error mapper。稳定 QR 等待/成功标记驱动 best-effort `WAITING_LOGIN`，稳定 store 标记提供最小输出证据；真实 Search、Detail、Creator、Comments、队列、停止和浏览器所有权验收见 `docs/XHS_VERTICAL_SLICE.md`。XHS URL 中的 token 与 Cookie 一样只在当前进程内存使用，进入内存日志、持久化或 API 前脱敏。
+
+上游 `XHS_BROWSER_001` 仅增加 browser mode CLI override、managed/existing ownership cleanup 和 XHS Search remaining-count slicing。默认上游行为保持 existing；Desktop 显式选择 managed，并复用上游已有的系统 Chrome/Edge 启动器和隔离 profile，不新增 Playwright browser dependency。
 
 ## 7. 安全、合规与许可
 
@@ -153,7 +160,8 @@ Phase 4 的 HTTP 错误统一为 `{ "error": { "code": "...", "message": "..." }
 4. 提供 `/api/tasks` 控制面与实时事件。
 5. 建立 Tauri/React Desktop Scaffold，以 Mock Task API 验证任务 UX。
 6. 接通 Desktop 与 localhost Backend（已完成）。
-7. 完成小红书最小 GUI 闭环，再加入结果中心并扩展平台。
+7. 完成小红书最小 GUI 闭环（已完成：真实 Search、Detail、Creator、Comments、QR、队列、停止与浏览器清理通过；Sub-comments 未验证）。
+8. 加入 Result Center 和任务结果归属；平台扩展在结果闭环稳定后进行。
 
 每阶段至少通过：确定性命令单测、进程启停测试、API 测试；真实平台 smoke test 只采集 1–3 条数据。
 

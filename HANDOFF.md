@@ -1,16 +1,16 @@
 # MediaCrawler Desktop — 对话接手文档
 
-> 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 是只读参考，不得向其中新增或修改文件。
+> 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 当前是 upstream + 已批准 `XHS_BROWSER_001` 最小补丁；后续不得无明确理由继续修改。
 >
-> 最后更新：2026-08-20
+> 最后更新：2026-08-23
 
 ## 当前目标
 
-在不修改各平台 crawler core 的前提下，把 MediaCrawler CLI 包装为 Windows 本地 GUI 数据采集软件。唯一调用链：`GUI → FastAPI → 后端服务 → CLI subprocess → MediaCrawler`。
+以产品外层代码为主、仅允许已批准最小上游补丁，把 MediaCrawler CLI 包装为 Windows 本地 GUI 数据采集软件。唯一调用链：`GUI → FastAPI → 后端服务 → CLI subprocess → MediaCrawler`。
 
 ## 当前真实状态
 
-- `CURRENT_PHASE: Phase 6 complete`；
+- `CURRENT_PHASE: Phase 7 COMPLETE`；真实 XHS Search、Detail、Creator、Comments、QR、FIFO、Stop 和 managed/existing 浏览器所有权验收通过；
 - 产品仓库已实现 Phase 1 CLI Contract：`backend/contract.py` 提供 `CrawlerRequest`、确定性命令构建和 Cookie 脱敏；
 - `tests/test_contract.py` 覆盖 search/detail/creator、布尔值、数量边界、组合校验和 Cookie 脱敏；
 - Phase 2 已实现 `ProcessManager`、`CrawlerGateway`、`MediaCrawlerCliEngine`、`RuntimeResolver`、stdout/stderr 独立捕获、有界脱敏日志和 Windows 进程树清理；
@@ -18,17 +18,19 @@
 - Phase 4 已实现产品 FastAPI composition root、任务 HTTP API、本地令牌认证、统一错误响应、脱敏日志读取和有界 WebSocket 事件；
 - Phase 5 已实现 Tauri 2 + React + TypeScript + Vite + Ant Design 桌面骨架、HashRouter、全部主要页面，以及 Mock `TaskApiClient` 任务生命周期；
 - Phase 6 已实现 Rust Backend 子进程生命周期、会话令牌、readiness、真实 `HttpTaskApiClient`、WebSocket 重连、关闭清理和断线重试 UI；
+- Phase 7 已实现 XHS 安全默认表单、QR `WAITING_LOGIN` best-effort 状态、集中错误映射、输出证据、XHS URL/响应 token 脱敏及 Desktop 中文错误 UX；
+- 上游 `XHS_BROWSER_001` 最小补丁增加 browser mode CLI override、owned/unowned CDP cleanup 和 XHS Search count slicing；默认兼容行为保持不变，未新增依赖；
 - 产品接口：`/api/health`、`/api/tasks`、`/api/tasks/{id}`、`start`、`stop`、`logs`、`events`，以及宿主专用的认证 `shutdown`；
 - 上游本体自带的 `/api/crawler/*` 仅是只读参考，不属于产品调用链；
 - CLI 的真实参数定义位于 `../MediaCrawler-main/cmd_arg/arg.py`；
 - Tauri 默认使用真实本地 API；普通 Vite 浏览器开发和单元测试默认使用 Mock；
-- 产品 Git 仓库位于 `E:\crawl\MediaCrawler-Desktop`；`../MediaCrawler-main/` 本体没有改动。
+- 产品 Git 仓库位于 `E:\crawl\MediaCrawler-Desktop`；上游补丁文件和 SHA256 见 `docs/UPSTREAM_PATCHES.md`。
 
 ## 已确定决策
 
 - V1：Windows；先完成小红书闭环，再接抖音和 Bilibili；
 - 同时只运行一个采集进程；
-- 不侵入 `media_platform/*`，UI 不接触 CLI 参数；
+- UI 不接触 CLI 参数；平台 core 仅允许已批准并记录的最小兼容补丁；
 - 相同请求生成确定的参数数组；
 - SQLite 保存任务元数据，每个任务使用独立结果目录；
 - 不可靠的进度只显示计数，不显示伪百分比；
@@ -37,7 +39,7 @@
 
 ## 下一步（只做这一项）
 
-Phase 7 — XHS Vertical Slice。只做小红书最小真实闭环，不提前扩平台或结果中心。
+Phase 8 — Result Center。先建立任务结果发现、归属和查看闭环；不要顺手扩展新平台。
 
 ## 关键文件
 
@@ -50,12 +52,14 @@ backend/engine.py                                     Gateway 与单实例 CLI E
 backend/task.py                                       任务领域模型与合法状态转换
 backend/task_repository.py                            SQLite schema v1 与任务查询
 backend/task_service.py                               Service、FIFO Scheduler、恢复与日志
+backend/xhs_runtime.py                               XHS runtime event parser、输出证据与错误映射
 backend/events.py                                     有界任务事件 broker
 backend/api.py                                        FastAPI composition、HTTP/WS、本地认证
 tests/test_contract.py                                Phase 1 测试
 tests/test_runtime.py                                 Phase 2 生命周期测试
 tests/test_smoke.py                                   真实 CLI help Gateway smoke
 tests/test_tasks.py                                   Phase 3 持久化与生命周期测试
+tests/test_xhs_runtime.py                             Phase 7 XHS 状态与错误映射测试
 tests/test_api.py                                     Phase 4 API、认证、事件与 lifespan 测试
 tests/fixtures/fake_process.py                        可控测试子进程
 docs/PROCESS_RUNTIME.md                               Phase 2 运行时说明
@@ -71,14 +75,18 @@ desktop/src/pages.tsx                                 Dashboard、任务与占�
 desktop/src-tauri/src/lib.rs                          Tauri Backend launcher、监控与关闭
 tests/test_desktop_integration.py                     真实 Uvicorn 网络与持久化集成测试
 docs/DESKTOP_BACKEND_INTEGRATION.md                   Phase 6 生命周期、安全与 sidecar 接缝
+docs/XHS_VERTICAL_SLICE.md                            Phase 7 能力审计、补丁解析与真实 smoke
+docs/UPSTREAM_PATCHES.md                              上游批准补丁、哈希与重放说明
 pyproject.toml                                        Python 项目与测试配置
 ../MediaCrawler-main/api/main.py                         FastAPI 入口与环境检查（只读）
 ../MediaCrawler-main/api/routers/crawler.py              当前控制 API（只读）
 ../MediaCrawler-main/api/schemas/crawler.py              当前请求/状态模型（只读）
 ../MediaCrawler-main/api/services/crawler_manager.py     当前命令构建与进程管理（只读）
-../MediaCrawler-main/cmd_arg/arg.py                      CLI 参数事实来源（只读）
-../MediaCrawler-main/main.py                             MediaCrawler CLI 入口（只读）
-../MediaCrawler-main/LICENSE                             使用限制（只读）
+../MediaCrawler-main/cmd_arg/arg.py                      CLI 参数事实来源（XHS_BROWSER_001）
+../MediaCrawler-main/tools/cdp_browser.py                CDP ownership cleanup（XHS_BROWSER_001）
+../MediaCrawler-main/media_platform/xhs/core.py          Search count slicing（XHS_BROWSER_001）
+../MediaCrawler-main/main.py                             MediaCrawler CLI 入口
+../MediaCrawler-main/LICENSE                             使用限制
 ```
 
 ## 常用验证
@@ -109,7 +117,7 @@ npm run tauri dev
 
 `npm run tauri dev` 自动启动并停止真实本地 Backend；`npm run dev` 默认使用 Mock。Phase 6 不启动真实平台 crawler。
 
-需要验证本体时，从工作区进入其目录执行；只允许运行，不修改文件：
+需要验证本体时，从工作区进入其目录执行；默认只允许运行，新的修改需要明确批准：
 
 ```powershell
 Set-Location ..\MediaCrawler-main
@@ -123,7 +131,7 @@ uv run uvicorn api.main:app --port 8080
 ## 接手检查清单
 
 1. 读取 `SDD.md`、本文件和将要修改的完整代码；
-2. 查看工作区变更并保留用户已有修改；不得修改或向 `../MediaCrawler-main/` 新增文件；
+2. 查看工作区变更并保留用户已有修改；后续不得无新批准修改或向 `../MediaCrawler-main/` 新增文件；
 3. 搜索所有调用方后再改共享函数；
 4. 只实现“下一步”，不要提前创建完整目标目录树；
 5. 完成后运行最小相关测试，并更新本文件的真实状态、下一步、验证结果和未决事项；
@@ -136,6 +144,20 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-08-23：Phase 7 最终 `uv run python -m compileall -q backend tests` PASS；`uv run pytest -q`，50 passed（1 个既有 Starlette 弃用警告）。
+- 2026-08-23：最终 `npm test` 16 passed；`npm run build` PASS（既有约 1.14 MB chunk 警告）；`cargo check` PASS；`cargo test` 2 passed（既有 Windows linker 信息）。
+- 2026-08-23：upstream 修改模块 compileall PASS；相关单测 21 passed（1 个既有 SQLAlchemy 警告）；未新增 dependency 或 Playwright browser。
+- 2026-08-23：真实 managed Search / Detail / Creator / Comments 均 COMPLETED / exit 0；输出计数分别为 3、1、3、10；QR `WAITING_LOGIN → RUNNING`、日志脱敏和 managed browser cleanup 通过。
+- 2026-08-23：真实 managed FIFO/Stop 通过，A `RUNNING`、B `QUEUED`，停止 A 后 B 进入 `RUNNING`；两者无 `TargetClosedError`，crawler/managed browser 无残留，无关 7 个 browser PID 未变化。
+- 2026-08-23：existing-CDP 连续两次极小任务均 exit 0；外部 context/process 在两次结束后保持存活，随后按测试 root PID 精确清理。
+- 2026-08-23：正常窗口关闭路径仍释放 Desktop/backend/crawler 和 8765/9222/9223/1420；本次 Ctrl+C 中断开发进程绕过正常清理，遗留 Backend 已按验证过的 PID 树精确清除。
+- 2026-08-23（补丁前基线）：`uv run python -m compileall -q backend tests`，PASS；`uv run pytest -q`，48 passed（1 个既有 Starlette 弃用警告）。
+- 2026-08-23：`npm test`，16 passed；`npm run build`，PASS（既有约 1.14 MB chunk 警告）。
+- 2026-08-23：`cargo check`，PASS；`cargo test`，2 passed（既有 Windows linker 信息）。
+- 2026-08-23：真实 Tauri Search 从 UI 创建/启动，`PENDING → QUEUED → RUNNING → FAILED`；exit 1 稳定映射为 `BROWSER_ERROR`。真实 stdout/stderr WebSocket、详情重连、错误 UX 均工作。
+- 2026-08-23：真实 crawler stop 与 FIFO 通过：A `RUNNING`、B `QUEUED`，停止 A 后 B 进入 `RUNNING`；两者均 `CANCELLED / exit 15` 且 PID 清除，无关 Chrome/Edge 的 7 个 PID 未变化。
+- 2026-08-23：正常关闭 Desktop 后 Backend/crawler 无残留，8765/9222/9223/1420 均释放。
+- 引擎核验（Phase 7 补丁前）：仍为 12088 个文件、603108407 字节、最新写入 UTC 2026-08-15 08:20:23；`MEDIA_CRAWLER_MAIN_MODIFIED: NO`。
 - 2026-08-20：`npm test`，13 passed（Phase 5 UI + HTTP mapping/error + WebSocket reconnect + runtime selection）。
 - 2026-08-20：`npm run build`，PASS；Vite 仍有约 1.14 MB 单包警告。
 - 2026-08-20：`cargo test`，2 passed；`cargo check`，PASS。
@@ -298,8 +320,43 @@ NEXT:
 Phase 7 — XHS Vertical Slice
 ```
 
+## Phase 7 交付摘要
+
+```text
+IMPLEMENTED:
+- XHS Search / Detail / Creator Desktop 表单与安全默认值
+- QR WAITING_LOGIN best-effort parser、集中 ErrorMapper、最小输出证据
+- XHS URL token / quoted response token / Cookie 持久化和日志脱敏
+- Desktop 中文错误 UX、1000 条 live log 上限
+- XHS_BROWSER_001：browser mode、CDP ownership、Search item cap
+
+REAL DESKTOP:
+- Backend health / task API / WebSocket / reconnect: PASS
+- Search: COMPLETED / exit 0 / requested 3 / actual 3
+- Detail: COMPLETED / 1 output row
+- Creator: COMPLETED / 3 output rows
+- Comments: PASS / 10 small-scope rows; sub-comments NOT_VERIFIED
+- stop / FIFO advance / crawler PID cleanup / managed cleanup / unrelated browser safety: PASS
+- existing-CDP: two sequential runs PASS; external context/process remained alive
+
+MEDIA_CRAWLER_MAIN_MODIFIED:
+APPROVED PATCHED
+- cmd_arg/arg.py
+- tools/cdp_browser.py
+- media_platform/xhs/core.py
+- focused upstream tests
+
+NEXT:
+Phase 8 — Result Center
+```
+
 ## 未决事项
 
+- 上游补丁无独立 Git，升级后必须按 `docs/UPSTREAM_PATCHES.md` 重新审计和重放，不得盲目覆盖。
+- Phase 8 前结果仍写入上游 `data/xhs/<format>/`，尚未归属到具体任务目录。
+- Sub-comments 未验证；只有选定内容确实包含二级评论时再做最小真实验证。
+- managed profile 本次每个新 crawler 进程仍需要 QR 确认；未新增凭据数据库或登录绕过。
+- `npm run tauri dev` 被 Ctrl+C 强制中断时可能绕过 Rust 正常退出清理；正常窗口关闭已通过。开发中强制中断后应检查 8765，打包阶段再验证 OS kill/崩溃恢复。
 - Windows Job Object 尚未引入；如果打包验证发现浏览器子进程会在树发现前脱离，再在打包阶段处理。
 - Vite 生产构建当前有约 1.14 MB 单包警告；等真实页面或启动性能需要时再按路由拆包。
 - SQLite schema v1 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。

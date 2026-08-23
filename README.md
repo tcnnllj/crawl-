@@ -1,8 +1,8 @@
 # MediaCrawler Desktop
 
-MediaCrawler 的本地桌面产品层。上游爬虫本体位于相邻的 `../MediaCrawler-main/`，仅供调用和查看，不在本仓库修改。
+MediaCrawler 的本地桌面产品层。上游爬虫本体位于相邻的 `../MediaCrawler-main/`；它包含一个经明确批准、记录哈希的 Phase 7 最小兼容补丁，详见 [docs/UPSTREAM_PATCHES.md](docs/UPSTREAM_PATCHES.md)。产品代码仍只放在本仓库。
 
-Phase 6 已完成 Desktop 与本地 Backend 接线：Tauri 自动管理 FastAPI 生命周期和会话令牌，React 通过真实 `HttpTaskApiClient` 使用 SQLite 任务系统。真实平台采集闭环仍留在 Phase 7。设计见 [SDD.md](SDD.md)，接手进度见 [HANDOFF.md](HANDOFF.md)。
+Phase 7 已完成小红书 Search、Detail、Creator、Comments、QR 登录、队列、停止及 managed/existing 浏览器所有权真实验收。结果仍由上游写入自身目录，Phase 8 才实现 Result Center 和任务结果归属。验收记录见 [docs/XHS_VERTICAL_SLICE.md](docs/XHS_VERTICAL_SLICE.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
 
 ```powershell
 uv run pytest

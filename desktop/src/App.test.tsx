@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { StatusTag } from "./components";
 import { MockTaskApiClient } from "./mockTaskApi";
@@ -36,10 +36,45 @@ describe("desktop app", () => {
     expect(screen.getByText("人工智能")).toBeInTheDocument();
   });
 
+  it.each([
+    ["指定内容", "内容 ID / 内容链接", "detail"],
+    ["指定作者", "作者 ID / 作者主页链接", "creator"],
+  ] as const)("creates an XHS %s request from the matching field", async (option, label, crawlerType) => {
+    window.location.hash = "#/new";
+    const client = new MockTaskApiClient([], false);
+    const create = vi.spyOn(client, "createTask");
+    render(<App client={client} />);
+
+    fireEvent.mouseDown(await screen.findByLabelText("采集模式"));
+    fireEvent.click(await screen.findByText(option));
+    fireEvent.change(await screen.findByLabelText(label), { target: { value: "public-target" } });
+    fireEvent.click(screen.getByRole("button", { name: /创建任务/ }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      platform: "xhs",
+      crawlerType,
+      input: "public-target",
+      loginType: "qrcode",
+      maxItems: 3,
+      comments: false,
+      subComments: false,
+      saveOption: "jsonl",
+      headless: false,
+    })));
+  });
+
+  it("shows browser login instructions for an XHS waiting task", async () => {
+    window.location.hash = "#/tasks/task_mock_login";
+    render(<App client={new MockTaskApiClient()} />);
+    expect((await screen.findAllByText("等待登录")).length).toBeGreaterThan(0);
+    expect(screen.getByText("请在已打开的浏览器中完成小红书登录。登录完成后任务会自动继续。")).toBeInTheDocument();
+  });
+
   it("renders failed task details and logs without crashing", async () => {
     window.location.hash = "#/tasks/task_mock_failed";
     render(<App client={new MockTaskApiClient()} />);
     expect((await screen.findAllByText("PROCESS_CRASH")).length).toBeGreaterThan(0);
+    expect(screen.getByText("采集进程异常退出")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: /日志/ }));
     expect(await screen.findByText("STDERR")).toBeInTheDocument();
   });

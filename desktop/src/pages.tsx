@@ -66,8 +66,8 @@ export function NewTaskPage() {
   const { message } = AntApp.useApp();
   const [form] = Form.useForm<CreateTaskRequest>();
   const crawlerType = Form.useWatch("crawlerType", form) ?? "search";
-  const comments = Form.useWatch("comments", form) ?? true;
-  const label = { search: "关键词", detail: "内容 ID / URL", creator: "创作者 ID / URL" }[crawlerType];
+  const comments = Form.useWatch("comments", form) ?? false;
+  const label = { search: "关键词", detail: "内容 ID / 内容链接", creator: "作者 ID / 作者主页链接" }[crawlerType];
   const submit = async (request: CreateTaskRequest) => {
     try {
       const task = await api.createTask(request);
@@ -83,7 +83,7 @@ export function NewTaskPage() {
         <Form<CreateTaskRequest>
           form={form}
           layout="vertical"
-          initialValues={{ platform: "xhs", crawlerType: "search", loginType: "qrcode", maxItems: 100, comments: true, subComments: false, saveOption: "jsonl", headless: false }}
+          initialValues={{ platform: "xhs", crawlerType: "search", loginType: "qrcode", maxItems: 3, comments: false, subComments: false, saveOption: "jsonl", headless: false }}
           onFinish={submit}
         >
           <Row gutter={16}>
@@ -93,8 +93,8 @@ export function NewTaskPage() {
           <Form.Item name="input" label={label} rules={[{ required: true, whitespace: true, message: `请输入${label}` }]}>
             <Input placeholder={`请输入${label}`} allowClear />
           </Form.Item>
-          <Form.Item name="loginType" label="登录方式"><Select options={[{ value: "qrcode", label: "二维码" }, { value: "phone", label: "手机号" }]} /></Form.Item>
-          <Collapse ghost items={[{ key: "advanced", label: "高级选项", children: (
+          <Form.Item name="loginType" label="登录方式"><Select options={[{ value: "qrcode", label: "扫码登录" }]} /></Form.Item>
+          <Collapse ghost items={[{ key: "advanced", label: "高级选项", forceRender: true, children: (
             <Row gutter={16}>
               <Col span={12}><Form.Item name="maxItems" label="最大采集数量" rules={[{ required: true }]}><InputNumber min={1} max={10000} style={{ width: "100%" }} /></Form.Item></Col>
               <Col span={12}><Form.Item name="saveOption" label="保存格式"><Select options={saveOptions} /></Form.Item></Col>
@@ -162,7 +162,8 @@ export function TaskDetailPage() {
         if (event.type === "LOG") {
           const { source, message: logMessage } = event.data;
           if ((source === "STDOUT" || source === "STDERR") && typeof logMessage === "string") {
-            setLogs((items) => [...items, { timestamp: event.timestamp, source, message: logMessage }]);
+            const logSource: TaskLog["source"] = source;
+            setLogs((items) => [...items, { timestamp: event.timestamp, source: logSource, message: logMessage }].slice(-1_000));
           }
         } else {
           void api.getTask(id).then((nextTask) => active && setTask(nextTask), (reason: Error) => active && setError(reason.message));
@@ -191,8 +192,8 @@ export function TaskDetailPage() {
         {["queued", "starting", "waiting_login", "running"].includes(task.status) && <Button danger icon={<StopOutlined />} onClick={() => void act("stop")}>停止任务</Button>}
       </Space>
     )}>
-      {task.status === "waiting_login" && <Alert className="status-alert" type="warning" showIcon title="等待登录" description="请在打开的浏览器中完成登录。" />}
-      {task.status === "failed" && <Alert className="status-alert" type="error" showIcon title={task.errorCode ?? "任务失败"} description={task.errorMessage} />}
+      {task.status === "waiting_login" && <Alert className="status-alert" type="warning" showIcon title="等待登录" description="请在已打开的浏览器中完成小红书登录。登录完成后任务会自动继续。" />}
+      {task.status === "failed" && <Alert className="status-alert" type="error" showIcon title={errorText(task).title} description={errorText(task).detail} />}
       <Card>
         <Tabs items={[
           { key: "overview", label: "概览", children: <TaskOverview task={task} /> },
@@ -256,9 +257,19 @@ function Page({ title, subtitle, actions, children }: { title: string; subtitle:
   return <div className="page"><div className="page-header"><div><Typography.Title level={2}>{title}</Typography.Title><Typography.Text type="secondary">{subtitle}</Typography.Text></div>{actions}</div>{children}</div>;
 }
 
-const platformOptions = [
-  { value: "xhs", label: "小红书" }, { value: "dy", label: "抖音" }, { value: "ks", label: "快手" },
-  { value: "bili", label: "Bilibili" }, { value: "wb", label: "微博" }, { value: "tieba", label: "贴吧" }, { value: "zhihu", label: "知乎" },
-];
-const crawlerOptions = [{ value: "search", label: "搜索" }, { value: "detail", label: "详情" }, { value: "creator", label: "创作者" }];
-const saveOptions = ["jsonl", "json", "csv", "excel", "sqlite", "db", "mongodb", "postgres"].map((value) => ({ value, label: value.toUpperCase() }));
+const platformOptions = [{ value: "xhs", label: "小红书" }];
+const crawlerOptions = [{ value: "search", label: "关键词搜索" }, { value: "detail", label: "指定内容" }, { value: "creator", label: "指定作者" }];
+const saveOptions = ["jsonl", "json", "csv", "excel"].map((value) => ({ value, label: value.toUpperCase() }));
+
+function errorText(task: Task): { title: string; detail: string | null } {
+  const known: Record<string, { title: string; detail: string }> = {
+    AUTH_REQUIRED: { title: "需要登录小红书", detail: "请在浏览器中完成登录后重试。" },
+    AUTH_EXPIRED: { title: "小红书登录已失效", detail: "请重新登录后重试。" },
+    NETWORK_ERROR: { title: "网络连接异常", detail: "请检查网络或代理设置。" },
+    PLATFORM_LIMIT: { title: "平台暂时限制访问", detail: "请稍后再试。" },
+    BROWSER_ERROR: { title: "浏览器启动失败", detail: "请确认 Chrome、Edge 或 Playwright 浏览器可用。" },
+    OUTPUT_ERROR: { title: "未发现采集结果", detail: "请检查目标是否公开且仍然存在。" },
+    PROCESS_CRASH: { title: "采集进程异常退出", detail: "请查看任务日志了解详情。" },
+  };
+  return known[task.errorCode ?? ""] ?? { title: task.errorCode ?? "任务失败", detail: task.errorMessage };
+}

@@ -18,8 +18,9 @@ def test_modes_build_deterministic_commands(mode, value, flag):
 
     assert first == build_command(request)
     assert first[first.index(flag) + 1] == value
-    assert first[first.index("--get_comment") + 1] == "true"
+    assert first[first.index("--get_comment") + 1] == "false"
     assert first[first.index("--get_sub_comment") + 1] == "false"
+    assert first[first.index("--cdp_connect_existing") + 1] == "false"
 
 
 @pytest.mark.parametrize(
@@ -38,6 +39,7 @@ def test_modes_build_deterministic_commands(mode, value, flag):
             "subComments": True,
         },
         {"platform": "xhs", "crawlerType": "search", "input": "x", "loginType": "cookie"},
+        {"platform": "xhs", "crawlerType": "search", "input": "x", "loginType": "phone"},
     ],
 )
 def test_invalid_requests_are_rejected(payload):
@@ -62,6 +64,24 @@ def test_cookie_is_passed_to_process_but_redacted_from_log():
     assert command_for_log(command)[command.index("--cookies") + 1] == "***"
 
 
+def test_xhs_browser_mode_is_explicit_and_deterministic():
+    managed = build_command(CrawlerRequest(platform="xhs", crawlerType="search", input="x"))
+    existing = build_command(
+        CrawlerRequest(platform="xhs", crawlerType="search", input="x", browserMode="existing")
+    )
+
+    assert managed[managed.index("--cdp_connect_existing") + 1] == "false"
+    assert existing[existing.index("--cdp_connect_existing") + 1] == "true"
+
+
+def test_xhs_url_token_is_passed_to_process_but_redacted_from_log():
+    target = "https://www.xiaohongshu.com/explore/note?xsec_token=top-secret&xsec_source=pc_search"
+    command = build_command(CrawlerRequest(platform="xhs", crawlerType="detail", input=target))
+
+    assert target in command
+    assert "top-secret" not in " ".join(command_for_log(command))
+
+
 @pytest.mark.parametrize(
     "line",
     [
@@ -70,7 +90,11 @@ def test_cookie_is_passed_to_process_but_redacted_from_log():
         "token=secret_value",
         "password: secret_value",
         "proxy=http://user:secret_value@example.com:8080",
+        "note_url=https://www.xiaohongshu.com/explore/id?xsec_token=secret_value&xsec_source=pc_search",
+        "web_session=secret_value",
+        "Search notes response: {'xsec_token': 'secret_value', 'user': {'web_session': 'other_secret'}}",
     ],
 )
 def test_sensitive_log_text_is_redacted(line):
     assert "secret_value" not in redact_text(line)
+    assert "other_secret" not in redact_text(line)

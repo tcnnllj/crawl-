@@ -12,6 +12,7 @@ from .contract import CrawlerRequest, redact_text
 from .runtime import LogLine, ProcessResult
 from .task import ACTIVE_STATUSES, TERMINAL_STATUSES, CrawlerTask, TaskStateError, TaskStatus, utc_now
 from .task_repository import TaskRepository
+from .xhs_runtime import CrawlerErrorMapper, XhsRuntimeEventParser
 
 
 class CrawlerEngine(Protocol):
@@ -120,13 +121,15 @@ class TaskScheduler:
             return self._runtime_configs[task.id]
         return CrawlerRequest.model_validate(task.configuration)
 
-    def _log_sink(self, task: CrawlerTask):
+    def _log_sink(self, task: CrawlerTask, parser: XhsRuntimeEventParser | None = None):
         log_path = task.output_directory / "logs" / "crawler.log"
 
         def write(line: LogLine) -> None:
             message = redact_text(line.text)
             with log_path.open("a", encoding="utf-8") as file:
                 file.write(f"{line.timestamp.isoformat()} {line.source.upper()} {message}\n")
+            if parser and (event := parser.feed(message)):
+                self._apply_runtime_event(task.id, event)
             if self.event_sink:
                 try:
                     self.event_sink(
@@ -140,12 +143,23 @@ class TaskScheduler:
 
         return write
 
+    def _apply_runtime_event(self, task_id: str, event: str) -> None:
+        task = self.repository.get(task_id)
+        if event == "waiting_login" and task.status in {TaskStatus.STARTING, TaskStatus.RUNNING}:
+            task.transition_to(TaskStatus.WAITING_LOGIN)
+        elif event == "running" and task.status == TaskStatus.WAITING_LOGIN:
+            task.transition_to(TaskStatus.RUNNING)
+        else:
+            return
+        self._save(task)
+
     async def _execute(self, task: CrawlerTask) -> None:
         self._active_task_id = task.id
+        parser = XhsRuntimeEventParser() if task.platform == "xhs" else None
         try:
             task.transition_to(TaskStatus.STARTING)
             self._save(task)
-            run = await self.engine.start(self._configuration(task), self._log_sink(task))
+            run = await self.engine.start(self._configuration(task), self._log_sink(task, parser))
             task = self.repository.get(task.id)
             task.run_id, task.pid = run.id, run.pid
             if task.status == TaskStatus.STOPPING:
@@ -154,7 +168,8 @@ class TaskScheduler:
                 task.transition_to(TaskStatus.CANCELLED)
                 self._save(task)
                 return
-            task.transition_to(TaskStatus.RUNNING)
+            if task.status == TaskStatus.STARTING:
+                task.transition_to(TaskStatus.RUNNING)
             self._save(task)
             result = await self.engine.wait(run.id)
             task = self.repository.get(task.id)
@@ -162,12 +177,18 @@ class TaskScheduler:
             if task.status in {TaskStatus.STOPPING, TaskStatus.CANCELLED} or result.was_terminated:
                 if task.status == TaskStatus.STOPPING:
                     task.transition_to(TaskStatus.CANCELLED)
-            elif result.success:
-                task.transition_to(TaskStatus.COMPLETED)
             else:
-                task.transition_to(TaskStatus.FAILED)
-                task.error_code = "PROCESS_CRASH"
-                task.error_message = f"Crawler exited with code {result.exit_code}."
+                failure = CrawlerErrorMapper.map_xhs(parser, result.exit_code) if parser else None
+                if failure:
+                    task.transition_to(TaskStatus.FAILED)
+                    task.error_code = failure.code
+                    task.error_message = failure.message
+                elif result.success:
+                    task.transition_to(TaskStatus.COMPLETED)
+                else:
+                    task.transition_to(TaskStatus.FAILED)
+                    task.error_code = "PROCESS_CRASH"
+                    task.error_message = f"Crawler exited with code {result.exit_code}."
             self._save(task)
         except Exception as exc:
             task = self.repository.get(task.id)
@@ -243,6 +264,10 @@ class TaskService:
     @staticmethod
     def _persisted_config(request: CrawlerRequest) -> dict:
         config = request.model_dump(by_alias=True)
+        safe_input = redact_text(config["input"])
+        if safe_input != config["input"]:
+            config["input"] = safe_input
+            config["requiresRuntimeSecret"] = True
         if config.get("cookies"):
             config["cookies"] = "***"
             config["requiresRuntimeSecret"] = True
@@ -267,7 +292,7 @@ class TaskService:
             id=task_id,
             platform=request.platform,
             crawler_type=request.crawler_type,
-            input=request.input,
+            input=redact_text(request.input),
             configuration=self._persisted_config(request),
             status=TaskStatus.PENDING,
             created_at=now,
