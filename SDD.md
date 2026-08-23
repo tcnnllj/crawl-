@@ -2,7 +2,7 @@
 
 > 状态：V1 设计基线
 >
-> 实现进度：Phase 9 COMPLETE；下一步 Phase 10 — Account Center / Login Management（尚未开始）
+> 实现进度：Phase 10 COMPLETE；下一步 Phase 11 — Settings / Diagnostics（尚未开始）
 >
 > 更新日期：2026-08-23
 >
@@ -173,18 +173,22 @@ Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册
 7. 完成小红书最小 GUI 闭环（已完成：真实 Search、Detail、Creator、Comments、QR、队列、停止与浏览器清理通过；Sub-comments 未验证）。
 8. 加入 Result Center 和任务结果归属；平台扩展在结果闭环稳定后进行。
 9. 建立平台能力注册表与适配边界，并以 Bilibili 真实闭环验证 Task、Scheduler、API、Desktop 和 Result Center 的平台无关性（已完成）。
-10. 建立本地 Account Center 与平台 session 管理（尚未开始）。
+10. 建立本地 Account Center 与平台 session 管理（已完成）。
 11. 提供本地 Settings 与脱敏 Environment Doctor（尚未开始）。
 12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（尚未开始）。
 13. 在接近干净的 Windows 10/11 环境通过 Release Gate 后标记 V1 ready（尚未开始）。
 
 Phase 8 已完成：任务增量归属、SQLite v2、格式适配、脱敏预览/导出、结果 API 与 Desktop Result Center 均通过自动化和真实 XHS Search + Comments 验收。
 
-Phase 9 已完成：完整审计上游七个平台；产品注册 XHS 与 Bilibili；动态 New Task、平台能力校验、通用 runtime/error 映射和结果归一化通过自动化及真实 Tauri 验收。Bilibili Search 按其上游完整分页约束请求最小 20 条，两次结果区间不重叠；QR、FIFO、Stop、持久化、筛选、预览、导出和进程清理通过。第三个平台未加入，以避免在未完成同等真实验证时扩大产品支持面。下一阶段为 Phase 10，本次只定义路线，不提前实现。
+Phase 9 已完成：完整审计上游七个平台；产品注册 XHS 与 Bilibili；动态 New Task、平台能力校验、通用 runtime/error 映射和结果归一化通过自动化及真实 Tauri 验收。Bilibili Search 按其上游完整分页约束请求最小 20 条，两次结果区间不重叠；QR、FIFO、Stop、持久化、筛选、预览、导出和进程清理通过。第三个平台未加入，以避免在未完成同等真实验证时扩大产品支持面。
+
+Phase 10 已完成：Account Center、真实 session 验证、QR 登录/重新登录、安全退出、SQLite v3 非敏感状态、账号/任务互斥和 managed profile 复用均已实现。真实 XHS 与 Bilibili session 验证为 `logged_in`；随后 XHS 最小任务未进入等待登录并完成 1 条结果归档；真实 Tauri 账号页与关闭清理通过。未新增依赖或上游补丁。
 
 每阶段至少通过：确定性命令单测、进程启停测试、API 测试；真实平台 smoke test 使用平台可可靠支持的最低数量（XHS 为 1–3，Bilibili Search 为一页 20 条请求上限）。
 
 ## 9. Phase 10 — Account Center / Login Management
+
+状态：**COMPLETE**（2026-08-23）。实现与限制见 `docs/ACCOUNT_CENTER.md`。
 
 ### Goal
 
@@ -194,7 +198,7 @@ Phase 9 已完成：完整审计上游七个平台；产品注册 XHS 与 Bilibi
 
 - 将 Accounts placeholder 替换为真实页面，展示每个平台的 `AccountStatus` 与最近验证时间；
 - 引入最小 `AccountService` / `PlatformSession` 边界，复用平台注册表、隔离 browser profile、upstream session 和现有 QR 登录；
-- API 方向为 `GET /api/accounts`、`GET /api/accounts/{platform}`、`POST /api/accounts/{platform}/login`、`POST /api/accounts/{platform}/logout`、`POST /api/accounts/{platform}/verify`，实现时可按现有本地控制面风格调整；
+- API 为 `GET /api/accounts`、`GET /api/accounts/{platform}`、`POST /api/accounts/{platform}/login|relogin|logout|verify`；
 - Task 执行复用 Account Center 管理的 session，不复制另一套登录实现；
 - SQLite 只保存非敏感状态和时间。若产品层必须持久化 Cookie 或凭据，Phase 10 须先验证 Windows credential store 或等价安全本地存储，禁止明文落盘或返回 API。
 
@@ -214,6 +218,8 @@ Phase 9 已完成：完整审计上游七个平台；产品注册 XHS 与 Bilibi
 - 可从 Account Center 主动发起 QR 登录、验证已有 session 和重新登录；
 - Task 可复用已管理 session，退出/清理不会误删无关浏览器数据；
 - 持久化、日志与 API 的凭据泄漏检查通过。
+
+以上验收项已通过自动化、真实 API、真实平台和 Tauri UI 验证。应用重启后的状态有意恢复为 `UNKNOWN`，必须再次执行真实 session check；最后验证时间继续保留。
 
 ## 10. Phase 11 — Settings / Diagnostics
 

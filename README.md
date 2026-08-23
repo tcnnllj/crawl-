@@ -2,7 +2,7 @@
 
 MediaCrawler 的本地桌面产品层。上游爬虫本体位于相邻的 `../MediaCrawler-main/`；它包含一个经明确批准、记录哈希的 Phase 7 最小兼容补丁，详见 [docs/UPSTREAM_PATCHES.md](docs/UPSTREAM_PATCHES.md)。产品代码仍只放在本仓库。
 
-Phase 9 已完成多平台架构与哔哩哔哩接入：Desktop 通过后端平台注册表动态展示小红书和哔哩哔哩能力，任务校验、运行事件和结果归一化均由平台适配器负责。原始结果仍由上游文件负责，SQLite 保存每个任务的增量记录区间，不复制或改写原文件。平台矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)，扩展边界见 [docs/MULTI_PLATFORM.md](docs/MULTI_PLATFORM.md)，结果设计见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
+Phase 10 已完成本地 Account Center：Desktop 可真实验证小红书和哔哩哔哩 session、发起 QR 登录/重新登录并安全清理应用专用会话；Task 复用同一 managed browser profile。SQLite 只保存非敏感状态和时间，不保存 Cookie、token 或密码。账号设计见 [docs/ACCOUNT_CENTER.md](docs/ACCOUNT_CENTER.md)，平台矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)，结果设计见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
 
 ```powershell
 uv run pytest
