@@ -23,16 +23,16 @@ desktop/
 /#/new               Persisted task creation
 /#/tasks             Task table and controls
 /#/tasks/:id         Task overview, controls, and logs
-/#/results           Placeholder
-/#/accounts          Placeholder
-/#/settings          Read-only scaffold
+/#/results           Result Center preview, search, export, and folder access
+/#/accounts          Platform session verification and managed login controls
+/#/settings          Local settings, Environment Doctor, and diagnostics report
 ```
 
 The UI is Simplified Chinese. Status labels are centralized and mirror all backend states: `pending`, `queued`, `starting`, `waiting_login`, `running`, `stopping`, `completed`, `failed`, and `cancelled`.
 
 ## Task client boundary
 
-Components obtain `TaskApiClient` from `TaskApiProvider`. The interface covers health, create/list/get/start/stop, logs, and event subscription. Components contain no `fetch`, `WebSocket`, Python, SQLite, or CLI knowledge.
+Components obtain `TaskApiClient` from `TaskApiProvider`. The interface covers health, platforms, accounts, tasks, results, settings, diagnostics, logs, and event subscription. Components contain no `fetch`, `WebSocket`, Python, SQLite, or CLI knowledge.
 
 `MockTaskApiClient` remains available for browser development and unit tests. Tauri uses `HttpTaskApiClient`, which owns fetch/WebSocket transport, authentication, error mapping, finite reconnect, and cleanup. Leaving task detail unsubscribes its listener.
 
@@ -40,8 +40,8 @@ The frontend domain mirrors the camelCase API responses. Persisted raw log lines
 
 ## Security boundary
 
-The frontend only knows task-domain data. It has no crawler argv, Cookie/token input, shell command editor, Python process access, or direct filesystem access. Fetch, WebSocket, authentication, and process control remain inside the concrete task client and desktop runtime.
+The frontend only knows projected product-domain data. It has no crawler argv, Cookie/token input, proxy credential input, shell command editor, Python process access, or direct filesystem access. Fetch, WebSocket, authentication, settings persistence, diagnostics, and process control remain inside the concrete task client and desktop runtime.
 
 ## Runtime integration
 
-`DesktopRuntime` selects Mock in a normal browser and real local API in Tauri. It withholds the application routes until the Rust host reports Backend readiness, then provides `HttpTaskApiClient` through the existing provider. Backend exit replaces the task UI with a diagnostic/retry screen; a successful restart remounts pages so they reload SQLite state. Results, account storage, real login handling, retries, deletion, and progress percentages remain deferred.
+`DesktopRuntime` selects Mock in a normal browser and real local API in Tauri. It withholds the application routes until the Rust host reports Backend readiness, then provides `HttpTaskApiClient` through the existing provider. Backend exit replaces the task UI with a diagnostic/retry screen; a successful restart remounts pages so they reload SQLite state. App settings are loaded through the same client before applying theme/start behavior; saving refreshes the live theme without direct storage access. Production sidecar/installer behavior remains deferred to Phase 12.

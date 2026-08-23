@@ -12,6 +12,17 @@ WebSocket clients offer two `Sec-WebSocket-Protocol` values: `mediacrawler` and 
 
 ```text
 GET    /api/health
+GET    /api/platforms
+GET    /api/accounts
+GET    /api/accounts/{platform}
+POST   /api/accounts/{platform}/verify
+POST   /api/accounts/{platform}/login
+POST   /api/accounts/{platform}/relogin
+POST   /api/accounts/{platform}/logout
+GET    /api/settings
+PUT    /api/settings
+GET    /api/diagnostics
+POST   /api/diagnostics/report
 POST   /api/tasks
 POST   /api/tasks/{id}/start
 POST   /api/tasks/{id}/stop
@@ -35,7 +46,9 @@ HTTP errors use one envelope:
 {"error":{"code":"TASK_NOT_FOUND","message":"Task not found."}}
 ```
 
-The primary status mappings are `400 INVALID_INPUT`, `401 UNAUTHORIZED`, `404 TASK_NOT_FOUND`, `409 INVALID_TASK_STATE`, `500 TASK_START_FAILED`, `500 TASK_STOP_FAILED`, and `500 INTERNAL_ERROR`. Result routes additionally use `RESULT_NOT_FOUND`, `RESULT_FILE_MISSING`, `RESULT_PARSE_ERROR`, `RESULT_EXPORT_FAILED`, and `RESULT_DISCOVERY_FAILED`; the ownership and path-safety contract is in [RESULT_CENTER.md](RESULT_CENTER.md).
+The primary status mappings are `400 INVALID_INPUT`, `401 UNAUTHORIZED`, `404 TASK_NOT_FOUND`, `409 INVALID_TASK_STATE`, `500 TASK_START_FAILED`, `500 TASK_STOP_FAILED`, and `500 INTERNAL_ERROR`. Settings routes add stable directory/settings codes including `DIRECTORY_INVALID`, `DIRECTORY_NOT_FOUND`, `DIRECTORY_NOT_WRITABLE`, `SETTINGS_READ_FAILED`, and `SETTINGS_SAVE_FAILED`. Result routes additionally use `RESULT_NOT_FOUND`, `RESULT_FILE_MISSING`, `RESULT_PARSE_ERROR`, `RESULT_EXPORT_FAILED`, and `RESULT_DISCOVERY_FAILED`; the ownership and path-safety contract is in [RESULT_CENTER.md](RESULT_CENTER.md).
+
+Settings persist only non-sensitive values in SQLite schema v4. Manual proxy configuration rejects credentials. Diagnostics reports are built from an explicit allowlist and omit the API token, Cookie, proxy URL/password, session credentials, browser storage, and full sensitive URLs.
 
 ## Events and consistency
 

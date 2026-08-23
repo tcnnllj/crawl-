@@ -2,7 +2,7 @@
 
 > 状态：V1 设计基线
 >
-> 实现进度：Phase 10 COMPLETE；下一步 Phase 11 — Settings / Diagnostics（尚未开始）
+> 实现进度：Phase 11 COMPLETE；下一步 Phase 12 — Production Packaging（尚未开始）
 >
 > 更新日期：2026-08-23
 >
@@ -229,17 +229,17 @@ Phase 10 已完成：Account Center、真实 session 验证、QR 登录/重新�
 
 ### Scope
 
-- General：语言、主题、启动行为；
-- Browser：自动检测、当前浏览器、browser mode、profile 状态；
-- Data：产品数据目录、默认保存格式、导出目录；
-- Proxy：none / system / manual；代理密码必须进入安全本地存储，不进入普通配置；
-- Advanced：默认 max items、默认 comments、debug logs，以及只读/高级 backend port；具体项以现有能力为准；
+- General：简体中文、light / dark / system 主题，以及工作台/新建任务/任务列表启动行为；
+- Browser：Chrome/Edge 自动检测、当前浏览器、managed / existing browser mode 和只读 managed profile 状态；
+- Data：可写的产品数据目录、只读上游结果目录和按任务派生的导出目录；目录变更只影响后续新任务，不自动迁移历史数据；
+- Proxy：none / system / manual；manual 只接受带显式端口且不含用户名、密码、path、query 或 fragment 的 HTTP(S) 地址。当前未引入安全凭据存储，因此不保存代理密码；
+- Advanced：默认 max items、默认 comments、debug log level，以及只读 backend port；
 - Environment Doctor 检测 Desktop version、Backend health、SQLite、数据目录及写权限、浏览器、MediaCrawler engine、开发版 Python/backend runtime、打包后 sidecar、端口、active crawler 和 known profiles；
 - 生成可由用户保存的脱敏诊断报告。
 
 ### Architecture
 
-使用本地 Settings/Diagnostics 服务作为唯一配置与检测边界，复用现有 health、RuntimeResolver、SQLite、浏览器检测和进程状态；非敏感设置继续本地保存，敏感值遵循 Phase 10 的安全存储决策。诊断报告使用显式允许字段，不包含 Cookie、token、proxy password 或完整敏感 URL。
+`UI → TaskApiClient → localhost API → SettingsService → SQLite v4 application_settings` 是唯一设置链路。SettingsService 复用 RuntimeResolver、TaskService/ResultService data root、SQLite、浏览器检测和进程状态；手动代理映射到上游已有 static proxy CLI 参数。数据目录切换保留旧 root 的导出安全边界，不移动历史文件。诊断报告使用显式允许字段，不包含 Cookie、Bearer token、proxy URL/password、session credential、browser storage 或完整敏感 URL。
 
 ### Non-goals
 
@@ -252,6 +252,8 @@ Phase 10 已完成：Account Center、真实 session 验证、QR 登录/重新�
 - 用户可在 Desktop 查看运行环境、浏览器、Backend、数据目录、端口冲突和 crawler runtime 状态；
 - 设置重启后按定义恢复，非法目录、端口或代理输入有明确错误；
 - Environment Doctor 可生成经过自动化敏感字段检查的安全诊断报告。
+
+Phase 11 已完成并通过：SQLite schema v4 migration、认证 Settings/Diagnostics API、React Settings/Environment Doctor、非法目录/权限/代理校验、诊断 allowlist 测试，以及真实 Tauri 设置页、报告生成和正常关闭清理。开发模式 `SIDECAR_PLACEHOLDER` 为预期 warning；Phase 12 才实现 packaged sidecar。
 
 ## 11. Phase 12 — Production Packaging
 

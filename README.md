@@ -2,7 +2,7 @@
 
 MediaCrawler 的本地桌面产品层。上游爬虫本体位于相邻的 `../MediaCrawler-main/`；它包含一个经明确批准、记录哈希的 Phase 7 最小兼容补丁，详见 [docs/UPSTREAM_PATCHES.md](docs/UPSTREAM_PATCHES.md)。产品代码仍只放在本仓库。
 
-Phase 10 已完成本地 Account Center：Desktop 可真实验证小红书和哔哩哔哩 session、发起 QR 登录/重新登录并安全清理应用专用会话；Task 复用同一 managed browser profile。SQLite 只保存非敏感状态和时间，不保存 Cookie、token 或密码。账号设计见 [docs/ACCOUNT_CENTER.md](docs/ACCOUNT_CENTER.md)，平台矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)，结果设计见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
+Phase 11 已完成本地 Settings / Diagnostics：Desktop 可持久化通用、浏览器、数据、无凭据代理和高级设置，Environment Doctor 可检查 SQLite、目录权限、Chrome/Edge、MediaCrawler runtime、端口、活动进程与 managed profiles，并生成显式白名单脱敏报告。SQLite schema 为 v4；设置和诊断 API 继续只走 localhost Bearer 认证。账号设计见 [docs/ACCOUNT_CENTER.md](docs/ACCOUNT_CENTER.md)，平台矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)，结果设计见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
 
 ```powershell
 uv run pytest
