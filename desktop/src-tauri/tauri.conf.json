@@ -26,13 +26,24 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis"
+    ],
     "externalBin": [
       "binaries/backend"
     ],
     "resources": {
       "../../dist/backend/_internal/": "_internal/",
       "../../build/packaging/engine/": "engine/"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
     },
     "icon": [
       "icons/32x32.png",
