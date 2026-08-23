@@ -1,4 +1,4 @@
-# MediaCrawler Desktop — 对话接手文档
+# MediaCrawler Desktop — Local AI-powered Multi-platform Data Acquisition and Analysis Platform 接手文档
 
 > 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 当前是 upstream + 已批准 `XHS_BROWSER_001` 最小补丁；后续不得无明确理由继续修改。
 >
@@ -21,6 +21,9 @@ PHASE_10_STARTED: YES — COMPLETE
 PHASE_11_STARTED: YES — COMPLETE
 ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype COMPLETE → Phase 12.3 Tauri Resource + User Data Integration → Phase 12 Installer Verification → Phase 13 Release Gate
 NO_CLOUD_DEPLOYMENT_REQUIRED: YES
+LONG_TERM_POSITIONING: Local AI-powered Multi-platform Data Acquisition and Analysis Platform
+AI_MODEL_LAYER: DESIGN ONLY — NOT IMPLEMENTED OR PHASED
+MODEL_BACKENDS: Cloud Model, Local Model, Custom API via Model Adapter
 PLATFORMS: xhs, bili
 REAL_VERIFIED: Phase 11 Tauri Settings/Doctor/report/normal-close; xhs + bili Account verify; xhs managed-session Task reuse; prior dual-platform Task/Result flows
 CAPABILITY_REGISTRY: backend/platforms.py; authenticated GET /api/platforms
@@ -41,7 +44,7 @@ Phase 12.2 最终基线：Python `72 passed`；PyInstaller onedir 连续两次�
 
 ## 当前目标
 
-以产品外层代码为主、仅允许已批准最小上游补丁，把 MediaCrawler CLI 包装为 Windows 本地 GUI 数据采集软件。唯一调用链：`GUI → FastAPI → 后端服务 → CLI subprocess → MediaCrawler`。
+长期定位为 Local AI-powered Multi-platform Data Acquisition and Analysis Platform。当前 V1 仍只交付 Windows 本地数据采集产品，并保持现有 `Task`、`PlatformAdapter`、`Result Center`、`CrawlerGateway` 黑箱边界。已实现调用链仍是 `GUI → FastAPI → TaskService → CrawlerGateway → MediaCrawler`；AI Model Layer 只有设计，尚无代码或运行时链路。
 
 ## 当前真实状态
 
@@ -58,6 +61,7 @@ Phase 12.2 最终基线：Python `72 passed`；PyInstaller onedir 连续两次�
 - Phase 9 已实现 `PlatformDefinition`、`PlatformAdapter`、平台注册表、认证 `GET /api/platforms`、按能力动态表单、通用 runtime/error mapper 及平台结果归一化；
 - Phase 10 已实现 `AccountStatus`、`PlatformSession`、`AccountService`、SQLite v3、认证 account API、真实 Accounts 页面和安全 managed profile 清理；
 - Phase 11 已实现 `SettingsService`、SQLite v4、认证 settings/diagnostics API、General/Browser/Data/Proxy/Advanced 页面、Environment Doctor 与 allowlisted report；
+- 长期 AI Model Layer 已在 SDD 定义 `Model API Gateway → Model Adapter → Cloud Model | Local Model | Custom API`，但当前没有 AI API、Adapter 代码、模型依赖、数据表或 UI；
 - 上游 `XHS_BROWSER_001` 最小补丁增加 browser mode CLI override、owned/unowned CDP cleanup 和 XHS Search count slicing；默认兼容行为保持不变，未新增依赖；
 - 产品接口：平台能力、账号 session、任务控制/事件、`/api/results`、任务结果/记录/导出/打开目录，以及宿主专用的认证 `shutdown`；
 - 上游本体自带的 `/api/crawler/*` 仅是只读参考，不属于产品调用链；
@@ -70,6 +74,9 @@ Phase 12.2 最终基线：Python `72 passed`；PyInstaller onedir 连续两次�
 - V1：Windows；产品当前支持小红书和哔哩哔哩；
 - 同时只运行一个采集进程；
 - UI 不接触 CLI 参数；平台 core 仅允许已批准并记录的最小兼容补丁；
+- 新平台必须通过 `PlatformAdapter` 扩展；替换爬虫引擎必须在 `CrawlerGateway` 后通过 Crawler Engine Adapter 完成；
+- AI 调用未来必须经过 `Model API Gateway` 和 `Model Adapter`，不绑定具体模型或供应商；
+- 支持边界定义为 Cloud Model、Local Model 和 Custom API；当前全部仅为设计；
 - 相同请求生成确定的参数数组；
 - SQLite v4 保存任务、结果索引、非敏感账号状态与非敏感应用设置，每个任务使用独立结果目录；
 - 不可靠的进度只显示计数，不显示伪百分比；
@@ -88,8 +95,9 @@ Phase 12.3 — Tauri Resource + User Data Integration。开始前必须先确认
 - Phase 11 — Settings / Diagnostics：General、Browser、Data、Proxy、Advanced 本地设置和脱敏 Environment Doctor。
 - Phase 12 — Production Packaging：self-contained Backend sidecar、审计后的 MediaCrawler runtime、Tauri Windows installer 和用户数据目录迁移。
 - Phase 13 — Release Gate：在接近干净的 Windows 10/11 x64 环境验证安装、双平台功能、登录、恢复、进程、安全和数据后，才可标记 V1 ready。
+- Long-term Model Layer（仅设计）：Result Center / analysis workflow 通过 Model API Gateway 调用 Model Adapter；具体实施阶段尚未编号，需用户另行明确授权。
 
-以上阶段继续使用 `Windows Desktop → Local FastAPI → Local SQLite → Local MediaCrawler`；No cloud deployment required，不部署服务器、云数据库或远程 Backend。Phase 13 后 V1 complete，不自行规划 Phase 14+。
+当前阶段继续使用 `Windows Desktop → Local FastAPI → Local SQLite → CrawlerGateway → MediaCrawler`；No cloud deployment required，不部署产品服务器、云数据库或远程 Backend。未来 Cloud Model 仅表示用户选择的出站模型 API，不改变本地产品架构。Phase 13 后 V1 complete；未编号 Model Layer 路线不得未经授权自行实现。
 
 ## 关键文件
 
@@ -609,6 +617,8 @@ Phase 12.3 — Tauri Resource + User Data Integration（尚未开始，需用户
 ## 未决事项
 
 - Phase 12.1 production packaging 审计见 `docs/PRODUCTION_PACKAGING_AUDIT.md`；P0/P1 blocker 未关闭前不得标记可发布。
+- AI Model Layer 当前只是长期架构路线；未选择模型、供应商或协议，未定义实施阶段，不得提前创建空 Adapter 或引入 SDK。
+- 未来 Cloud Model 必须经用户明确选择，只发送明确范围的脱敏数据；模型凭据和派生分析的持久化/来源边界需在实施前单独审计。
 - upstream 许可证限制非商业学习/研究用途；安装包分发和任何商业用途须先获得书面授权/法律确认。
 - Rust launcher 仍将 build machine `CARGO_MANIFEST_DIR`、产品 `.venv`、相邻 engine 和 `uv` 作为运行前提；Phase 12.2 仅产出独立原型，Phase 12.3 才接入 Tauri。
 - PyInstaller analysis 报告可选 `tzdata` hidden import 未找到；当前 Windows 本地 API executable smoke 全部通过，只在后续时区功能真实失败时补充。

@@ -1,4 +1,4 @@
-# MediaCrawler Desktop — 软件设计说明（SDD）
+# MediaCrawler Desktop — Local AI-powered Multi-platform Data Acquisition and Analysis Platform SDD
 
 > 状态：V1 设计基线
 >
@@ -6,17 +6,21 @@
 >
 > 更新日期：2026-08-23
 >
-> 产品边界：MediaCrawler 是可替换的采集引擎；GUI 只通过本地 API 使用它。
+> 长期定位：Local AI-powered Multi-platform Data Acquisition and Analysis Platform。
+>
+> 产品边界：采集平台、采集引擎和 AI 模型都是可替换的 Adapter；Desktop 只通过本地 API 使用它们。
 
 产品代码位于本仓库。相邻的 `../MediaCrawler-main/` 是上游本体加经批准的 `XHS_BROWSER_001` 最小兼容补丁；补丁范围与哈希记录在 `docs/UPSTREAM_PATCHES.md`。桌面软件的新代码、测试和文档仍只放在本仓库，后续上游修改必须有新的明确理由。
 
-## 1. 目标与范围
+## 1. 产品定位与当前范围
 
-V1 将现有 MediaCrawler CLI 包装成本地可视化采集软件，使用户可以创建、停止和查看采集任务，而无需接触 Python、uv、Playwright 或 CLI 参数。
+长期产品是一个本地优先、AI 驱动的多平台数据采集与分析平台：用户在统一 Task 流程中采集、归属、预览、导出数据，未来可选通过模型生成分析结果。产品核心不绑定具体平台、爬虫引擎、模型或模型提供方。
+
+当前 V1 仍聚焦已经验证的本地数据采集闭环：将现有 MediaCrawler CLI 包装成本地可视化产品，使用户可以创建、停止和查看采集任务，而无需接触 Python、uv、Playwright 或 CLI 参数。
 
 首个完整闭环覆盖 Windows + 小红书；Phase 9 已以哔哩哔哩作为第二个真实平台验证多平台架构。V1 同一时间只运行一个采集进程。
 
-不在 V1 范围：多任务并发、远程/SaaS 部署、数据分析、定时任务、自动更新、验证码或风控绕过。
+不在当前 V1 实现范围：AI 模型调用、分析工作流、多任务并发、远程/SaaS 产品部署、定时任务、自动更新、验证码或风控绕过。AI Model Layer 本次只定义长期边界，不增加 API、界面、数据库、依赖或运行时行为。
 
 ## 2. 现状基线
 
@@ -38,7 +42,7 @@ Desktop UI → localhost FastAPI → TaskService → CrawlerGateway
                                                 ↓
                                       MediaCrawler CLI subprocess
                                                 ↓
-                                  上游结果文件 + SQLite 任务区间索引
+                                Result Center + SQLite 任务区间索引
 ```
 
 Desktop 当前链路为 `Tauri Runtime → React Pages → TaskApiClient → HttpTaskApiClient → localhost FastAPI`。Tauri 生成仅限会话的随机令牌、启动并监控 Backend、等待服务身份/readiness，并在窗口关闭时请求 Uvicorn 正常退出；页面和组件仍只依赖 Task API 接口。浏览器开发和单元测试继续使用 Mock 实现。
@@ -49,6 +53,9 @@ Desktop 当前链路为 `Tauri Runtime → React Pages → TaskApiClient → Htt
 - 除已批准并记录的最小兼容补丁外，不修改 `../MediaCrawler-main/`，平台采集 core 不感知 GUI；
 - CLI 参数只由后端构建；
 - TaskService 管业务状态，CrawlerGateway 只管命令和进程；
+- Task、Platform Adapter、Result Center 和 CrawlerGateway 是长期稳定的黑箱边界，AI 层不绕过它们直接调用平台或采集引擎；
+- 新平台只通过 `PlatformAdapter` 注册，不在 Task、API、Desktop 或 Result Center 增加平台分支；
+- 替换 MediaCrawler 或引入其他采集引擎时，必须在 `CrawlerGateway` 后通过 Crawler Engine Adapter 适配现有任务/进程契约，不将引擎特例泄漏到上层；
 - stdout 是日志来源，不是任务状态数据库；
 - Cookie、令牌和完整命令不得进入普通日志、任务 JSON 或 API 响应。
 
@@ -150,7 +157,7 @@ Phase 4 的 HTTP 错误统一为 `{ "error": { "code": "...", "message": "..." }
 
 Phase 7 在产品层集中加入 XHS runtime event parser 和 error mapper。稳定 QR 等待/成功标记驱动 best-effort `WAITING_LOGIN`，稳定 store 标记提供最小输出证据；真实 Search、Detail、Creator、Comments、队列、停止和浏览器所有权验收见 `docs/XHS_VERTICAL_SLICE.md`。XHS URL 中的 token 与 Cookie 一样只在当前进程内存使用，进入内存日志、持久化或 API 前脱敏。
 
-Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册表：任务能力与数量边界、runtime 标记、错误映射、结果目录/别名/字段归一化由同一权威源提供；Task、Scheduler、API、Desktop 和 Result Center 不新增平台专用状态机。`GET /api/platforms` 是 Desktop 表单的能力来源。产品当前只注册 XHS 与 Bilibili；审计矩阵和扩展规则见 `docs/PLATFORMS.md`、`docs/MULTI_PLATFORM.md`。
+Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册表：任务能力与数量边界、runtime 标记、错误映射、结果目录/别名/字段归一化由同一权威源提供；Task、Scheduler、API、Desktop 和 Result Center 不新增平台专用状态机。`GET /api/platforms` 是 Desktop 表单的能力来源。产品当前只注册 XHS 与 Bilibili；未来平台也必须遵守该 Adapter 边界。审计矩阵和扩展规则见 `docs/PLATFORMS.md`、`docs/MULTI_PLATFORM.md`。
 
 上游 `XHS_BROWSER_001` 仅增加 browser mode CLI override、managed/existing ownership cleanup 和 XHS Search remaining-count slicing。默认上游行为保持 existing；Desktop 显式选择 managed，并复用上游已有的系统 Chrome/Edge 启动器和隔离 profile，不新增 Playwright browser dependency。
 
@@ -175,7 +182,7 @@ Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册
 9. 建立平台能力注册表与适配边界，并以 Bilibili 真实闭环验证 Task、Scheduler、API、Desktop 和 Result Center 的平台无关性（已完成）。
 10. 建立本地 Account Center 与平台 session 管理（已完成）。
 11. 提供本地 Settings 与脱敏 Environment Doctor（已完成）。
-12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（12.1 审计完成；实现尚未开始）。
+12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（12.1 审计、12.2 sidecar 原型已完成；12.3 尚未开始）。
 13. 在接近干净的 Windows 10/11 环境通过 Release Gate 后标记 V1 ready（尚未开始）。
 
 Phase 8 已完成：任务增量归属、SQLite v2、格式适配、脱敏预览/导出、结果 API 与 Desktop Result Center 均通过自动化和真实 XHS Search + Comments 验收。
@@ -313,8 +320,8 @@ Phase 12.1 只读审计已完成，结论与 blocker 见 `docs/PRODUCTION_PACKAG
 
 ### Non-goals
 
-- 新增产品大功能、完整自动更新系统或 Phase 14+ 路线；
-- 云服务、云数据库、远程 Backend、AI 分析、团队账号或收费系统。
+- 新增产品大功能、完整自动更新系统或未授权的后续实现阶段；
+- 云服务、云数据库、远程 Backend、AI Model Layer 实现、团队账号或收费系统。
 
 ### Acceptance Criteria
 
@@ -322,8 +329,34 @@ Phase 12.1 只读审计已完成，结论与 blocker 见 `docs/PRODUCTION_PACKAG
 - installer 的安装/升级/卸载和数据保留行为有明确证据；
 - 仅当全部 Release Gate 通过时标记 `V1 RELEASE READY`；Phase 13 后 V1 complete。
 
-Phase 10–13 延续本地架构：`Windows Desktop → Local FastAPI → Local SQLite → Local MediaCrawler`。不需要云基础设施、服务器部署、云数据库或远程 Backend。
+Phase 10–13 延续本地架构：`Windows Desktop → Local FastAPI → Local SQLite → CrawlerGateway → MediaCrawler`。不需要云基础设施、服务器部署、云数据库或远程 Backend。
 
-## 13. 设计变更规则
+## 13. 长期 AI Model Layer（仅设计）
+
+```text
+Result Center / future analysis workflow
+                  ↓
+          Model API Gateway
+                  ↓
+             Model Adapter
+          ↙       ↓       ↘
+ Cloud Model   Local Model   Custom API
+```
+
+`Model API Gateway` 是应用层调用模型的唯一入口，未来负责统一请求/响应、能力发现、路由、超时、取消、流式事件、用量与错误映射。上层不接触供应商 SDK、URL 或私有协议。
+
+`ModelAdapter` 只负责把统一模型契约翻译为具体后端协议。最小概念接口为 `capabilities`、`invoke`、可选 `stream` 和 `health`；实现时再根据真实用例固化数据结构，本阶段不创建接口代码。
+
+后端类型不是模型品牌，而是运行边界：
+
+- Cloud Model：由 Adapter 调用用户显式配置的外部模型服务；
+- Local Model：由 Adapter 调用本机模型运行时或本地 API；
+- Custom API：由 Adapter 适配用户自定义协议，不假设其兼容任何特定供应商。
+
+数据默认保持本地；未来使用 Cloud Model 时，只能在用户明确选择后发送明确范围的脱敏输入。模型凭据不得进入 Task、Result Center 原始数据、普通日志或导出；模型输出是带来源的派生数据，不覆盖采集原始结果。
+
+该路线位于当前 V1 Release Gate 之后，未编号、未授权、未实现。后续必须先以真实分析用例定义最小契约，再由用户明确启动实施阶段。
+
+## 14. 设计变更规则
 
 实现与本文不一致时，不静默偏离：在同一变更中更新本文件，并在 `HANDOFF.md` 记录当前阶段和未决事项。未进入当前阶段的目录和抽象不提前创建。
