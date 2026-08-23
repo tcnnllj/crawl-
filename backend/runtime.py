@@ -34,10 +34,14 @@ class RuntimeResolver:
     def __init__(self, product_root: Path | None = None):
         self.product_root = product_root or Path(__file__).resolve().parents[1]
 
-    def resolve(self) -> RuntimeSpec:
-        engine_root = Path(
+    @property
+    def engine_root(self) -> Path:
+        return Path(
             os.environ.get("MEDIACRAWLER_ENGINE_ROOT", self.product_root.parent / "MediaCrawler-main")
         ).resolve()
+
+    def resolve(self) -> RuntimeSpec:
+        engine_root = self.engine_root
         if not engine_root.is_dir() or not (engine_root / "main.py").is_file():
             raise RuntimeResolutionError(f"MediaCrawler engine not found: {engine_root}")
         launcher = shutil.which("uv")

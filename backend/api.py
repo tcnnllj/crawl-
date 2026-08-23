@@ -228,7 +228,7 @@ def create_default_task_service() -> TaskService:
     result_service = ResultService(
         SQLiteResultRepository(task_repository.path),
         task_repository,
-        resolver.resolve().engine_root,
+        resolver.engine_root,
         data_root,
     )
     return TaskService(task_repository, engine, data_root, result_service=result_service)
