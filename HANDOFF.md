@@ -14,18 +14,19 @@ PHASE_9_PRODUCT_COMMIT: 047fb52 feat: add multi-platform crawler support
 PHASE_10_PRODUCT_COMMIT: afde3ab feat: add platform account center
 PHASE_11_PRODUCT_COMMIT: bde0a0d feat: add local settings and diagnostics
 PHASE_12_2_PRODUCT_COMMIT: bf8e664 feat: add backend sidecar prototype
-CURRENT_PHASE: Phase 12.2 Backend Sidecar Prototype COMPLETE
-NEXT_PHASE: Phase 12.3 — Tauri Resource + User Data Integration
+PHASE_12_3_IMPLEMENTATION_COMMIT: 68304d6 feat: integrate packaged backend runtime
+CURRENT_PHASE: Phase 12.3 Tauri Resource + User Data Integration COMPLETE
+NEXT_PHASE: Phase 12.4 — Installer Verification
 PHASE_9_STARTED: YES — COMPLETE
 PHASE_10_STARTED: YES — COMPLETE
 PHASE_11_STARTED: YES — COMPLETE
-ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype COMPLETE → Phase 12.3 Tauri Resource + User Data Integration → Phase 12 Installer Verification → Phase 13 Release Gate
+ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype COMPLETE → Phase 12.3 Tauri Resource + User Data Integration COMPLETE → Phase 12.4 Installer Verification → Phase 13 Release Gate
 NO_CLOUD_DEPLOYMENT_REQUIRED: YES
 LONG_TERM_POSITIONING: Local AI-powered Multi-platform Data Acquisition and Analysis Platform
 AI_MODEL_LAYER: DESIGN ONLY — NOT IMPLEMENTED OR PHASED
 MODEL_BACKENDS: Cloud Model, Local Model, Custom API via Model Adapter
 PLATFORMS: xhs, bili
-REAL_VERIFIED: Phase 11 Tauri Settings/Doctor/report/normal-close; xhs + bili Account verify; xhs managed-session Task reuse; prior dual-platform Task/Result flows
+REAL_VERIFIED: Phase 12.3 portable Tauri/backend/AppLocalData/normal-close; packaged executable auth/WebSocket/task SQLite/Doctor/shutdown; prior xhs + bili Account/Task/Result flows
 CAPABILITY_REGISTRY: backend/platforms.py; authenticated GET /api/platforms
 RESULT_NORMALIZATION: adapter-owned dataset aliases, directories and normalized fields
 UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新批准不得修改）
@@ -35,12 +36,12 @@ UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新
 
 1. 完整读取本文件和 `SDD.md`；结果实现细节再读 `docs/RESULT_CENTER.md`；
 2. 执行 `git status`、`git branch --show-current`、`git log -5 --oneline`，保护已有修改；
-3. 不重做 Phase 0–11，不把上游运行输出误判为产品源码；
-4. Phase 12.2 Backend sidecar 原型已完成；只有用户明确要求后才开始 Phase 12.3，不提前创建 installer 或 updater；
+3. 不重做 Phase 0–12.3，不把上游运行输出误判为产品源码；
+4. Phase 12.3 已完成；只有用户明确要求后才开始 Phase 12.4，不提前创建 updater 或进入 Phase 13；
 5. 合适的阶段节点更新本文件；每次交付前运行与改动匹配的测试，并记录真实结果；
 6. 不在代码、文档、日志或回复中暴露 Cookie、token、真实采集内容或浏览器 Profile 数据。
 
-Phase 12.2 最终基线：Python `72 passed`；PyInstaller onedir 连续两次构建 PASS；`backend.exe` health/auth/WebSocket/shutdown smoke PASS。Tauri 和 MediaCrawler-main 未修改。
+Phase 12.3 最终基线：Python `73 passed`；Desktop `23 passed` + production build PASS；Rust `3 passed`；PyInstaller onedir、portable Tauri release、packaged crawler help、Backend executable smoke 与无开发工具 PATH 的 Tauri lifecycle smoke 全部 PASS。MediaCrawler-main 完整树 `13911 files / SHA256 d3a49191...b70e` 前后一致。
 
 ## 当前目标
 
@@ -48,7 +49,7 @@ Phase 12.2 最终基线：Python `72 passed`；PyInstaller onedir 连续两次�
 
 ## 当前真实状态
 
-- `CURRENT_PHASE: Phase 12.2 Backend Sidecar Prototype COMPLETE`；已生成可重建的 `dist/backend/backend.exe` onedir 原型，尚未连接 Tauri、捆绑 engine 或生成 installer；
+- `CURRENT_PHASE: Phase 12.3 Tauri Resource + User Data Integration COMPLETE`；`dist/desktop/` 是无 installer 的 portable release，Tauri 已连接 `backend.exe`、`_internal` 与 engine resources；
 - 产品仓库已实现 Phase 1 CLI Contract：`backend/contract.py` 提供 `CrawlerRequest`、确定性命令构建和 Cookie 脱敏；
 - `tests/test_contract.py` 覆盖 search/detail/creator、布尔值、数量边界、组合校验和 Cookie 脱敏；
 - Phase 2 已实现 `ProcessManager`、`CrawlerGateway`、`MediaCrawlerCliEngine`、`RuntimeResolver`、stdout/stderr 独立捕获、有界脱敏日志和 Windows 进程树清理；
@@ -66,7 +67,7 @@ Phase 12.2 最终基线：Python `72 passed`；PyInstaller onedir 连续两次�
 - 产品接口：平台能力、账号 session、任务控制/事件、`/api/results`、任务结果/记录/导出/打开目录，以及宿主专用的认证 `shutdown`；
 - 上游本体自带的 `/api/crawler/*` 仅是只读参考，不属于产品调用链；
 - CLI 的真实参数定义位于 `../MediaCrawler-main/cmd_arg/arg.py`；
-- Tauri 默认使用真实本地 API；普通 Vite 浏览器开发和单元测试默认使用 Mock；
+- Tauri release 通过 `resource_dir` 启动 externalBin sidecar，通过 `app_local_data_dir/data` 保存用户数据；Tauri dev 仍使用动态发现的产品 Python/uv/sibling engine，普通 Vite 浏览器开发和单元测试默认使用 Mock；
 - 产品 Git 仓库位于 `E:\crawl\MediaCrawler-Desktop`；上游补丁文件和 SHA256 见 `docs/UPSTREAM_PATCHES.md`。
 
 ## 已确定决策
@@ -84,10 +85,11 @@ Phase 12.2 最终基线：Python `72 passed`；PyInstaller onedir 连续两次�
 - 商业用途受仓库许可证限制，商业化前必须完成授权审查。
 - 原始结果文件继续由上游负责；SQLite 的结果表只保存任务结果索引和同日文件内的增量记录区间；
 - 所有结果预览和导出在 API/落盘边界脱敏，目录操作只接受仓库已索引的允许路径。
+- production immutable resources 为 `backend.exe`、`_internal`、engine license/JS/manifest；SQLite、tasks、exports、logs、browser profiles 与 results 只写 Tauri AppLocalData。
 
 ## 下一步（只做这一项）
 
-Phase 12.3 — Tauri Resource + User Data Integration。开始前必须先确认用户明确要求；只将已验证 Backend sidecar 接入 Tauri 资源解析、会话令牌和 `app_local_data_dir`，并明确 engine/resource/data 路径边界。不要提前创建 installer、自动更新或 Phase 13。
+Phase 12.4 — Installer Verification。开始前必须先确认用户明确要求；只建立/验证 Windows installer、安装/升级/卸载与用户数据保留，不实现 updater、AI Model Layer 或 Phase 13 Release Gate。
 
 ## 已批准路线
 
@@ -118,6 +120,10 @@ backend/result_repository.py                          SQLite 结果索引
 backend/result_service.py                             快照归属、格式读取、预览、导出与目录安全
 backend/events.py                                     有界任务事件 broker
 backend/api.py                                        FastAPI composition、HTTP/WS、本地认证
+scripts/backend_sidecar.py                            frozen backend/crawler 双模式入口
+scripts/build_backend_sidecar.ps1                     PyInstaller onedir、upstream hash gate 与 Tauri resource staging
+scripts/build_tauri_portable.ps1                      无 installer 的 portable Tauri release 构建
+scripts/smoke_tauri_portable.ps1                      无开发工具 PATH 的 health/AppLocalData/关闭清理 smoke
 tests/test_contract.py                                Phase 1 测试
 tests/test_runtime.py                                 Phase 2 生命周期测试
 tests/test_smoke.py                                   真实 CLI help Gateway smoke
@@ -186,6 +192,17 @@ npm run tauri dev
 ```
 
 `npm run tauri dev` 自动启动并停止真实本地 Backend；`npm run dev` 默认使用 Mock。Phase 6 不启动真实平台 crawler。
+
+Phase 12.3 production boundary（只生成 portable artifact，不生成 installer）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_tauri_portable.ps1
+$env:MEDIACRAWLER_SIDECAR_EXE = (Resolve-Path dist\desktop\backend.exe).Path
+uv run pytest tests\test_backend_sidecar.py -q
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke_tauri_portable.ps1
+```
+
+`build_backend_sidecar.ps1` 构建前校验 `XHS_BROWSER_001` 六文件 SHA256；release runtime 不读取 Python、uv、Node、Rust、`.venv`、sibling repository 或 build-machine absolute path。
 
 需要验证本体时，从工作区进入其目录执行；默认只允许运行，新的修改需要明确批准：
 
@@ -614,15 +631,71 @@ NEXT:
 Phase 12.3 — Tauri Resource + User Data Integration（尚未开始，需用户明确要求）
 ```
 
+## Phase 12.3 交付摘要
+
+```text
+STATUS:
+IMPLEMENTED
+
+IMPLEMENTED:
+- Tauri bundle.externalBin/resources 接入 backend.exe、PyInstaller _internal 与 engine resources
+- release 使用 Tauri resource_dir；删除 CARGO_MANIFEST_DIR 与编译机路径假设
+- AppLocalData data/app.db、tasks、exports、logs、browser_profiles、results 幂等初始化
+- RuntimeResolver development/packaged 双模式；packaged crawler 复用 backend.exe crawler 入口
+- production result/profile/work 路径与 immutable resources 分离；上游既有 CLI/API/Adapter 契约不变
+- Environment Doctor 真实报告 DEVELOPMENT/PACKAGED、SIDECAR_PLACEHOLDER/SIDECAR_READY 与 engine resource 状态
+- upstream XHS_BROWSER_001 六文件 build-time hash gate 与完整 source tree manifest
+- 无 installer portable build/smoke 脚本
+
+BUILD:
+- scripts/build_backend_sidecar.ps1: PASS（PyInstaller 6.22.2 onedir）
+- scripts/build_tauri_portable.ps1: PASS（frontend production + cargo release；未调用 installer bundler）
+- dist/backend: 2762 files / 405.15 MiB
+- dist/desktop: 2763 files / 413.42 MiB
+- backend.exe SHA256: F4E2B94AA6202FB841998404F7C16C128DBFBA8E6F09965B74CFACFC93C10D21
+- mediacrawler-desktop.exe SHA256: 9459ED8555E0532298A4CA491AED261ED48F0EE2F33969FF23561775AC5A0187
+
+TESTS:
+- Python full suite with executable smoke: 73 passed
+- Backend executable: health/auth/WebSocket/task SQLite/packaged Doctor/shutdown/process children/8765 PASS
+- packaged crawler --help with system-only PATH: PASS
+- Desktop Vitest: 23 passed
+- frontend production build: PASS（既有约 1.16 MiB chunk warning）
+- Rust: cargo fmt --check PASS；cargo test 3 passed
+- portable Tauri with system-only PATH: health/AppLocalData/normal close/backend PID cleanup/8765 release PASS
+
+MEDIA_CRAWLER_MAIN:
+UNCHANGED
+- before/after: 13911 files / 926133596 bytes
+- full-tree SHA256: d3a49191fa634b5763132824222d8f9918ff81ec21986b3784daf3f0d025b70e
+- six approved XHS_BROWSER_001 hashes: MATCH
+
+DEPENDENCIES ADDED:
+none（继续使用 Phase 12.2 已固定的 PyInstaller 6.22.2 与现有 upstream lock/runtime）
+
+LIMITATIONS:
+- 本阶段是 portable release，不是 installer；安装/升级/卸载、签名与真正 clean Windows VM 属于 Phase 12.4
+- 当前 onedir 为完整七平台依赖闭包，约 405 MiB；仅在测量证明必要后再做排除/拆分
+- PyInstaller 6 对跨现有 venv pathex 有弃用警告；升级 PyInstaller 7 前需合并专用 packaging environment
+- AppLocalData 初始化不覆盖/删除已有文件；source-tree 历史 data 不自动复制，避免猜测性迁移
+- upstream 许可证仍限制非商业学习/研究用途，分发或商业化前必须取得明确授权
+
+GIT:
+- 68304d6 feat: integrate packaged backend runtime
+
+NEXT:
+Phase 12.4 — Installer Verification
+```
+
 ## 未决事项
 
-- Phase 12.1 production packaging 审计见 `docs/PRODUCTION_PACKAGING_AUDIT.md`；P0/P1 blocker 未关闭前不得标记可发布。
+- Phase 12.1 production packaging 审计见 `docs/PRODUCTION_PACKAGING_AUDIT.md`；sidecar/resource/AppLocalData blocker 已在 Phase 12.3 关闭，installer、签名、clean Windows 与许可证 blocker 留给 Phase 12.4/13。
 - AI Model Layer 当前只是长期架构路线；未选择模型、供应商或协议，未定义实施阶段，不得提前创建空 Adapter 或引入 SDK。
 - 未来 Cloud Model 必须经用户明确选择，只发送明确范围的脱敏数据；模型凭据和派生分析的持久化/来源边界需在实施前单独审计。
 - upstream 许可证限制非商业学习/研究用途；安装包分发和任何商业用途须先获得书面授权/法律确认。
-- Rust launcher 仍将 build machine `CARGO_MANIFEST_DIR`、产品 `.venv`、相邻 engine 和 `uv` 作为运行前提；Phase 12.2 仅产出独立原型，Phase 12.3 才接入 Tauri。
-- PyInstaller analysis 报告可选 `tzdata` hidden import 未找到；当前 Windows 本地 API executable smoke 全部通过，只在后续时区功能真实失败时补充。
-- upstream profile/result/resource 仍混用 engine cwd；后续必须分离 immutable resource root、writable profile root 和 result root。
+- release launcher 已移除 `CARGO_MANIFEST_DIR` 与 `.venv`/uv/sibling engine 运行依赖；debug Tauri 仍有意使用动态发现的产品 `.venv` 与 sibling engine。
+- PyInstaller 6.22.2 允许从现有 upstream venv pathex 收集依赖但警告 PyInstaller 7 将拒绝；Phase 12.4 若升级构建器，先建立单一专用 packaging environment，不在两个仓库 venv 间复制包。
+- production immutable engine resource、AppLocalData crawler work/profile 与 result root 已分离；为保持 upstream 不变，运行所需三个 JS 在 crawler 启动前复制到 writable work root。
 - 上游补丁无独立 Git，升级后必须按 `docs/UPSTREAM_PATCHES.md` 重新审计和重放，不得盲目覆盖。
 - 上游结果仍写入共享的 `data/xhs/<format>/`；Phase 8 以记录区间归属，若无关外部进程在同一任务窗口写同一文件，无法区分该外部增量。
 - Phase 7 历史文件未做猜测性回填；只有 Phase 8 后捕获到明确启动快照的任务进入索引。
@@ -640,9 +713,9 @@ Phase 12.3 — Tauri Resource + User Data Integration（尚未开始，需用户
 - Windows Job Object 尚未引入；如果打包验证发现浏览器子进程会在树发现前脱离，再在打包阶段处理。
 - Vite 生产构建当前有约 1.14 MB 单包警告；等真实页面或启动性能需要时再按路由拆包。
 - SQLite schema v4 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
-- Phase 11 数据目录切换只作用于后续任务/导出，配置数据库仍留在启动时 data root，历史任务不迁移；Phase 12 统一 Windows user-data 路径时必须制定一次性迁移/保留策略。
+- production 首次启动只幂等创建 AppLocalData，不覆盖/删除已有文件；source-tree 历史 data 不自动复制，Phase 12.4 installer 如需导入必须设计显式、可回滚且不覆盖的迁移。
 - 代理设置不保存凭据：manual 仅支持无用户名/密码的 HTTP(S) host:port，system 依赖浏览器/系统已有行为；只有明确需要代理认证时才选择并审计 Windows 安全存储。
-- Environment Doctor 在开发模式固定报告 `SIDECAR_PLACEHOLDER` warning；这不是故障，Phase 12.3 接入 Tauri 后才替换为真实 sidecar 检查。
+- Environment Doctor 在开发模式继续如实报告 `SIDECAR_PLACEHOLDER` warning；packaged executable 已验证报告 `PACKAGED`、`SIDECAR_READY`、`ENGINE_OK` 与 bundled runtime。
 - WebSocket 事件不重放；慢客户端收到 1013 后从 SQLite 任务详情恢复。
-- Phase 6 开发 launcher 仍依赖仓库 `.venv` Python 环境；Phase 12.3 才替换为已验证 sidecar 原型。
+- Phase 6 开发 launcher 仍依赖仓库 `.venv` Python 环境；production launcher 已替换为 resource-dir sidecar，debug/release 两种状态不得混报。
 - Backend 端口暂固定为 8765；占用时稳定报错，不接管或终止未知进程。

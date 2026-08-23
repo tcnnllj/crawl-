@@ -2,7 +2,7 @@
 
 > 状态：V1 设计基线
 >
-> 实现进度：Phase 12.2 Backend Sidecar Prototype COMPLETE；下一步 Phase 12.3 — Tauri Resource + User Data Integration（尚未开始）
+> 实现进度：Phase 12.3 Tauri Resource + User Data Integration COMPLETE；下一步仅为 Phase 12.4 — Installer Verification
 >
 > 更新日期：2026-08-23
 >
@@ -45,7 +45,7 @@ Desktop UI → localhost FastAPI → TaskService → CrawlerGateway
                                 Result Center + SQLite 任务区间索引
 ```
 
-Desktop 当前链路为 `Tauri Runtime → React Pages → TaskApiClient → HttpTaskApiClient → localhost FastAPI`。Tauri 生成仅限会话的随机令牌、启动并监控 Backend、等待服务身份/readiness，并在窗口关闭时请求 Uvicorn 正常退出；页面和组件仍只依赖 Task API 接口。浏览器开发和单元测试继续使用 Mock 实现。
+Desktop 当前链路为 `Tauri Runtime → bundled backend.exe → localhost FastAPI → CrawlerGateway → backend.exe crawler → embedded audited MediaCrawler runtime`。Tauri 生成仅限会话的随机令牌，通过 `externalBin` 与 `resource_dir` 定位 onedir sidecar/engine resources，通过 `app_local_data_dir` 定位用户数据，等待服务身份/readiness，并在窗口关闭时请求 Uvicorn 正常退出；开发构建仍保留仓库 Python/uv/sibling engine 路径，页面和组件仍只依赖 Task API 接口，浏览器开发和单元测试继续使用 Mock 实现。
 
 强制边界：
 
@@ -126,7 +126,19 @@ WS     /api/tasks/{id}/events
 
 ## 5. 持久化与文件布局
 
-任务元数据使用 SQLite。产品为每个任务建立独立元数据/日志目录：
+任务元数据使用 SQLite。生产构建以 Tauri `app_local_data_dir` 为唯一可写根（当前 Windows 实测为 `%LOCALAPPDATA%\com.mediacrawler.desktop\`），首次启动只执行幂等目录创建，不覆盖或删除已有文件：
+
+```text
+data/
+├── app.db
+├── tasks/
+├── exports/
+├── logs/
+├── browser_profiles/
+└── results/
+```
+
+产品为每个任务建立独立元数据/日志目录：
 
 ```text
 data/tasks/<task-id>/
@@ -139,7 +151,7 @@ data/tasks/<task-id>/
 
 SQLite 是任务列表的事实来源；`task.json` 用于导出和故障恢复。删除任务不得默认删除结果文件，文件删除需单独明确操作。
 
-MediaCrawler 的采集结果仍写入引擎自身 `data/<platform>/<format>/`，并继续作为记录事实来源。Phase 8 通过启动前/终止后快照把新增记录区间归属到任务；JSONL/JSON/CSV 保存 `start_record + record_count`，Excel 保存文件元数据。SQLite 是结果索引事实来源，任务目录只保存元数据、日志和用户显式生成的脱敏导出，不搬运或改写上游文件。
+开发模式下 MediaCrawler 的采集结果仍写入 sibling engine 的 `data/<platform>/<format>/`；生产模式通过上游既有 `--save_data_path` 写入 AppLocalData `data/results/<platform>/<format>/`，并继续作为记录事实来源。Phase 8 通过启动前/终止后快照把新增记录区间归属到任务；JSONL/JSON/CSV 保存 `start_record + record_count`，Excel 保存文件元数据。SQLite 是结果索引事实来源，任务目录只保存元数据、日志和用户显式生成的脱敏导出，不搬运或改写上游文件。
 
 标准库 SQLite schema v2 保留 `crawler_tasks`，并新增 `task_results`、`result_files`；v1 到 v2 使用 `PRAGMA user_version` 事务迁移。含 Cookie 的配置只在当前进程内存中保留明文；持久层仅保存脱敏值，因此这类排队任务重启后以 `MISSING_RUNTIME_SECRET` 失败。
 
@@ -152,6 +164,8 @@ MediaCrawler 的采集结果仍写入引擎自身 `data/<platform>/<format>/`，
 - 后端错误统一映射为 `AUTH_REQUIRED`、`AUTH_EXPIRED`、`NETWORK_ERROR`、`PLATFORM_LIMIT`、`BROWSER_ERROR`、`PROXY_ERROR`、`INVALID_INPUT`、`PROCESS_CRASH`、`OUTPUT_ERROR`、`UNKNOWN`。
 
 Phase 2 已实现 `asyncio.create_subprocess_exec` 运行时：stdout/stderr 并行独立消费，合并日志使用有界队列；停止时用 `psutil` 仅递归处理当前 crawler 的进程树，超时后强杀残留。开发环境由 `RuntimeResolver` 定位相邻引擎或 `MEDIACRAWLER_ENGINE_ROOT` 覆盖值，并使用 `uv` 启动。
+
+Phase 12.3 在同一 Resolver 增加明确 packaged mode：Backend 与 crawler 共用已构建的 `backend.exe`，crawler mode 只替换 transport prefix，原有 CLI 参数契约保持不变；只读 engine resource 包含许可证、平台运行所需 JS 和 upstream manifest，写入、profile、SQLite 与结果全部落到 AppLocalData。Environment Doctor 以真实 frozen executable、engine manifest、runtime resources 为依据报告 `PACKAGED` / `SIDECAR_READY`，开发模式仍如实报告 `DEVELOPMENT` / `SIDECAR_PLACEHOLDER`。
 
 Phase 4 的 HTTP 错误统一为 `{ "error": { "code": "...", "message": "..." } }`。任务响应是显式投影，不返回持久化配置、Cookie 或运行时凭据；日志从任务目录按尾部行数读取，并在 API 边界再次脱敏。
 
@@ -295,7 +309,7 @@ Phase 11 已完成并通过：SQLite schema v4 migration、认证 Settings/Diagn
 - XHS 与 Bilibili Task、Account Center 和 Result Center 可运行，关闭后 Desktop/backend/crawler/owned browser 无残留且端口释放；
 - 安装、升级、卸载及用户数据保留策略通过验证；bundle 不含开发绝对路径或未审计 upstream。
 
-Phase 12.1 只读审计已完成，结论与 blocker 见 `docs/PRODUCTION_PACKAGING_AUDIT.md`。Phase 12.2 已用 PyInstaller 6.22.2 onedir 构建 `dist/backend/backend.exe`，并通过 health、auth、WebSocket 和 shutdown 的 executable smoke；开发入口 `python -m backend.api` 与 API 契约未变。本阶段未修改 Tauri，未捆绑 engine，也未构建 installer。下一步仅为 Phase 12.3 — Tauri Resource + User Data Integration。
+Phase 12.1 只读审计和 Phase 12.2 sidecar prototype 已完成。Phase 12.3 已将 PyInstaller 6.22.2 onedir sidecar、embedded crawler runtime 与 engine resources 接入 Tauri `externalBin` / `resources`，将生产 SQLite/tasks/logs/exports/browser profiles/results 切到 `app_local_data_dir`，并保留 session token、readiness、graceful shutdown 和 PID ownership cleanup。无开发工具 PATH 的 portable release 已通过 Backend health、AppLocalData 初始化、窗口关闭、owned backend 清理和 8765 释放；独立 executable smoke 已通过 auth、WebSocket、任务落库、packaged diagnostics 和 shutdown。HTTP API、WebSocket、TaskService、PlatformAdapter、Result Center、Account Center 和 upstream 均未修改；本阶段没有生成 installer。下一步仅为 Phase 12.4 — Installer Verification。
 
 ## 12. Phase 13 — Release Gate
 
