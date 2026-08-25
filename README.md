@@ -1,8 +1,8 @@
 # MediaCrawler Desktop
 
-MediaCrawler 的本地桌面产品层。上游爬虫本体位于相邻的 `../MediaCrawler-main/`；它包含一个经明确批准、记录哈希的 Phase 7 最小兼容补丁，详见 [docs/UPSTREAM_PATCHES.md](docs/UPSTREAM_PATCHES.md)。产品代码仍只放在本仓库。
+Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform。当前已验证 Windows 安装版、小红书与哔哩哔哩采集闭环；上游爬虫本体位于相邻的 `../MediaCrawler-main/`，只包含经批准并记录哈希的 `XHS_BROWSER_001` 最小兼容补丁，详见 [docs/UPSTREAM_PATCHES.md](docs/UPSTREAM_PATCHES.md)。
 
-Phase 12.2 已完成 Backend sidecar 原型：现有 FastAPI 控制面可构建为 PyInstaller onedir `backend.exe`，API、localhost Bearer 认证、WebSocket 和 shutdown 契约保持不变。该原型尚未连接 Tauri，也未捆绑 MediaCrawler engine 或制作 installer。账号设计见 [docs/ACCOUNT_CENTER.md](docs/ACCOUNT_CENTER.md)，平台矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)，结果设计见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
+Phase 12.4 Installer Verification 已 PASS：NSIS current-user installer 在无 Python、uv、Node/npm、Rust/Cargo、Visual Studio Build Tools 或 Git 的 Windows Sandbox 中完成安装、首次启动、sidecar readiness、AppLocalData 与 Environment Doctor 验证；安装版真实 XHS 登录、任务、Result Center preview、JSONL export、脱敏与清理也已通过。下一步为 Phase AI-1 Model Adapter。账号设计见 [docs/ACCOUNT_CENTER.md](docs/ACCOUNT_CENTER.md)，平台矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)，结果设计见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
 
 ```powershell
 uv run pytest
@@ -15,15 +15,16 @@ $env:MEDIACRAWLER_API_TOKEN = "replace-with-a-random-local-token"
 uv run python -m backend.api
 ```
 
-Backend sidecar 原型构建与 smoke：
+Windows installer 构建与安装版 smoke：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\build_backend_sidecar.ps1
-$env:MEDIACRAWLER_SIDECAR_EXE = (Resolve-Path .\dist\backend\backend.exe).Path
-uv run --frozen pytest tests\test_backend_sidecar.py -q
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_tauri_installer.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke_tauri_installed.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke_installed_backend_functional.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke_tauri_uninstall.ps1
 ```
 
-`dist/backend/` 是可重建且已忽略的原型产物。启动 crawler 仍需通过 `MEDIACRAWLER_ENGINE_ROOT` 指向当前外部 engine；资源捆绑和用户数据目录由 Phase 12.3 处理。
+Installer 位于 `desktop/src-tauri/target/release/bundle/nsis/`。Release 通过 Tauri resources 使用 bundled audited engine，并把 SQLite、tasks、results、exports、logs 与 browser profiles 写入 AppLocalData；开发模式仍使用仓库环境。
 
 默认只监听 `127.0.0.1:8765`。除 `/api/health` 外，HTTP 请求使用 `Authorization: Bearer <token>`；WebSocket 认证见 [docs/API_CONTROL_PLANE.md](docs/API_CONTROL_PLANE.md)。
 

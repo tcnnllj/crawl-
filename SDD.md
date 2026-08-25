@@ -1,8 +1,8 @@
-# MediaCrawler Desktop — Local AI-powered Multi-platform Data Acquisition and Analysis Platform SDD
+# MediaCrawler Desktop — Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform SDD
 
-> 状态：V1 设计基线
+> 状态：产品设计基线
 >
-> 实现进度：Phase 12.4 Installer Verification BLOCKED；本机 NSIS 验证通过，但 clean Windows 与真实结果导出尚无证据，下一步仍只关闭 Phase 12.4 blocker
+> 实现进度：Phase 12.4 Installer Verification PASS；clean Windows 与安装版真实 Result Center 均已验证，下一步直接进入 Phase AI-1 Model Adapter
 >
 > 更新日期：2026-08-25
 >
@@ -18,11 +18,11 @@
 
 长期产品是一个本地优先、AI Agent 驱动的多平台数据采集与分析平台：用户提交自然语言需求，由 Agent 规划采集与报告任务，并通过受控工具复用现有 Task、采集和 Result Center 闭环。产品核心不绑定具体平台、爬虫引擎、模型或模型提供方。
 
-当前 V1 仍聚焦已经验证的本地数据采集闭环：将现有 MediaCrawler CLI 包装成本地可视化产品，使用户可以创建、停止和查看采集任务，而无需接触 Python、uv、Playwright 或 CLI 参数。
+当前已交付基线聚焦经过验证的本地数据采集闭环：将现有 MediaCrawler CLI 包装成本地可视化产品，使用户可以创建、停止和查看采集任务，而无需接触 Python、uv、Playwright 或 CLI 参数。
 
-首个完整闭环覆盖 Windows + 小红书；Phase 9 已以哔哩哔哩作为第二个真实平台验证多平台架构。V1 同一时间只运行一个采集进程。
+首个完整闭环覆盖 Windows + 小红书；Phase 9 已以哔哩哔哩作为第二个真实平台验证多平台架构。当前同一时间只运行一个采集进程。
 
-不在当前 V1 实现范围：AI Agent、模型调用、分析工作流、多任务并发、远程/SaaS 产品部署、定时任务、自动更新、验证码或风控绕过。Long Term AI Agent Architecture 本次只定义长期边界，不增加 API、界面、数据库、依赖或运行时行为。
+不在当前采集基线范围：多任务并发、远程/SaaS 产品部署、定时任务、自动更新、验证码或风控绕过。Phase 12.4 完成后继续既定 AI Agent 方向，不拆分 V1/V2；AI 能力按 AI-1 至 AI-4 在现有边界上递增实现。
 
 ## 2. 现状基线
 
@@ -198,8 +198,8 @@ Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册
 9. 建立平台能力注册表与适配边界，并以 Bilibili 真实闭环验证 Task、Scheduler、API、Desktop 和 Result Center 的平台无关性（已完成）。
 10. 建立本地 Account Center 与平台 session 管理（已完成）。
 11. 提供本地 Settings 与脱敏 Environment Doctor（已完成）。
-12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（12.1–12.3 已完成；12.4 本机 NSIS 验证通过，但 clean Windows 与真实结果导出阻塞，状态为 BLOCKED）。
-13. 在接近干净的 Windows 10/11 环境通过 Release Gate 后标记 V1 ready（未进入）。
+12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（12.1–12.4 已完成，Installer Verification PASS）。
+13. 直接进入既定 AI Agent 路线，从 Phase AI-1 Model Adapter 开始；不另拆 V1/V2，不把传统 Release Gate 作为当前下一阶段。
 
 Phase 8 已完成：任务增量归属、SQLite v2、格式适配、脱敏预览/导出、结果 API 与 Desktop Result Center 均通过自动化和真实 XHS Search + Comments 验收。
 
@@ -315,18 +315,21 @@ Phase 12.1 只读审计和 Phase 12.2 sidecar prototype 已完成。Phase 12.3 �
 
 ### Phase 12.4 — Installer Verification
 
-状态：**BLOCKED**（2026-08-23）。
+状态：**PASS**（2026-08-25）。
 
 - Installer：Tauri 官方 NSIS x64、`currentUser`、默认 `downloadBootstrapper`；没有 MSI。`0.1.0` setup 构建、两次静默安装、LocalAppData 安装位置、首次启动、桌面/开始菜单快捷方式、重新安装和两次卸载均通过；卸载默认保留 AppLocalData。
-- Environment：当前 Windows 11 企业版 x64 主机使用仅含 Windows 系统目录的 child `PATH` 启动安装版 Desktop/backend，health 通过，证明运行链未调用 Python、uv、Node、Rust 或 Cargo；但该主机实际安装了这些开发工具，且没有可调用的 Windows Sandbox、Hyper-V 或 VirtualBox，因此不构成 clean-machine 证据。
-- Functional smoke：安装资源中的 Backend 返回 XHS/Bilibili 真实 `unknown` 状态；两任务 FIFO queue、start、stop/cancel、Result list 与 Environment Doctor `PACKAGED` / `SIDECAR_READY` / `ENGINE_OK` 通过。fresh AppLocalData 没有已登录 profile 或真实 `result_files`，因此记录预览和 export 未运行，不以伪造结果替代。
+- Clean Windows：Windows Sandbox 提供 Windows 11 企业版 `10.0.26100` x64 全新实例；Python、uv、Node/npm、Rust/Cargo、Git、Visual Studio Build Tools 的命令与已安装产品匹配均为 0。同一 SHA256 `EB24D5363D1E0FA68653173CA8A5D8693807777C71C4FE3CE3191FC31916184D` installer 静默安装 exit 0，Desktop 首次启动、backend sidecar readiness、AppLocalData 初始化与 Environment Doctor `PACKAGED` / `SIDECAR_READY` / `ENGINE_OK` 通过。为排除旧完成标记复用，在删除 host-side `done.flag` 后又以第三个全新 Sandbox 独立复验并 PASS。
+- Real Result Center：安装版 XHS 应用专用 session 真实重新登录并验证为 `logged_in`；安装版创建真实 Search 任务 `task_5b5de0e3ce084503ad6ed1216d8e811a`，状态 `completed`、exit 0，Result Center 为 `available`、1 条 content 结果。API preview 返回 1 条，安装版 WebView 结果中心显示目标任务、可用状态、1 行 preview 与“原始记录（已脱敏）”详情抽屉。
+- Export：JSONL API export 与安装版 UI export 均成功，各为 1 条；文件位于 AppLocalData `data/tasks/<task-id>/exports/`。preview 与导出递归检查未发现未脱敏的 Cookie、Authorization、password、token、session 或 URL credential。
 - Security：安装树 2764 文件和构建 payload denylist 扫描均为 0；未发现 Cookie/profile、数据库、任务、结果、日志、测试结果或凭据文件。安装目录运行前后零变化；AppLocalData 在卸载前后文件数、字节数与整树 SHA256 一致。installer 未签名，只允许本机验证，不视为可公开分发产物。
-- Cleanup：正常关闭和功能 smoke 后 Desktop/backend/crawler/owned browser 均为 0，7 个无关浏览器 PID 保持存活，8765 释放；最终 installer 已卸载，用户数据保留。
+- Cleanup：安装版 UI 正常关闭 exit 0；Desktop/backend/crawler/owned browser 均为 0，8765 释放；独立 Edge 验证进程在应用关闭后仍存活，记录证据后仅关闭该验证器自行创建的 Edge 实例。
 - Git：`27dcedb build: add Windows NSIS installer verification`。
 
-Phase 12.4 只有在真实 clean Windows 10/11 x64 环境完成安装链，并以已登录/授权 session 取得真实结果、完成安装版 Result Center preview/export 后才能改为 PASS；此前不得进入 Phase 13。
+Phase 12.4 两个 blocker 均已关闭，验收为 PASS。未修改 `../MediaCrawler-main/`、`XHS_BROWSER_001`、PlatformAdapter、TaskService 或 Result Center 核心设计；本轮没有产品代码变更，因此未重跑产品测试。下一步直接进入 Phase AI-1 Model Adapter。
 
 ## 12. Phase 13 — Release Gate
+
+状态：**不作为当前下一阶段**。以下既有发布检查项仅在实际发布时复用；不再用传统 Release Gate 阻塞 AI 方向，也不据此拆分 V1/V2。本轮不进入该阶段。
 
 ### Goal
 
@@ -366,7 +369,7 @@ Phase 10–13 延续本地架构：`Windows Desktop → Local FastAPI → Local 
 
 AI Agent 是数据采集与分析任务的大脑，而不是单独的数据分析 API。最终用户只需提交自然语言需求，例如“分析最近三个月新能源汽车市场舆情”，Agent 负责理解需求、分解目标、选择平台、生成采集计划、调用受控采集工具、等待结果、分析数据并生成可追溯报告。
 
-当前 Phase 12.4 及 V1 行为不变；本章只调整长期设计。
+Phase 12.4 已 PASS；当前开始按本章既定边界进入 Phase AI-1，现有采集行为保持不变。
 
 ### Architecture
 
@@ -475,7 +478,7 @@ analysis_reports
 
 ### Non-goals
 
-- 当前阶段实现 AgentService、Agent Runtime、Tool Registry、Planner、模型调用、分析或报告功能；
+- 在 Phase AI-1 提前实现 AgentService、Agent Runtime、Tool Registry、Planner、分析或报告功能；
 - 本地模型权重管理、GPU 管理、模型训练、模型文件导入或模型部署；
 - 修改 `../MediaCrawler-main/`；
 - 改变 CrawlerGateway、PlatformAdapter、Result Center、TaskService 或 Scheduler 的现有契约；
@@ -492,12 +495,12 @@ analysis_reports
 
 ### Future Phases
 
-1. 先完成当前 Phase 12.4 blocker；本次不进入 Phase 13/14 实现。
-2. 后续经明确授权，以一个真实自然语言用例定义 Agent Task、Tool Registry 和 Model Adapter 的最小契约。
-3. 再接通 Task Planner / Multi Platform Orchestrator 与现有 TaskService，保持单任务事实来源和现有采集边界。
-4. 最后基于 Result Center 接入分析、Report Planner 与可追溯报告，并逐个平台完成真实验证后再扩展 Platform Registry。
+1. Phase AI-1 — Model Adapter：仅通过 API 支持 OpenAI Compatible API、Qwen API、Claude API、Gemini API 与 Custom Endpoint；不管理权重、不训练模型、不部署 GPU、不保存模型文件。
+2. Phase AI-2 — Tool Registry：只开放 `platform_search()`、`platform_detail()`、`platform_comments()`、`query_results()`、`analyze_dataset()`、`generate_report()`；禁止 AI 直接调用 crawler、修改数据库、执行 shell 或访问任意文件。
+3. Phase AI-3 — Agent Task：把自然语言需求转换为分析目标、平台选择、采集计划与参数，再调用现有 TaskService。
+4. Phase AI-4 — Report Generator：基于 Result Center 数据生成数据摘要、趋势分析、情绪分析、来源引用与报告文件。
 
-以上未来阶段未编号、未授权、未实现；不得提前增加依赖、数据库表、API、界面或占位代码。
+各阶段继续保持 TaskService、CrawlerGateway、PlatformAdapter 和 Result Center 不可被 AI 绕过。当前只进入 AI-1，不提前创建 AI-2 至 AI-4 的占位代码。
 
 ## 14. 设计变更规则
 
