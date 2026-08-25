@@ -4,9 +4,11 @@
 >
 > 实现进度：Phase 12.4 Installer Verification BLOCKED；本机 NSIS 验证通过，但 clean Windows 与真实结果导出尚无证据，下一步仍只关闭 Phase 12.4 blocker
 >
-> 更新日期：2026-08-23
+> 更新日期：2026-08-25
 >
-> 长期定位：Local AI-powered Multi-platform Data Acquisition and Analysis Platform。
+> 长期架构状态：Architecture Updated（2026-08-25）
+>
+> 长期定位：Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform。
 >
 > 产品边界：采集平台、采集引擎和 AI 模型都是可替换的 Adapter；Desktop 只通过本地 API 使用它们。
 
@@ -14,13 +16,13 @@
 
 ## 1. 产品定位与当前范围
 
-长期产品是一个本地优先、AI 驱动的多平台数据采集与分析平台：用户在统一 Task 流程中采集、归属、预览、导出数据，未来可选通过模型生成分析结果。产品核心不绑定具体平台、爬虫引擎、模型或模型提供方。
+长期产品是一个本地优先、AI Agent 驱动的多平台数据采集与分析平台：用户提交自然语言需求，由 Agent 规划采集与报告任务，并通过受控工具复用现有 Task、采集和 Result Center 闭环。产品核心不绑定具体平台、爬虫引擎、模型或模型提供方。
 
 当前 V1 仍聚焦已经验证的本地数据采集闭环：将现有 MediaCrawler CLI 包装成本地可视化产品，使用户可以创建、停止和查看采集任务，而无需接触 Python、uv、Playwright 或 CLI 参数。
 
 首个完整闭环覆盖 Windows + 小红书；Phase 9 已以哔哩哔哩作为第二个真实平台验证多平台架构。V1 同一时间只运行一个采集进程。
 
-不在当前 V1 实现范围：AI 模型调用、分析工作流、多任务并发、远程/SaaS 产品部署、定时任务、自动更新、验证码或风控绕过。AI Model Layer 本次只定义长期边界，不增加 API、界面、数据库、依赖或运行时行为。
+不在当前 V1 实现范围：AI Agent、模型调用、分析工作流、多任务并发、远程/SaaS 产品部署、定时任务、自动更新、验证码或风控绕过。Long Term AI Agent Architecture 本次只定义长期边界，不增加 API、界面、数据库、依赖或运行时行为。
 
 ## 2. 现状基线
 
@@ -53,7 +55,7 @@ Desktop 当前链路为 `Tauri Runtime → bundled backend.exe → localhost Fas
 - 除已批准并记录的最小兼容补丁外，不修改 `../MediaCrawler-main/`，平台采集 core 不感知 GUI；
 - CLI 参数只由后端构建；
 - TaskService 管业务状态，CrawlerGateway 只管命令和进程；
-- Task、Platform Adapter、Result Center 和 CrawlerGateway 是长期稳定的黑箱边界，AI 层不绕过它们直接调用平台或采集引擎；
+- TaskService、Scheduler、CrawlerGateway、PlatformAdapter 和 Result Center 是长期稳定的黑箱边界，AI Agent 不绕过它们直接调用平台、采集引擎或数据库；
 - 新平台只通过 `PlatformAdapter` 注册，不在 Task、API、Desktop 或 Result Center 增加平台分支；
 - 替换 MediaCrawler 或引入其他采集引擎时，必须在 `CrawlerGateway` 后通过 Crawler Engine Adapter 适配现有任务/进程契约，不将引擎特例泄漏到上层；
 - stdout 是日志来源，不是任务状态数据库；
@@ -348,7 +350,7 @@ Phase 12.4 只有在真实 clean Windows 10/11 x64 环境完成安装链，并�
 ### Non-goals
 
 - 新增产品大功能、完整自动更新系统或未授权的后续实现阶段；
-- 云服务、云数据库、远程 Backend、AI Model Layer 实现、团队账号或收费系统。
+- 云服务、云数据库、远程 Backend、AI Agent 实现、团队账号或收费系统。
 
 ### Acceptance Criteria
 
@@ -358,31 +360,144 @@ Phase 12.4 只有在真实 clean Windows 10/11 x64 环境完成安装链，并�
 
 Phase 10–13 延续本地架构：`Windows Desktop → Local FastAPI → Local SQLite → CrawlerGateway → MediaCrawler`。不需要云基础设施、服务器部署、云数据库或远程 Backend。
 
-## 13. 长期 AI Model Layer（仅设计）
+## 13. Long Term AI Agent Architecture（仅设计）
+
+### Goal
+
+AI Agent 是数据采集与分析任务的大脑，而不是单独的数据分析 API。最终用户只需提交自然语言需求，例如“分析最近三个月新能源汽车市场舆情”，Agent 负责理解需求、分解目标、选择平台、生成采集计划、调用受控采集工具、等待结果、分析数据并生成可追溯报告。
+
+当前 Phase 12.4 及 V1 行为不变；本章只调整长期设计。
+
+### Architecture
 
 ```text
-Result Center / future analysis workflow
-                  ↓
-          Model API Gateway
-                  ↓
-             Model Adapter
-          ↙       ↓       ↘
- Cloud Model   Local Model   Custom API
+User Request
+     ↓
+AI Agent Gateway (AgentService)
+     ├───────────────┐
+     ↓               ↓
+Task Planner     Report Planner
+     ↓               │
+Multi Platform       │
+Orchestrator          │
+     ↓               │
+TaskService → Scheduler
+     ↓
+CrawlerGateway
+     ↓
+PlatformAdapter / Platform Registry
+     ├── XHS
+     ├── Bilibili
+     ├── Douyin
+     ├── Kuaishou
+     ├── Weibo
+     ├── Tieba
+     └── Zhihu
+     ↓
+Result Center ────────┘
+     ↓
+AI Analysis / Report Generator
 ```
 
-`Model API Gateway` 是应用层调用模型的唯一入口，未来负责统一请求/响应、能力发现、路由、超时、取消、流式事件、用量与错误映射。上层不接触供应商 SDK、URL 或私有协议。
+未来权威任务调用链为 `User → AgentService → Task Planner → TaskService → CrawlerGateway → PlatformAdapter`。Multi Platform Orchestrator 负责把跨平台计划协调为对 TaskService 的调用，不替代或绕过该链路。Agent 层只编排现有能力；`TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapter` 与 `Result Center` 的职责和现有契约保持不变。
 
-`ModelAdapter` 只负责把统一模型契约翻译为具体后端协议。最小概念接口为 `capabilities`、`invoke`、可选 `stream` 和 `health`；实现时再根据真实用例固化数据结构，本阶段不创建接口代码。
+### Components
 
-后端类型不是模型品牌，而是运行边界：
+#### AI Agent Gateway / AgentService
 
-- Cloud Model：由 Adapter 调用用户显式配置的外部模型服务；
-- Local Model：由 Adapter 调用本机模型运行时或本地 API；
-- Custom API：由 Adapter 适配用户自定义协议，不假设其兼容任何特定供应商。
+接收用户自然语言需求，创建 Agent Task，协调 Agent Runtime、Task Planner 与 Report Planner，并向用户提供统一的任务状态。它不直接执行采集、查询数据库或生成 shell 命令。
 
-数据默认保持本地；未来使用 Cloud Model 时，只能在用户明确选择后发送明确范围的脱敏输入。模型凭据不得进入 Task、Result Center 原始数据、普通日志或导出；模型输出是带来源的派生数据，不覆盖采集原始结果。
+#### Model Adapter
 
-该路线位于当前 V1 Release Gate 之后，未编号、未授权、未实现。后续必须先以真实分析用例定义最小契约，再由用户明确启动实施阶段。
+Model Adapter 是 Agent Runtime 连接外部模型服务的唯一边界，统一模型调用、超时、取消、流式响应、能力与错误映射。长期支持目标：
+
+- OpenAI Compatible API；
+- Qwen API；
+- Claude API；
+- Gemini API；
+- Custom Endpoint。
+
+本产品不部署或管理模型运行时；Custom Endpoint 只表示用户配置的兼容服务端点，不扩大本产品的本地运行职责。
+
+#### Agent Runtime
+
+模型负责 reasoning、planning 和 tool calling。Agent Runtime 维护受限的推理/工具调用循环，但不持有操作系统、crawler、数据库或 shell 能力；所有业务动作必须经过 Tool Registry。
+
+#### Tool Registry
+
+Agent 只能调用以下受控工具：
+
+```text
+platform_search()
+platform_detail()
+platform_comments()
+query_results()
+analyze_dataset()
+generate_report()
+```
+
+`platform_*` 工具把已校验的计划交给 Multi Platform Orchestrator，并继续通过 `TaskService → CrawlerGateway → PlatformAdapter` 执行；`query_results()` 只通过 Result Center 查询任务归属的数据；分析和报告工具只处理明确选择、带来源的数据集。Tool Registry 不向模型暴露 crawler 对象、数据库连接、文件系统或进程执行能力。
+
+#### Task Planner / Multi Platform Orchestrator
+
+Task Planner 将用户目标拆成平台、时间范围、采集类型、关键词/内容目标、数量边界与依赖关系明确的计划。Multi Platform Orchestrator 把计划步骤转换为现有 TaskService 可接受的任务，并复用 Scheduler 的状态、FIFO、停止与恢复语义，不建立第二套任务系统。
+
+#### Report Planner / AI Analysis / Report Generator
+
+Report Planner 根据用户目标和 Result Center 中实际可用的数据定义分析问题、证据范围与报告结构。分析与报告产物是带来源的派生数据，不覆盖采集原始结果；缺失平台、失败任务或数据不足必须在报告中显式呈现。
+
+#### Database Reservations
+
+只预留以下未来表，不在本阶段创建 schema 或 migration：
+
+```text
+agent_tasks
+- id
+- user_prompt
+- generated_plan
+- status
+- created_at
+
+analysis_reports
+- id
+- agent_task_id
+- model
+- content
+- sources
+- created_at
+```
+
+`analysis_reports.agent_task_id` 关联 Agent Task；`sources` 保存报告所依据的 Result Center 数据来源。具体类型、索引、状态机和迁移只在获批实施阶段根据真实用例确定。
+
+#### Platform Registry
+
+长期目标平台为 XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieba、Zhihu。当前只有 XHS 与 Bilibili 已完成真实验证；Douyin、Kuaishou、Weibo、Tieba、Zhihu 仅进入规划，不注册为当前产品已支持平台，也不实现 Adapter、界面或采集链路。
+
+### Non-goals
+
+- 当前阶段实现 AgentService、Agent Runtime、Tool Registry、Planner、模型调用、分析或报告功能；
+- 本地模型权重管理、GPU 管理、模型训练、模型文件导入或模型部署；
+- 修改 `../MediaCrawler-main/`；
+- 改变 CrawlerGateway、PlatformAdapter、Result Center、TaskService 或 Scheduler 的现有契约；
+- 为五个未验证平台提前创建 Adapter、分支或空实现；
+- 进入 Phase 13/14 实现。
+
+### Security Boundary
+
+- AI 只能通过 Tool Registry 的六个 allowlisted 工具执行业务动作，不能直接调用 crawler、修改数据库、执行 shell 或访问任意文件；
+- Tool Registry 在调用既有服务前负责输入 schema、平台能力、数量/时间范围、任务归属与权限校验；
+- 外部模型只接收完成当前明确任务所需的最小、脱敏数据；Cookie、Bearer token、session credential、代理凭据、browser profile 和原始敏感 URL 不得发送给模型；
+- Model Adapter 管理模型端点与凭据边界，凭据不得进入 Agent Task、分析报告、普通日志或导出；
+- 每次工具调用、计划版本、结果来源和模型标识必须可追溯；模型输出不作为原始数据事实来源，也不能绕过 Result Center 写回采集数据。
+
+### Future Phases
+
+1. 先完成当前 Phase 12.4 blocker；本次不进入 Phase 13/14 实现。
+2. 后续经明确授权，以一个真实自然语言用例定义 Agent Task、Tool Registry 和 Model Adapter 的最小契约。
+3. 再接通 Task Planner / Multi Platform Orchestrator 与现有 TaskService，保持单任务事实来源和现有采集边界。
+4. 最后基于 Result Center 接入分析、Report Planner 与可追溯报告，并逐个平台完成真实验证后再扩展 Platform Registry。
+
+以上未来阶段未编号、未授权、未实现；不得提前增加依赖、数据库表、API、界面或占位代码。
 
 ## 14. 设计变更规则
 

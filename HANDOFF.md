@@ -2,7 +2,7 @@
 
 > 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 当前是 upstream + 已批准 `XHS_BROWSER_001` 最小补丁；后续不得无明确理由继续修改。
 >
-> 最后更新：2026-08-23
+> 最后更新：2026-08-25
 
 ## 新对话快速接手
 
@@ -23,10 +23,12 @@ PHASE_10_STARTED: YES — COMPLETE
 PHASE_11_STARTED: YES — COMPLETE
 ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype COMPLETE → Phase 12.3 Resource/Data COMPLETE → Phase 12.4 Installer local PASS / clean-machine BLOCKED → Phase 13 NOT_STARTED
 NO_CLOUD_DEPLOYMENT_REQUIRED: YES
-LONG_TERM_POSITIONING: Local AI-powered Multi-platform Data Acquisition and Analysis Platform
-AI_MODEL_LAYER: DESIGN ONLY — NOT IMPLEMENTED OR PHASED
-MODEL_BACKENDS: Cloud Model, Local Model, Custom API via Model Adapter
-PLATFORMS: xhs, bili
+LONG_TERM_POSITIONING: Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform
+ARCHITECTURE_STATUS: Architecture Updated
+AI_AGENT_ARCHITECTURE: DESIGN ONLY — NOT IMPLEMENTED OR PHASED
+MODEL_ADAPTER_TARGETS: OpenAI Compatible API, Qwen API, Claude API, Gemini API, Custom Endpoint
+PLATFORM_TARGETS: xhs, bili, douyin, ks, weibo, tieba, zhihu
+REAL_VERIFIED_PLATFORMS: xhs, bili
 REAL_VERIFIED: Phase 12.4 NSIS build/install/reinstall/first-launch/shortcuts/uninstall/data retention; installed health/FIFO start-stop/Doctor/cleanup; clean Windows and installed real export NOT_VERIFIED
 CAPABILITY_REGISTRY: backend/platforms.py; authenticated GET /api/platforms
 RESULT_NORMALIZATION: adapter-owned dataset aliases, directories and normalized fields
@@ -38,7 +40,7 @@ UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新
 1. 完整读取本文件和 `SDD.md`；结果实现细节再读 `docs/RESULT_CENTER.md`；
 2. 执行 `git status`、`git branch --show-current`、`git log -5 --oneline`，保护已有修改；
 3. 不重做 Phase 0–12.3 或 Phase 12.4 已通过的本机 installer 项，不把上游运行输出误判为产品源码；
-4. Phase 12.4 当前因 clean Windows 与真实 Result/export 缺证据而 BLOCKED；只关闭这两个 blocker，不提前创建 updater 或进入 Phase 13；
+4. Phase 12.4 当前因 clean Windows 与真实 Result/export 缺证据而 BLOCKED；只关闭这两个 blocker，不提前实现 AI Agent、updater 或进入 Phase 13；
 5. 合适的阶段节点更新本文件；每次交付前运行与改动匹配的测试，并记录真实结果；
 6. 不在代码、文档、日志或回复中暴露 Cookie、token、真实采集内容或浏览器 Profile 数据。
 
@@ -46,7 +48,7 @@ Phase 12.4 当前基线：Python `73 passed`；Desktop `23 passed` + production 
 
 ## 当前目标
 
-长期定位为 Local AI-powered Multi-platform Data Acquisition and Analysis Platform。当前 V1 仍只交付 Windows 本地数据采集产品，并保持现有 `Task`、`PlatformAdapter`、`Result Center`、`CrawlerGateway` 黑箱边界。已实现调用链仍是 `GUI → FastAPI → TaskService → CrawlerGateway → MediaCrawler`；AI Model Layer 只有设计，尚无代码或运行时链路。
+长期定位为 Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform。AI Agent 的长期角色是数据采集与分析任务的大脑，通过受控工具规划采集、等待结果并生成报告。当前 V1 仍只交付 Windows 本地数据采集产品，并保持现有 `TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapter`、`Result Center` 黑箱边界。已实现调用链仍是 `GUI → FastAPI → TaskService → CrawlerGateway → MediaCrawler`；AI Agent Architecture 只有设计，尚无代码或运行时链路。
 
 ## 当前真实状态
 
@@ -63,7 +65,7 @@ Phase 12.4 当前基线：Python `73 passed`；Desktop `23 passed` + production 
 - Phase 9 已实现 `PlatformDefinition`、`PlatformAdapter`、平台注册表、认证 `GET /api/platforms`、按能力动态表单、通用 runtime/error mapper 及平台结果归一化；
 - Phase 10 已实现 `AccountStatus`、`PlatformSession`、`AccountService`、SQLite v3、认证 account API、真实 Accounts 页面和安全 managed profile 清理；
 - Phase 11 已实现 `SettingsService`、SQLite v4、认证 settings/diagnostics API、General/Browser/Data/Proxy/Advanced 页面、Environment Doctor 与 allowlisted report；
-- 长期 AI Model Layer 已在 SDD 定义 `Model API Gateway → Model Adapter → Cloud Model | Local Model | Custom API`，但当前没有 AI API、Adapter 代码、模型依赖、数据表或 UI；
+- Long Term AI Agent Architecture 已在 SDD 定义 AgentService、Planner、受控 Tool Registry、Multi Platform Orchestrator、Model Adapter 和报告链路，但当前没有 AI API、Adapter 代码、模型依赖、数据表或 UI；
 - 上游 `XHS_BROWSER_001` 最小补丁增加 browser mode CLI override、owned/unowned CDP cleanup 和 XHS Search count slicing；默认兼容行为保持不变，未新增依赖；
 - 产品接口：平台能力、账号 session、任务控制/事件、`/api/results`、任务结果/记录/导出/打开目录，以及宿主专用的认证 `shutdown`；
 - 上游本体自带的 `/api/crawler/*` 仅是只读参考，不属于产品调用链；
@@ -77,8 +79,9 @@ Phase 12.4 当前基线：Python `73 passed`；Desktop `23 passed` + production 
 - 同时只运行一个采集进程；
 - UI 不接触 CLI 参数；平台 core 仅允许已批准并记录的最小兼容补丁；
 - 新平台必须通过 `PlatformAdapter` 扩展；替换爬虫引擎必须在 `CrawlerGateway` 后通过 Crawler Engine Adapter 完成；
-- AI 调用未来必须经过 `Model API Gateway` 和 `Model Adapter`，不绑定具体模型或供应商；
-- 支持边界定义为 Cloud Model、Local Model 和 Custom API；当前全部仅为设计；
+- Agent Runtime 的模型调用未来必须经过 `Model Adapter`，支持 OpenAI Compatible API、Qwen API、Claude API、Gemini API 与 Custom Endpoint；
+- AI 业务动作未来必须经过 Tool Registry，不能直接调用 crawler、修改数据库或执行 shell；
+- 不管理本地模型权重、GPU、模型训练、模型文件导入或模型部署；当前全部仅为设计；
 - 相同请求生成确定的参数数组；
 - SQLite v4 保存任务、结果索引、非敏感账号状态与非敏感应用设置，每个任务使用独立结果目录；
 - 不可靠的进度只显示计数，不显示伪百分比；
@@ -90,7 +93,7 @@ Phase 12.4 当前基线：Python `73 passed`；Desktop `23 passed` + production 
 
 ## 下一步（只做这一项）
 
-继续 Phase 12.4 — Installer Verification：在真实 clean Windows 10/11 x64 环境复验 setup/首次启动，并使用已登录或明确授权的本地 session 生成真实结果，完成安装版 Result Center preview/export。两项证据齐全前保持 BLOCKED；不实现 updater、AI Model Layer，也不进入 Phase 13。
+继续 Phase 12.4 — Installer Verification：在真实 clean Windows 10/11 x64 环境复验 setup/首次启动，并使用已登录或明确授权的本地 session 生成真实结果，完成安装版 Result Center preview/export。两项证据齐全前保持 BLOCKED；不实现 updater、AI Agent，也不进入 Phase 13。
 
 ## 已批准路线
 
@@ -98,9 +101,78 @@ Phase 12.4 当前基线：Python `73 passed`；Desktop `23 passed` + production 
 - Phase 11 — Settings / Diagnostics：General、Browser、Data、Proxy、Advanced 本地设置和脱敏 Environment Doctor。
 - Phase 12 — Production Packaging：self-contained Backend sidecar、审计后的 MediaCrawler runtime、Tauri Windows installer 和用户数据目录迁移。
 - Phase 13 — Release Gate：在接近干净的 Windows 10/11 x64 环境验证安装、双平台功能、登录、恢复、进程、安全和数据后，才可标记 V1 ready。
-- Long-term Model Layer（仅设计）：Result Center / analysis workflow 通过 Model API Gateway 调用 Model Adapter；具体实施阶段尚未编号，需用户另行明确授权。
+- Long Term AI Agent Architecture（仅设计）：自然语言请求经 AgentService、Planner、Tool Registry 和现有 Task/Result 边界完成采集、分析与报告；具体实施阶段尚未编号，需用户另行明确授权。
 
-当前阶段继续使用 `Windows Desktop → Local FastAPI → Local SQLite → CrawlerGateway → MediaCrawler`；No cloud deployment required，不部署产品服务器、云数据库或远程 Backend。未来 Cloud Model 仅表示用户选择的出站模型 API，不改变本地产品架构。Phase 13 后 V1 complete；未编号 Model Layer 路线不得未经授权自行实现。
+当前阶段继续使用 `Windows Desktop → Local FastAPI → Local SQLite → CrawlerGateway → MediaCrawler`；No cloud deployment required，不部署产品服务器、云数据库或远程 Backend。未来外部模型只通过用户配置的 Model Adapter 访问，不改变本地产品架构。Phase 13 后 V1 complete；未编号 AI Agent 路线不得未经授权自行实现。
+
+## Long Term AI Agent Architecture（仅设计）
+
+### Goal
+
+用户提交自然语言需求后，AI Agent 负责理解需求、分解分析目标、选择平台、生成采集计划、调用受控采集工具、等待结果、分析数据并生成带来源的报告。它替代旧的“AI = 数据分析 API”定位，但不改变当前 V1 或 Phase 12.4 行为。
+
+### Architecture
+
+```text
+User Request
+     ↓
+AI Agent Gateway (AgentService)
+     ├───────────────┐
+     ↓               ↓
+Task Planner     Report Planner
+     ↓               │
+Multi Platform       │
+Orchestrator          │
+     ↓               │
+TaskService → Scheduler
+     ↓
+CrawlerGateway → PlatformAdapter / Platform Registry
+     ↓
+Result Center ────────┘
+     ↓
+AI Analysis / Report Generator
+```
+
+未来权威任务调用链是 `User → AgentService → Task Planner → TaskService → CrawlerGateway → PlatformAdapter`。Multi Platform Orchestrator 只把跨平台计划协调为对 TaskService 的调用；现有 TaskService、Scheduler、CrawlerGateway、PlatformAdapter 和 Result Center 均保留。
+
+### Components
+
+- Model Adapter：连接 OpenAI Compatible API、Qwen API、Claude API、Gemini API 或 Custom Endpoint；不负责模型部署；
+- Agent Runtime：让模型执行 reasoning、planning 和 tool calling，但不授予操作系统能力；
+- Tool Registry：唯一允许的工具为 `platform_search()`、`platform_detail()`、`platform_comments()`、`query_results()`、`analyze_dataset()`、`generate_report()`；
+- Task Planner / Multi Platform Orchestrator：把计划转换为现有 TaskService 任务，不建立第二套任务系统；
+- Report Planner / AI Analysis / Report Generator：只使用 Result Center 中明确归属的数据，生成带来源的派生报告；
+- Platform Registry：长期目标为 XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieba、Zhihu；当前只有 XHS、Bilibili 已验证，其余只规划。
+
+数据库只预留设计，不创建 schema 或 migration：
+
+```text
+agent_tasks: id, user_prompt, generated_plan, status, created_at
+analysis_reports: id, agent_task_id, model, content, sources, created_at
+```
+
+### Non-goals
+
+- 当前实现 AgentService、Agent Runtime、Tool Registry、Planner、模型调用、分析、报告或五个新平台；
+- 本地模型权重管理、GPU 管理、模型训练、模型文件导入或模型部署；
+- 修改 `../MediaCrawler-main/` 或改变 CrawlerGateway、PlatformAdapter、Result Center；
+- 进入 Phase 13/14 实现。
+
+### Security Boundary
+
+AI 只能通过六个 allowlisted 工具行动，不能直接调用 crawler、修改数据库、执行 shell 或访问任意文件。Tool Registry 负责输入、平台能力、范围和任务归属校验；外部模型只接收完成明确任务所需的最小脱敏数据。模型凭据、Cookie、token、session credential、proxy credential 与 browser profile 不得进入 Agent Task、报告、普通日志或导出；计划、工具调用、模型与来源必须可追溯。
+
+### Future Phases
+
+先完成 Phase 12.4。后续只有经明确授权，才依次定义一个真实用例下的 Agent Task / Tool Registry / Model Adapter 最小契约，接通 Planner 与现有 TaskService，再基于 Result Center 实现分析和报告；五个规划平台必须逐一完成真实验证后才可加入当前支持范围。
+
+```text
+STATUS:
+Architecture Updated
+
+NEXT:
+Phase 12.4 completion / later AI Agent implementation
+```
 
 ## 关键文件
 
@@ -775,8 +847,8 @@ NEXT:
 ## 未决事项
 
 - Phase 12.1 production packaging 审计见 `docs/PRODUCTION_PACKAGING_AUDIT.md`；sidecar/resource/AppLocalData blocker 已在 Phase 12.3 关闭，NSIS 本机 installer 验证已完成；clean Windows、真实安装版 Result/export、签名与许可证仍阻塞 Phase 12.4/正式分发。
-- AI Model Layer 当前只是长期架构路线；未选择模型、供应商或协议，未定义实施阶段，不得提前创建空 Adapter 或引入 SDK。
-- 未来 Cloud Model 必须经用户明确选择，只发送明确范围的脱敏数据；模型凭据和派生分析的持久化/来源边界需在实施前单独审计。
+- AI Agent Architecture 当前只是长期架构路线；未选择模型、供应商或协议，未定义实施阶段，不得提前创建空 Agent、Tool、Planner、Adapter 或引入 SDK。
+- 未来外部模型必须经用户明确选择，只通过 Model Adapter 发送明确范围的脱敏数据；模型凭据和派生分析的持久化/来源边界需在实施前单独审计。
 - upstream 许可证限制非商业学习/研究用途；安装包分发和任何商业用途须先获得书面授权/法律确认。
 - release launcher 已移除 `CARGO_MANIFEST_DIR` 与 `.venv`/uv/sibling engine 运行依赖；debug Tauri 仍有意使用动态发现的产品 `.venv` 与 sibling engine。
 - PyInstaller 6.22.2 允许从现有 upstream venv pathex 收集依赖但警告 PyInstaller 7 将拒绝；Phase 12.4 若升级构建器，先建立单一专用 packaging environment，不在两个仓库 venv 间复制包。
