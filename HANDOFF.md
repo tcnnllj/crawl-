@@ -9,6 +9,11 @@
 ```text
 WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
+RELEASE_VERSION: 1.0.0
+RELEASE_ARTIFACT: MediaCrawler Desktop_1.0.0_x64-setup.exe (130788015 bytes)
+RELEASE_SHA256: 412A14A6AB5DCD326EF64F808E2F9BFBF80A8ED11EDC81C0C13723DF61E1720A
+RELEASE_SIGNATURE: NotSigned
+RELEASE_REPOSITORY: https://github.com/tcnnllj/crawl-
 PHASE_8_PRODUCT_COMMIT: b7a7f32 feat: add task result center
 PHASE_9_PRODUCT_COMMIT: 047fb52 feat: add multi-platform crawler support
 PHASE_10_PRODUCT_COMMIT: afde3ab feat: add platform account center

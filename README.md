@@ -1,5 +1,7 @@
 # MediaCrawler Desktop
 
+当前发布版本：**V1.0.0**。源码仓库：[tcnnllj/crawl-](https://github.com/tcnnllj/crawl-)。
+
 Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform。当前已验证 Windows 安装版，以及小红书、哔哩哔哩、抖音、快手、微博、百度贴吧、知乎七平台真实采集闭环；上游爬虫本体位于相邻的 `../MediaCrawler-main/`，只包含经批准并记录哈希的最小兼容补丁，详见 [docs/UPSTREAM_PATCHES.md](docs/UPSTREAM_PATCHES.md)。
 
 Phase 12.4 Installer Verification 已 PASS：NSIS current-user installer 在无开发工具链的 Windows Sandbox 中完成安装、首次启动、sidecar readiness、AppLocalData 与 Environment Doctor 验证，安装版真实 XHS Result Center 也已通过。Phase 13 Multi Platform Completion 进一步完成七平台统一 Registry/Adapter、真实 Search、session 复用、Result Center preview、JSONL export、脱敏与清理。下一步为 Phase AI-1 Model Adapter；当前没有实现 AI。账号设计见 [docs/ACCOUNT_CENTER.md](docs/ACCOUNT_CENTER.md)，平台矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)，结果设计见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
