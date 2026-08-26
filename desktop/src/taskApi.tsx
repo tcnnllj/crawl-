@@ -1,0 +1,43 @@
+import { createContext, type ReactNode, useContext } from "react";
+import type { AppSettings, CreateTaskRequest, Diagnostics, DiagnosticsReport, HealthResponse, PlatformDefinition, PlatformSession, ResultExport, ResultRecordPage, SettingsUpdate, Task, TaskEvent, TaskLog, TaskResult } from "./task";
+
+export type Unsubscribe = () => void;
+
+export interface TaskApiClient {
+  health(): Promise<HealthResponse>;
+  listPlatforms(): Promise<PlatformDefinition[]>;
+  getSettings(): Promise<AppSettings>;
+  updateSettings(settings: SettingsUpdate): Promise<AppSettings>;
+  getDiagnostics(): Promise<Diagnostics>;
+  createDiagnosticsReport(): Promise<DiagnosticsReport>;
+  listAccounts(): Promise<PlatformSession[]>;
+  getAccount(platform: string): Promise<PlatformSession>;
+  verifyAccount(platform: string): Promise<PlatformSession>;
+  loginAccount(platform: string): Promise<PlatformSession>;
+  reloginAccount(platform: string): Promise<PlatformSession>;
+  logoutAccount(platform: string): Promise<PlatformSession>;
+  createTask(request: CreateTaskRequest): Promise<Task>;
+  listTasks(): Promise<Task[]>;
+  getTask(id: string): Promise<Task>;
+  startTask(id: string): Promise<Task>;
+  stopTask(id: string): Promise<Task>;
+  getLogs(id: string, limit?: number): Promise<TaskLog[]>;
+  listResults(): Promise<TaskResult[]>;
+  getTaskResult(id: string): Promise<TaskResult>;
+  getResultRecords(taskId: string, datasetId: string, offset?: number, limit?: number, query?: string): Promise<ResultRecordPage>;
+  exportResult(taskId: string, datasetId: string, format: "json" | "jsonl" | "csv"): Promise<ResultExport>;
+  openResultFolder(taskId: string): Promise<{ path: string }>;
+  subscribeTask(id: string, handler: (event: TaskEvent) => void): Unsubscribe;
+}
+
+const TaskApiContext = createContext<TaskApiClient | null>(null);
+
+export function TaskApiProvider({ client, children }: { client: TaskApiClient; children: ReactNode }) {
+  return <TaskApiContext.Provider value={client}>{children}</TaskApiContext.Provider>;
+}
+
+export function useTaskApi(): TaskApiClient {
+  const client = useContext(TaskApiContext);
+  if (!client) throw new Error("TaskApiProvider is missing");
+  return client;
+}

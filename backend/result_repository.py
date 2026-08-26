@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import sqlite3
+import threading
+from datetime import datetime
+from pathlib import Path
+
+from .result import ResultFile, ResultNotFoundError, ResultStatus, TaskResult
+
+
+class SQLiteResultRepository:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self._lock = threading.Lock()
+
+    def _connect(self):
+        connection = sqlite3.connect(self.path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
+    def save(self, result: TaskResult) -> None:
+        with self._lock, self._connect() as connection:
+            connection.execute("DELETE FROM result_files WHERE task_id=?", (result.task_id,))
+            connection.execute(
+                """INSERT INTO task_results
+                   (id, task_id, platform, crawler_type, task_status, status, discovered_at, error_message)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(task_id) DO UPDATE SET
+                     id=excluded.id, platform=excluded.platform, crawler_type=excluded.crawler_type,
+                     task_status=excluded.task_status, status=excluded.status,
+                     discovered_at=excluded.discovered_at, error_message=excluded.error_message""",
+                (
+                    result.id,
+                    result.task_id,
+                    result.platform,
+                    result.crawler_type,
+                    result.task_status,
+                    result.status.value,
+                    result.discovered_at.isoformat(),
+                    result.error_message,
+                ),
+            )
+            connection.executemany(
+                """INSERT INTO result_files
+                   (id, result_id, task_id, dataset_type, format, path, size, modified_at,
+                    start_record, record_count, parse_errors)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                [
+                    (
+                        file.id,
+                        result.id,
+                        result.task_id,
+                        file.dataset_type,
+                        file.format,
+                        str(file.path),
+                        file.size,
+                        file.modified_at.isoformat(),
+                        file.start_record,
+                        file.record_count,
+                        file.parse_errors,
+                    )
+                    for file in result.files
+                ],
+            )
+
+    def _files(self, connection, task_id: str) -> list[ResultFile]:
+        return [
+            ResultFile(
+                row["id"], row["result_id"], row["task_id"], row["dataset_type"], row["format"],
+                Path(row["path"]), row["size"], datetime.fromisoformat(row["modified_at"]),
+                row["start_record"], row["record_count"], row["parse_errors"],
+            )
+            for row in connection.execute(
+                "SELECT * FROM result_files WHERE task_id=? ORDER BY dataset_type, path", (task_id,)
+            ).fetchall()
+        ]
+
+    def _result(self, connection, row: sqlite3.Row) -> TaskResult:
+        return TaskResult(
+            row["id"], row["task_id"], row["platform"], row["crawler_type"], row["task_status"],
+            ResultStatus(row["status"]), datetime.fromisoformat(row["discovered_at"]),
+            row["error_message"], self._files(connection, row["task_id"]),
+        )
+
+    def get_for_task(self, task_id: str) -> TaskResult:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM task_results WHERE task_id=?", (task_id,)).fetchone()
+            if not row:
+                raise ResultNotFoundError(task_id)
+            return self._result(connection, row)
+
+    def list_all(self) -> list[TaskResult]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM task_results ORDER BY discovered_at DESC, rowid DESC").fetchall()
+            return [self._result(connection, row) for row in rows]
+
+    def get_file(self, task_id: str, dataset_id: str) -> ResultFile:
+        result = self.get_for_task(task_id)
+        for file in result.files:
+            if file.id == dataset_id:
+                return file
+        raise ResultNotFoundError(dataset_id)
+
+    def mark_missing(self, task_id: str) -> None:
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                "UPDATE task_results SET status=? WHERE task_id=?", (ResultStatus.MISSING.value, task_id)
+            )
