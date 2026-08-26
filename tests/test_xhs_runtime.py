@@ -46,3 +46,19 @@ def test_bilibili_runtime_events_and_output_evidence():
     assert adapter.map_failure(parser, 0) is None
     assert adapter.map_failure(parser_with("bili", "Login bilibili failed by qrcode login method"), 0).code == "AUTH_REQUIRED"
     assert adapter.map_failure(parser_with("bili"), 0).code == "OUTPUT_ERROR"
+
+
+def test_new_platform_runtime_markers_are_registry_owned():
+    cases = {
+        "dy": ("[DouYinLogin.begin] login finished then check login state", "[store.douyin.update_douyin_aweme] douyin aweme id:1"),
+        "ks": ("[KuaishouLogin.login_by_qrcode] waiting for scan code login", "[store.kuaishou.update_kuaishou_video] Kuaishou video id:1"),
+        "wb": ("[WeiboLogin.login_by_qrcode] Waiting for scan code login", "[store.weibo.update_weibo_note] weibo note id:1"),
+        "tieba": ("[BaiduTieBaLogin.login_by_qrcode] waiting for scan code login", "[store.tieba.update_tieba_note] tieba note:{}"),
+        "zhihu": ("[ZhiHu.login_by_qrcode] waiting for scan code login", "[store.zhihu.update_zhihu_content] zhihu content:{}"),
+    }
+    for platform, (waiting, output) in cases.items():
+        adapter = get_platform_adapter(platform)
+        parser = adapter.runtime_parser()
+        assert parser.feed(waiting) == "waiting_login"
+        parser.feed(output)
+        assert adapter.map_failure(parser, 0) is None

@@ -70,6 +70,9 @@ describe("desktop app", () => {
     render(<App client={client} />);
 
     fireEvent.mouseDown(await screen.findByLabelText("平台"));
+    for (const name of ["抖音", "快手", "微博", "百度贴吧", "知乎"]) {
+      expect(await screen.findByText(name)).toBeInTheDocument();
+    }
     fireEvent.click(await screen.findByText("哔哩哔哩"));
     await waitFor(() => expect(screen.getByLabelText("最大采集数量")).toHaveValue("20"));
     fireEvent.mouseDown(screen.getByLabelText("采集模式"));

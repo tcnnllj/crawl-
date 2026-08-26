@@ -1,6 +1,6 @@
 # Upstream Compatibility Patches
 
-`../MediaCrawler-main/` is upstream code plus the explicitly approved compatibility patch below. Product code, product tests, and product documentation remain in `MediaCrawler-Desktop`. Further upstream changes require a new explicit reason and review.
+`../MediaCrawler-main/` is upstream code plus the explicitly approved compatibility patches below. Product code, product tests, and product documentation remain in `MediaCrawler-Desktop`. Further upstream changes require a new explicit reason and review.
 
 ## XHS_BROWSER_001
 
@@ -60,3 +60,56 @@ Set-Location ..\MediaCrawler-main
 ```
 
 Recorded result: `21 passed` with one existing warning. Real managed and existing-CDP behavior is recorded in `XHS_VERTICAL_SLICE.md`.
+
+## TIEBA_SEARCH_001
+
+- Approved: YES — Phase 13 real Tieba Search unblock only.
+- Files: `media_platform/tieba/client.py`, `tests/test_tieba_client_pagination.py`.
+- Reason: the real `/mo/q/search/multsearch` request returned 23 cards / 20 thread records without the PC signature fields, but only two non-thread cards / zero usable threads when `use_sign=True` injected those fields. Desktop therefore completed with no output before this patch.
+- Change: only this Search call now passes `use_sign=False`; signed Tieba sync/detail/creator calls remain unchanged.
+- Risk: limited to Tieba keyword Search request parameters. If the endpoint later requires signing, re-audit the live response before changing it.
+- Dependencies added: none.
+
+### SHA256
+
+| File | Before | After |
+| --- | --- | --- |
+| `media_platform/tieba/client.py` | `5167EFCD36115708DB0F7CE55365226B2AE78D583F7AD4483EAECA43FCEC75C0` | `DB8F4FB68E738448F4E387DF21FFD59A1E4CFCD009775FBC52A4F58A4A5D5136` |
+| `tests/test_tieba_client_pagination.py` | `36725E375E7E8B561FAD64EF4B33E0D61B6A9EC573AF78B1C1559B0AC4634733` | `05B77717A0316F05D9FB532C320E39C6398123D781AE277CFBFCF586EC334232` |
+
+### Tests
+
+```powershell
+Set-Location ..\MediaCrawler-main
+.venv\Scripts\python.exe -m pytest tests\test_tieba_client_pagination.py -q
+```
+
+Recorded result: `3 passed` with one existing warning. Real task `task_fe74f47b8f764774b8e0ad2a31a9baca` completed with 10 records; reuse task `task_6f769ac61bfe42cca55775e91c0c9644` completed from the managed session without another login.
+
+## ZHIHU_LOG_001
+
+- Approved: YES — Phase 13 real Zhihu Search process-pipe unblock only.
+- Files: `media_platform/zhihu/client.py`, `media_platform/zhihu/core.py`.
+- Reason: both files logged the complete search response/content list. A real 20-item response produced a stdout line larger than the backend's bounded async line reader, so the pipe stopped draining and the otherwise healthy crawler appeared stuck.
+- Change: log only the returned/extracted item counts. Search, extraction, storage and pagination behavior are unchanged.
+- Risk: reduced per-item diagnostic detail in two Zhihu Search info lines; no request or result behavior changes.
+- Dependencies added: none.
+
+### SHA256
+
+| File | Before | After |
+| --- | --- | --- |
+| `media_platform/zhihu/client.py` | `EA2324D1AA0B5247CC26A2AD17A7B319A18D4BB0DE21B338CA3E943DAD8FC2A1` | `1275C6D1E96BEC63EF42A62EB6906B868C295DBB2FE0943768CB3AE251FA9D6F` |
+| `media_platform/zhihu/core.py` | `2C130ADFFEA639E38E4984C19947BBE2213308761B353652F15623DF1BC7F635` | `B70ECFF7DF6738A345D6CE131E2A9816D87890433FA3D7B593338462E26619BD` |
+
+### Tests
+
+```powershell
+Set-Location ..\MediaCrawler-main
+.venv\Scripts\python.exe -m pytest tests\test_cmd_arg_zhihu.py -q
+.venv\Scripts\python.exe -m py_compile media_platform\zhihu\client.py media_platform\zhihu\core.py
+```
+
+Recorded result: `1 passed`; both files compiled. Real task `task_a39739caf6d84383a6dd422f94f2bfdf` logged `Search returned 20` / `Extracted 18`, completed with 18 records, and passed preview/export/redaction checks.
+
+The packaging gate in `scripts/build_backend_sidecar.ps1` verifies all ten patched source/test files before creating the sidecar and records `XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001` in the runtime manifest.

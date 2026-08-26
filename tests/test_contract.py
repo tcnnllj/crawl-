@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from backend.contract import CrawlerRequest, build_command, command_for_log, redact_text
+from backend.platforms import get_platform_adapter
 
 
 @pytest.mark.parametrize(
@@ -112,6 +113,28 @@ def test_bilibili_contract_uses_audited_capabilities_and_page_size():
             CrawlerRequest.model_validate(payload)
 
 
+@pytest.mark.parametrize(
+    ("platform", "minimum"),
+    [("dy", 10), ("ks", 20), ("wb", 10), ("tieba", 10), ("zhihu", 20)],
+)
+def test_new_platform_search_uses_registry_limits_and_shared_command(platform, minimum):
+    request = CrawlerRequest(platform=platform, crawlerType="search", input="public query")
+    command = build_command(request)
+
+    assert request.max_items == minimum
+    assert command[command.index("--platform") + 1] == platform
+    assert command[command.index("--crawler_max_notes_count") + 1] == str(minimum)
+
+
+def test_only_bounded_new_platform_creator_is_advertised():
+    assert CrawlerRequest(platform="tieba", crawlerType="creator", input="portrait-id")
+    assert get_platform_adapter("tieba").parse_result("creator_creators_2026-08-25", ".jsonl") == "creators"
+    for platform in ("dy", "ks", "wb", "zhihu"):
+        with pytest.raises(ValidationError) as exc:
+            CrawlerRequest(platform=platform, crawlerType="creator", input="creator")
+        assert exc.value.errors()[0]["type"] == "unsupported_capability"
+
+
 def test_xhs_url_token_is_passed_to_process_but_redacted_from_log():
     target = "https://www.xiaohongshu.com/explore/note?xsec_token=top-secret&xsec_source=pc_search"
     command = build_command(CrawlerRequest(platform="xhs", crawlerType="detail", input=target))
@@ -129,6 +152,7 @@ def test_xhs_url_token_is_passed_to_process_but_redacted_from_log():
         "password: secret_value",
         "proxy=http://user:secret_value@example.com:8080",
         "note_url=https://www.xiaohongshu.com/explore/id?xsec_token=secret_value&xsec_source=pc_search",
+        "master_url=https://sns-video.example/video.mp4?sign=secret_value&t=123",
         "web_session=secret_value",
         "SESSDATA=secret_value",
         "bili_jct=secret_value",

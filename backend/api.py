@@ -302,9 +302,13 @@ def create_app(
         )
 
     @app.exception_handler(RequestValidationError)
-    async def validation_error_handler(_request: Request, _exc: RequestValidationError):
+    async def validation_error_handler(_request: Request, exc: RequestValidationError):
+        unsupported = any(error.get("type") == "unsupported_capability" for error in exc.errors())
         return JSONResponse(
-            {"error": {"code": "INVALID_INPUT", "message": "Invalid request."}},
+            {"error": {
+                "code": "UNSUPPORTED_CAPABILITY" if unsupported else "INVALID_INPUT",
+                "message": "Requested capability is not supported." if unsupported else "Invalid request.",
+            }},
             status_code=400,
         )
 

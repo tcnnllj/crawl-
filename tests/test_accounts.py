@@ -51,7 +51,9 @@ async def wait_account(service, platform, status, idle=True):
 def make_account_service(tmp_path):
     task_repository = SQLiteTaskRepository(tmp_path / "app.db")
     engine = FakeAccountEngine()
-    return AccountService(SQLiteAccountRepository(task_repository.path), engine), engine, task_repository
+    service = AccountService(SQLiteAccountRepository(task_repository.path), engine)
+    service.LOGIN_SETTLE_SECONDS = 0.01
+    return service, engine, task_repository
 
 
 def test_real_markers_drive_session_state_and_persist_no_secrets(tmp_path):
@@ -102,6 +104,35 @@ def test_relogin_resets_profile_logout_clears_it_and_operations_are_global(tmp_p
     asyncio.run(scenario())
 
 
+def test_login_waits_for_profile_settle_before_stopping(tmp_path):
+    service, engine, _ = make_account_service(tmp_path)
+    service.LOGIN_SETTLE_SECONDS = 0.05
+
+    async def scenario():
+        await service.login("bili")
+        engine.emit(0, "Use cache login state get web interface successfull!")
+        await asyncio.sleep(0.01)
+        assert service.is_busy and engine.active == 1
+        await wait_account(service, "bili", AccountStatus.LOGGED_IN)
+        assert engine.active == 0
+        await service.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_authenticated_probe_stays_logged_in_when_probe_target_exits_nonzero(tmp_path):
+    service, engine, _ = make_account_service(tmp_path)
+
+    async def scenario():
+        await service.verify("ks")
+        engine.emit(0, "[KuaiShouCrawler.get_creators_and_videos] Begin get kuaishou creators")
+        engine.finish(0, exit_code=1)
+        await wait_account(service, "ks", AccountStatus.LOGGED_IN)
+        await service.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_account_api_is_authenticated_and_uses_stable_contract(tmp_path):
     accounts, account_engine, repository = make_account_service(tmp_path)
     task_service = TaskService(repository, FakeEngine(), tmp_path / "data")
@@ -110,7 +141,9 @@ def test_account_api_is_authenticated_and_uses_stable_contract(tmp_path):
     with client:
         assert client.get("/api/accounts").status_code == 401
         sessions = client.get("/api/accounts", headers=AUTH).json()
-        assert {item["platform"] for item in sessions} == {"xhs", "bili"}
+        assert {item["platform"] for item in sessions} == {
+            "xhs", "bili", "dy", "ks", "wb", "tieba", "zhihu"
+        }
         assert "cookies" not in str(sessions).lower()
         assert client.get("/api/accounts/missing", headers=AUTH).status_code == 404
         started = client.post("/api/accounts/xhs/verify", headers=AUTH)

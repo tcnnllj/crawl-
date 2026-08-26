@@ -185,6 +185,34 @@ def test_bilibili_excel_uses_upstream_directory_name(tmp_path):
     assert result.files[0].dataset_type == "workbook"
 
 
+@pytest.mark.parametrize(
+    ("platform", "directory", "raw", "expected"),
+    [
+        ("dy", "douyin", {"aweme_id": "dy1", "desc": "D", "nickname": "A", "liked_count": "1"}, "dy1"),
+        ("ks", "kuaishou", {"video_id": "ks1", "desc": "K", "nickname": "A", "liked_count": "2"}, "ks1"),
+        ("wb", "weibo", {"note_id": "wb1", "content": "W", "nickname": "A", "liked_count": "3"}, "wb1"),
+        ("tieba", "tieba", {"note_id": "tb1", "desc": "T", "user_nickname": "A", "total_replay_num": 4}, "tb1"),
+        ("zhihu", "zhihu", {"content_id": "zh1", "content_text": "Z", "user_nickname": "A", "voteup_count": 5}, "zh1"),
+    ],
+)
+def test_new_platform_result_directory_and_normalized_record(tmp_path, platform, directory, raw, expected):
+    service, repository, engine_root = make_result_service(tmp_path)
+    task = make_task(repository, tmp_path, platform=platform)
+    service.begin_capture(task)
+    path = engine_root / "data" / directory / "jsonl" / "search_contents_2026-08-25.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(raw) + "\n", encoding="utf-8")
+
+    result = service.finish_capture(task)
+    records, total = service.get_records(task.id, result.files[0].id)
+
+    assert total == 1
+    assert records[0].normalized["id"] == expected
+    assert records[0].normalized["platform"] == platform
+    assert records[0].normalized["dataset"] == "contents"
+    assert records[0].normalized["raw_sanitized"] == records[0].raw
+
+
 def test_excel_metadata_missing_file_and_schema_migration(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, save="excel")

@@ -1,8 +1,8 @@
 # MediaCrawler Desktop — Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform 接手文档
 
-> 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 当前是 upstream + 已批准 `XHS_BROWSER_001` 最小补丁；后续不得无明确理由继续修改。
+> 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 当前是 upstream + 已批准 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001` 最小补丁；后续不得无明确理由继续修改。
 >
-> 最后更新：2026-08-25
+> 最后更新：2026-08-26
 
 ## 新对话快速接手
 
@@ -16,44 +16,46 @@ PHASE_11_PRODUCT_COMMIT: bde0a0d feat: add local settings and diagnostics
 PHASE_12_2_PRODUCT_COMMIT: bf8e664 feat: add backend sidecar prototype
 PHASE_12_3_IMPLEMENTATION_COMMIT: 68304d6 feat: integrate packaged backend runtime
 PHASE_12_4_IMPLEMENTATION_COMMIT: 27dcedb build: add Windows NSIS installer verification
-CURRENT_PHASE: Phase AI-1 — Model Adapter PREPARATION
+CURRENT_PHASE: Phase 13 — Multi Platform Completion COMPLETE
 PHASE_12_4_STATUS: PASS
+PHASE_13_STATUS: PASS
 NEXT_PHASE: Phase AI-1 — Model Adapter
 PHASE_9_STARTED: YES — COMPLETE
 PHASE_10_STARTED: YES — COMPLETE
 PHASE_11_STARTED: YES — COMPLETE
-ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype COMPLETE → Phase 12.3 Resource/Data COMPLETE → Phase 12.4 Installer Verification PASS → Phase AI-1 NEXT
+ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype COMPLETE → Phase 12.3 Resource/Data COMPLETE → Phase 12.4 Installer Verification PASS → Phase 13 Multi Platform Completion PASS → Phase AI-1 NEXT
 NO_CLOUD_DEPLOYMENT_REQUIRED: YES
 LONG_TERM_POSITIONING: Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform
 ARCHITECTURE_STATUS: Architecture Updated
 AI_AGENT_ARCHITECTURE: APPROVED FOR PHASED IMPLEMENTATION — AI-1 NEXT
 MODEL_ADAPTER_TARGETS: OpenAI Compatible API, Qwen API, Claude API, Gemini API, Custom Endpoint
-PLATFORM_TARGETS: xhs, bili, douyin, ks, weibo, tieba, zhihu
-REAL_VERIFIED_PLATFORMS: xhs, bili
-REAL_VERIFIED: clean Windows Sandbox install/first-launch/sidecar/AppLocalData/Doctor; installed XHS login/task/result/preview/API+UI JSONL export/redaction/cleanup PASS
+PLATFORM_TARGETS: xhs, bili, dy, ks, wb, tieba, zhihu
+REAL_VERIFIED_PLATFORMS: xhs, bili, dy, ks, wb, tieba, zhihu
+REAL_VERIFIED: Phase 12.4 clean install/result PASS; Phase 13 all seven real Search/task/result/preview/JSONL export/session/redaction/cleanup PASS
 CAPABILITY_REGISTRY: backend/platforms.py; authenticated GET /api/platforms
 RESULT_NORMALIZATION: adapter-owned dataset aliases, directories and normalized fields
-UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 approved patched；无新批准不得修改）
+UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 approved patched；无新理由不得修改）
 ```
 
 新对话按以下顺序接手：
 
 1. 完整读取本文件和 `SDD.md`；结果实现细节再读 `docs/RESULT_CENTER.md`；
 2. 执行 `git status`、`git branch --show-current`、`git log -5 --oneline`，保护已有修改；
-3. 不重做 Phase 0–12.4 已通过项，不把上游运行输出误判为产品源码；
-4. Phase 12.4 已 PASS；下一步只做 Phase AI-1 Model Adapter，不进入传统 Release Gate 讨论，不提前实现 AI-2 至 AI-4；
+3. 不重做 Phase 0–13 已通过项，不把上游运行输出误判为产品源码；
+4. Phase 13 已 PASS；下一步只做 Phase AI-1 Model Adapter，不进入传统 Release Gate 讨论，不提前实现 AI-2 至 AI-4；
 5. 合适的阶段节点更新本文件；每次交付前运行与改动匹配的测试，并记录真实结果；
 6. 不在代码、文档、日志或回复中暴露 Cookie、token、真实采集内容或浏览器 Profile 数据。
 
-Phase 12.4 最终基线：Tauri NSIS current-user setup 的构建、本机安装链与卸载/数据保留继续 PASS；Windows Sandbox 11 Enterprise build 26100 x64 中 Python、uv、Node/npm、Rust/Cargo、Git、Visual Studio Build Tools 均不存在，installer/first launch/sidecar/AppLocalData/Doctor PASS；安装版 XHS `logged_in`、真实任务 `completed`、Result Center 1 条 preview、API+UI JSONL export、递归脱敏和关闭清理 PASS。总体状态为 PASS。
+Phase 12.4 安装基线保持 PASS。Phase 13 在现有 Platform Registry、TaskService、Scheduler、CrawlerGateway、Account Center 与 Result Center 上完成七平台统一接入；XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieba、Zhihu 的真实 Search、preview、JSONL export、session 复用、递归脱敏和关闭清理均 PASS。
 
 ## 当前目标
 
-长期定位为 Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform。AI Agent 的长期角色是数据采集与分析任务的大脑，通过受控工具规划采集、等待结果并生成报告。现有 `TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapter`、`Result Center` 黑箱边界保持不变。Phase 12.4 已 PASS，当前进入 Phase AI-1 Model Adapter 准备；不拆分 V1/V2。
+长期定位为 Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform。AI Agent 的长期角色是数据采集与分析任务的大脑，通过受控工具规划采集、等待结果并生成报告。现有 `TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapter`、`Result Center` 黑箱边界保持不变。Phase 13 Multi Platform Completion 已 PASS，下一步进入 Phase AI-1 Model Adapter；不拆分 V1/V2。
 
 ## 当前真实状态
 
 - `PHASE_12_4_STATUS: PASS`；clean Windows、安装版真实 Result Center preview/export 与清理证据齐全；
+- `PHASE_13_STATUS: PASS`；七平台注册、统一 Adapter 接口、Task/Account/Result 链路、真实 Search、preview/export、脱敏与清理证据齐全；
 - 产品仓库已实现 Phase 1 CLI Contract：`backend/contract.py` 提供 `CrawlerRequest`、确定性命令构建和 Cookie 脱敏；
 - `tests/test_contract.py` 覆盖 search/detail/creator、布尔值、数量边界、组合校验和 Cookie 脱敏；
 - Phase 2 已实现 `ProcessManager`、`CrawlerGateway`、`MediaCrawlerCliEngine`、`RuntimeResolver`、stdout/stderr 独立捕获、有界脱敏日志和 Windows 进程树清理；
@@ -64,10 +66,11 @@ Phase 12.4 最终基线：Tauri NSIS current-user setup 的构建、本机安装
 - Phase 7 已实现 XHS 安全默认表单、QR `WAITING_LOGIN` best-effort 状态、集中错误映射、输出证据、XHS URL/响应 token 脱敏及 Desktop 中文错误 UX；
 - Phase 8 已实现 `TaskResult`、`ResultService`、SQLite 结果索引、JSONL/JSON/CSV 读取、Excel 元数据、脱敏预览/导出和 Desktop Result Center；
 - Phase 9 已实现 `PlatformDefinition`、`PlatformAdapter`、平台注册表、认证 `GET /api/platforms`、按能力动态表单、通用 runtime/error mapper 及平台结果归一化；
+- Phase 13 已将注册表扩展为 `xhs/bili/dy/ks/wb/tieba/zhihu`，Adapter 统一提供 capabilities/validation/task/command/result parsing/normalization，未在 TaskService、CrawlerGateway、Result Center 或 UI 增加平台分支；
 - Phase 10 已实现 `AccountStatus`、`PlatformSession`、`AccountService`、SQLite v3、认证 account API、真实 Accounts 页面和安全 managed profile 清理；
 - Phase 11 已实现 `SettingsService`、SQLite v4、认证 settings/diagnostics API、General/Browser/Data/Proxy/Advanced 页面、Environment Doctor 与 allowlisted report；
-- Long Term AI Agent Architecture 已在 SDD 定义 AgentService、Planner、受控 Tool Registry、Multi Platform Orchestrator、Model Adapter 和报告链路；Phase AI-1 获准开始，当前仍没有 AI API、Adapter 代码、模型依赖、数据表或 UI；
-- 上游 `XHS_BROWSER_001` 最小补丁增加 browser mode CLI override、owned/unowned CDP cleanup 和 XHS Search count slicing；默认兼容行为保持不变，未新增依赖；
+- Long Term AI Agent Architecture 已在 SDD 定义 AgentService、Planner、受控 Tool Registry、Multi Platform Orchestrator、Model Adapter 和报告链路；下一步为 AI-1，当前仍没有 AI API、Model Adapter 代码、模型依赖、数据表或 UI；
+- 上游只保留三组已记录最小补丁：`XHS_BROWSER_001`（browser ownership/count）、`TIEBA_SEARCH_001`（Search 签名开关）、`ZHIHU_LOG_001`（大型响应改为计数日志）；未新增依赖；
 - 产品接口：平台能力、账号 session、任务控制/事件、`/api/results`、任务结果/记录/导出/打开目录，以及宿主专用的认证 `shutdown`；
 - 上游本体自带的 `/api/crawler/*` 仅是只读参考，不属于产品调用链；
 - CLI 的真实参数定义位于 `../MediaCrawler-main/cmd_arg/arg.py`；
@@ -76,7 +79,7 @@ Phase 12.4 最终基线：Tauri NSIS current-user setup 的构建、本机安装
 
 ## 已确定决策
 
-- V1：Windows；产品当前支持小红书和哔哩哔哩；
+- Windows 本地产品当前支持小红书、哔哩哔哩、抖音、快手、微博、百度贴吧、知乎；
 - 同时只运行一个采集进程；
 - UI 不接触 CLI 参数；平台 core 仅允许已批准并记录的最小兼容补丁；
 - 新平台必须通过 `PlatformAdapter` 扩展；替换爬虫引擎必须在 `CrawlerGateway` 后通过 Crawler Engine Adapter 完成；
@@ -110,7 +113,7 @@ Phase AI-1 — Model Adapter：实现只通过 API 调用的最小模型适配�
 
 ### Goal
 
-用户提交自然语言需求后，AI Agent 负责理解需求、分解分析目标、选择平台、生成采集计划、调用受控采集工具、等待结果、分析数据并生成带来源的报告。Phase 12.4 已 PASS，当前从 Model Adapter 开始实现，不改变现有采集行为。
+用户提交自然语言需求后，AI Agent 负责理解需求、分解分析目标、选择平台、生成采集计划、调用受控采集工具、等待结果、分析数据并生成带来源的报告。Phase 13 已 PASS，下一步从 Model Adapter 开始实现，不改变现有七平台采集行为。
 
 ### Architecture
 
@@ -143,7 +146,7 @@ AI Analysis / Report Generator
 - Tool Registry：唯一允许的工具为 `platform_search()`、`platform_detail()`、`platform_comments()`、`query_results()`、`analyze_dataset()`、`generate_report()`；
 - Task Planner / Multi Platform Orchestrator：把计划转换为现有 TaskService 任务，不建立第二套任务系统；
 - Report Planner / AI Analysis / Report Generator：只使用 Result Center 中明确归属的数据，生成带来源的派生报告；
-- Platform Registry：长期目标为 XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieba、Zhihu；当前只有 XHS、Bilibili 已验证，其余只规划。
+- Platform Registry：XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieba、Zhihu 当前均已真实验证并受同一注册表管理。
 
 数据库只预留设计，不创建 schema 或 migration：
 
@@ -154,10 +157,10 @@ analysis_reports: id, agent_task_id, model, content, sources, created_at
 
 ### Non-goals
 
-- 在 Phase AI-1 提前实现 AgentService、Agent Runtime、Tool Registry、Planner、分析、报告或五个新平台；
+- 在 Phase AI-1 提前实现 AgentService、Agent Runtime、Tool Registry、Planner、分析、报告或新平台；
 - 本地模型权重管理、GPU 管理、模型训练、模型文件导入或模型部署；
 - 修改 `../MediaCrawler-main/` 或改变 CrawlerGateway、PlatformAdapter、Result Center；
-- 进入 Phase 13/14 实现。
+- 改写或绕过 Phase 13 已验证的采集链路。
 
 ### Security Boundary
 
@@ -165,11 +168,11 @@ AI 只能通过六个 allowlisted 工具行动，不能直接调用 crawler、�
 
 ### Future Phases
 
-按既定顺序推进：AI-1 Model Adapter → AI-2 Tool Registry → AI-3 Agent Task → AI-4 Report Generator。当前只实现 AI-1；其余阶段不得提前创建占位代码。五个规划平台必须逐一完成真实验证后才可加入当前支持范围。
+按既定顺序推进：AI-1 Model Adapter → AI-2 Tool Registry → AI-3 Agent Task → AI-4 Report Generator。下一步只实现 AI-1；其余阶段不得提前创建占位代码。AI 必须通过现有七平台注册表与 TaskService 调用采集能力。
 
 ```text
 STATUS:
-Phase 12.4 PASS
+Phase 13 PASS
 
 NEXT:
 Phase AI-1 — Model Adapter
@@ -852,16 +855,74 @@ NEXT:
 - no V1/V2 split; traditional Release Gate is not the current next stage
 ```
 
+## Phase 13 交付摘要
+
+```text
+PHASE:
+Phase 13 — Multi Platform Completion
+
+STATUS:
+PASS
+
+ARCHITECTURE:
+- Platform Registry 是七平台能力、参数、command、runtime marker 与结果映射的唯一权威
+- PlatformAdapter: capabilities / validate_request / create_task / build_command / parse_result / normalize_result
+- Desktop / API / TaskService / Scheduler / CrawlerGateway / Account Center / Result Center 原链路保持
+- UNSUPPORTED_CAPABILITY 在 API 边界稳定返回
+
+REAL SEARCH / RESULT CENTER / JSONL EXPORT:
+- xhs task_b55ba43967594a288f71cc2f015f9079: completed / 3 / preview 3 / export 3 / session reused
+- bili task_43b9199caed244019b09fcdc215c4bcf: completed / 18 / preview 3 / export 18 / session reused
+- dy task_27825c1c67a24eee90f31d7a4cb6e943: completed / 13 / preview 3 / export 13 / Account session reused
+- ks task_2c448459effc4cebae2debf1db153766: completed / 20 / preview 3 / export 20 / Account session reused
+- wb task_015b1f41996c4a46851bd5b7c5cf41b0: completed / 15 / preview 3 / export 15
+- tieba task_fe74f47b8f764774b8e0ad2a31a9baca: completed / 10 / preview 3 / export 10
+- zhihu task_a39739caf6d84383a6dd422f94f2bfdf: completed / 18 / preview 3 / export 18 / session reused across Desktop restart
+- reuse confirmation: wb task_f6cb329e3241443497f4d94883d799c4; tieba task_6f769ac61bfe42cca55775e91c0c9644; xhs task_b55ba43967594a288f71cc2f015f9079
+
+NORMALIZED RECORD:
+- required fields: id / platform / dataset / author / content / timestamp / metrics / source_url / raw_sanitized
+- all seven previews: missing required fields 0
+
+SECURITY:
+- all seven preview/export/task-log recursive scans: no plaintext Cookie, Authorization, password, token, session, sign/signature or URL credential
+- Account persistence remains non-sensitive status/timestamp only; no plaintext cookies added
+
+UPSTREAM EXCEPTIONS:
+- TIEBA_SEARCH_001: media_platform/tieba/client.py + focused pagination test; unsigned Search returned real thread cards, signed request returned no usable threads; risk limited to Tieba Search request parameters
+- ZHIHU_LOG_001: media_platform/zhihu/client.py and core.py; full response/list logs replaced by counts because a >64 KiB stdout line blocked the backend reader; risk limited to reduced diagnostic payload
+- build hash gate includes all XHS_BROWSER_001 / TIEBA_SEARCH_001 / ZHIHU_LOG_001 files
+
+CLEANUP:
+- Desktop / backend / crawler / owned browser: 0
+- ports 8765 / 9222: released
+- unrelated browser processes: untouched
+
+TESTS / BUILD:
+- Python: 87 passed / 1 skipped
+- Frontend: 23 passed; production build PASS (existing bundle-size warning only)
+- Rust: cargo check PASS; cargo test 3 passed
+- Upstream focused patches: 25 passed
+- backend sidecar rebuild: PASS; runtime manifest patch set/hash gate PASS
+- git diff --check: PASS
+
+AI:
+- NOT_STARTED
+
+NEXT:
+- Phase AI-1 — Model Adapter
+```
+
 ## 未决事项
 
-- Phase 12.4 clean Windows 与真实安装版 Result/export blocker 已关闭；签名与许可证仍限制公开分发/商业使用，但不改变 Phase 12.4 PASS。
+- Phase 12.4 clean Windows 与真实安装版 Result/export blocker 已关闭；Phase 13 七平台真实 Search blocker 也已关闭。签名与许可证仍限制公开分发/商业使用，但不改变两阶段 PASS。
 - Phase AI-1 只实现最小 Model Adapter；不得提前创建空 Agent、Tool、Planner 或 AI-2 至 AI-4 占位代码。
 - 未来外部模型必须经用户明确选择，只通过 Model Adapter 发送明确范围的脱敏数据；模型凭据和派生分析的持久化/来源边界需在实施前单独审计。
 - upstream 许可证限制非商业学习/研究用途；安装包分发和任何商业用途须先获得书面授权/法律确认。
 - release launcher 已移除 `CARGO_MANIFEST_DIR` 与 `.venv`/uv/sibling engine 运行依赖；debug Tauri 仍有意使用动态发现的产品 `.venv` 与 sibling engine。
 - PyInstaller 6.22.2 允许从现有 upstream venv pathex 收集依赖但警告 PyInstaller 7 将拒绝；Phase 12.4 若升级构建器，先建立单一专用 packaging environment，不在两个仓库 venv 间复制包。
 - production immutable engine resource、AppLocalData crawler work/profile 与 result root 已分离；为保持 upstream 不变，运行所需三个 JS 在 crawler 启动前复制到 writable work root。
-- 上游补丁无独立 Git，升级后必须按 `docs/UPSTREAM_PATCHES.md` 重新审计和重放，不得盲目覆盖。
+- 上游补丁无独立 Git，升级后必须按 `docs/UPSTREAM_PATCHES.md` 重新审计和重放 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`，不得盲目覆盖。
 - 上游结果仍写入共享的 `data/xhs/<format>/`；Phase 8 以记录区间归属，若无关外部进程在同一任务窗口写同一文件，无法区分该外部增量。
 - Phase 7 历史文件未做猜测性回填；只有 Phase 8 后捕获到明确启动快照的任务进入索引。
 - Excel 当前只索引文件元数据；产品没有加入 openpyxl，因而不提供 workbook record preview。
@@ -873,7 +934,7 @@ NEXT:
 - 每个平台当前只管理一个应用专用 profile；未新增凭据数据库、Windows credential store 或登录绕过。
 - Bilibili Search 上游按完整 20 条分页请求，Desktop 因而不伪造 1–3 条上限；平台返回可能少于请求数，本次实际为 19 / 18。
 - Bilibili Creator 会无界抓取作者全部视频，产品明确拒绝；Detail、comments 与 sub-comments 已做能力/契约测试，但未纳入本次真实 smoke。
-- 第三平台未加入；只有明确选择且能完成真实 Search、结果归属、Stop 和清理验证时再扩展注册表。
+- 七个平台均已加入；后续新平台仍须完成 Adapter、Task、真实 Search、结果归属、preview/export 和清理验证后才可标记 supported。
 - `npm run tauri dev` 被 Ctrl+C 强制中断时可能绕过 Rust 正常退出清理；正常窗口关闭已通过。开发中强制中断后应检查 8765，打包阶段再验证 OS kill/崩溃恢复。
 - Windows Job Object 尚未引入；如果打包验证发现浏览器子进程会在树发现前脱离，再在打包阶段处理。
 - Vite 生产构建当前有约 1.14 MB 单包警告；等真实页面或启动性能需要时再按路由拆包。

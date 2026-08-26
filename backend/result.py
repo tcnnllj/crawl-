@@ -4,7 +4,26 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
+
+
+class NormalizedRecord(TypedDict):
+    id: Any
+    platform: str
+    dataset: str
+    author: Any
+    content: Any
+    timestamp: Any
+    metrics: dict[str, Any]
+    source_url: Any
+    raw_sanitized: dict[str, Any]
+    title: NotRequired[Any]
+    url: NotRequired[Any]
+    publishTime: NotRequired[Any]
+    likes: NotRequired[Any]
+    comments: NotRequired[Any]
+    collects: NotRequired[Any]
+    shares: NotRequired[Any]
 
 
 class ResultStatus(str, Enum):
@@ -65,7 +84,7 @@ class ResultDataset:
 
 @dataclass(frozen=True)
 class ResultRecord:
-    normalized: dict[str, Any]
+    normalized: NormalizedRecord
     raw: dict[str, Any]
 
 

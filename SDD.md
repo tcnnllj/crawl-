@@ -2,9 +2,9 @@
 
 > 状态：产品设计基线
 >
-> 实现进度：Phase 12.4 Installer Verification PASS；clean Windows 与安装版真实 Result Center 均已验证，下一步直接进入 Phase AI-1 Model Adapter
+> 实现进度：Phase 13 Multi Platform Completion PASS；七个平台真实 Search、Result Center preview/export、session 复用与清理均已验证，下一步进入 Phase AI-1 Model Adapter
 >
-> 更新日期：2026-08-25
+> 更新日期：2026-08-26
 >
 > 长期架构状态：Architecture Updated（2026-08-25）
 >
@@ -12,7 +12,7 @@
 >
 > 产品边界：采集平台、采集引擎和 AI 模型都是可替换的 Adapter；Desktop 只通过本地 API 使用它们。
 
-产品代码位于本仓库。相邻的 `../MediaCrawler-main/` 是上游本体加经批准的 `XHS_BROWSER_001` 最小兼容补丁；补丁范围与哈希记录在 `docs/UPSTREAM_PATCHES.md`。桌面软件的新代码、测试和文档仍只放在本仓库，后续上游修改必须有新的明确理由。
+产品代码位于本仓库。相邻的 `../MediaCrawler-main/` 是上游本体加经批准的 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001` 最小兼容补丁；补丁范围、理由、风险与哈希记录在 `docs/UPSTREAM_PATCHES.md`。桌面软件的新代码、测试和文档仍只放在本仓库，后续上游修改必须有新的明确理由。
 
 ## 1. 产品定位与当前范围
 
@@ -20,7 +20,7 @@
 
 当前已交付基线聚焦经过验证的本地数据采集闭环：将现有 MediaCrawler CLI 包装成本地可视化产品，使用户可以创建、停止和查看采集任务，而无需接触 Python、uv、Playwright 或 CLI 参数。
 
-首个完整闭环覆盖 Windows + 小红书；Phase 9 已以哔哩哔哩作为第二个真实平台验证多平台架构。当前同一时间只运行一个采集进程。
+首个完整闭环覆盖 Windows + 小红书；Phase 9 以哔哩哔哩作为第二个真实平台验证多平台架构，Phase 13 在同一注册表/适配器边界内完成抖音、快手、微博、百度贴吧与知乎，使七个平台均通过真实 Search 闭环。当前同一时间只运行一个采集进程。
 
 不在当前采集基线范围：多任务并发、远程/SaaS 产品部署、定时任务、自动更新、验证码或风控绕过。Phase 12.4 完成后继续既定 AI Agent 方向，不拆分 V1/V2；AI 能力按 AI-1 至 AI-4 在现有边界上递增实现。
 
@@ -163,7 +163,7 @@ SQLite 是任务列表的事实来源；`task.json` 用于导出和故障恢复�
 - 应用退出时先终止采集进程，再清理其浏览器子进程；
 - 日志分为用户日志与原始日志；原始日志落到任务目录，API 默认返回脱敏日志；
 - 无可靠总量时只显示计数，不伪造百分比；
-- 后端错误统一映射为 `AUTH_REQUIRED`、`AUTH_EXPIRED`、`NETWORK_ERROR`、`PLATFORM_LIMIT`、`BROWSER_ERROR`、`PROXY_ERROR`、`INVALID_INPUT`、`PROCESS_CRASH`、`OUTPUT_ERROR`、`UNKNOWN`。
+- 后端错误统一映射为 `AUTH_REQUIRED`、`AUTH_EXPIRED`、`NETWORK_ERROR`、`PLATFORM_LIMIT`、`BROWSER_ERROR`、`PROXY_ERROR`、`INVALID_INPUT`、`UNSUPPORTED_CAPABILITY`、`PROCESS_CRASH`、`OUTPUT_ERROR`、`UNKNOWN`。
 
 Phase 2 已实现 `asyncio.create_subprocess_exec` 运行时：stdout/stderr 并行独立消费，合并日志使用有界队列；停止时用 `psutil` 仅递归处理当前 crawler 的进程树，超时后强杀残留。开发环境由 `RuntimeResolver` 定位相邻引擎或 `MEDIACRAWLER_ENGINE_ROOT` 覆盖值，并使用 `uv` 启动。
 
@@ -173,9 +173,9 @@ Phase 4 的 HTTP 错误统一为 `{ "error": { "code": "...", "message": "..." }
 
 Phase 7 在产品层集中加入 XHS runtime event parser 和 error mapper。稳定 QR 等待/成功标记驱动 best-effort `WAITING_LOGIN`，稳定 store 标记提供最小输出证据；真实 Search、Detail、Creator、Comments、队列、停止和浏览器所有权验收见 `docs/XHS_VERTICAL_SLICE.md`。XHS URL 中的 token 与 Cookie 一样只在当前进程内存使用，进入内存日志、持久化或 API 前脱敏。
 
-Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册表：任务能力与数量边界、runtime 标记、错误映射、结果目录/别名/字段归一化由同一权威源提供；Task、Scheduler、API、Desktop 和 Result Center 不新增平台专用状态机。`GET /api/platforms` 是 Desktop 表单的能力来源。产品当前只注册 XHS 与 Bilibili；未来平台也必须遵守该 Adapter 边界。审计矩阵和扩展规则见 `docs/PLATFORMS.md`、`docs/MULTI_PLATFORM.md`。
+Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册表；Phase 13 沿用该边界注册并真实验证全部七个平台。任务能力与数量边界、command mapping、runtime 标记、错误映射、结果目录/别名/字段归一化由同一权威源提供；Task、Scheduler、API、Desktop 和 Result Center 不新增平台专用状态机。`GET /api/platforms` 是 Desktop 表单的能力来源。审计矩阵和扩展规则见 `docs/PLATFORMS.md`、`docs/MULTI_PLATFORM.md`。
 
-上游 `XHS_BROWSER_001` 仅增加 browser mode CLI override、managed/existing ownership cleanup 和 XHS Search remaining-count slicing。默认上游行为保持 existing；Desktop 显式选择 managed，并复用上游已有的系统 Chrome/Edge 启动器和隔离 profile，不新增 Playwright browser dependency。
+上游兼容补丁保持最小：`XHS_BROWSER_001` 处理 browser ownership 与 XHS Search count；`TIEBA_SEARCH_001` 只修正真实 Search 请求的签名开关；`ZHIHU_LOG_001` 只把两个完整响应/内容列表日志改为计数。构建脚本逐文件校验批准哈希，范围见 `docs/UPSTREAM_PATCHES.md`。
 
 ## 7. 安全、合规与许可
 
@@ -199,7 +199,8 @@ Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册
 10. 建立本地 Account Center 与平台 session 管理（已完成）。
 11. 提供本地 Settings 与脱敏 Environment Doctor（已完成）。
 12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（12.1–12.4 已完成，Installer Verification PASS）。
-13. 直接进入既定 AI Agent 路线，从 Phase AI-1 Model Adapter 开始；不另拆 V1/V2，不把传统 Release Gate 作为当前下一阶段。
+13. 完成七平台 Platform Registry、Adapter、Task、Account、Result Center 与真实 Search 验证（已完成）。
+14. 进入既定 AI Agent 路线，从 Phase AI-1 Model Adapter 开始；不另拆 V1/V2，不把传统 Release Gate 作为当前下一阶段。
 
 Phase 8 已完成：任务增量归属、SQLite v2、格式适配、脱敏预览/导出、结果 API 与 Desktop Result Center 均通过自动化和真实 XHS Search + Comments 验收。
 
@@ -287,13 +288,13 @@ Phase 11 已完成并通过：SQLite schema v4 migration、认证 Settings/Diagn
 ### Scope
 
 - 将 Python Backend 打成 self-contained sidecar；Phase 12.2 已验证 PyInstaller onedir 原型；
-- 将已审计的 MediaCrawler Python code、runtime dependencies、platform configs 和 `XHS_BROWSER_001` 纳入构建输入，用户无需另行下载上游仓库；
+- 将已审计的 MediaCrawler Python code、runtime dependencies、platform configs 和批准的 upstream compatibility patches 纳入构建输入，用户无需另行下载上游仓库；
 - Tauri 负责 Desktop executable、sidecar 生命周期、bundle resources、应用元数据和 Windows installer；
 - 优先复用系统 Chrome / Edge，不默认捆绑体积巨大的 Playwright Chromium；
 - 移除 `E:\crawl`、`.venv` 和 sibling repository 等开发绝对路径假设，统一使用 bundle resource resolution；
 - 将 `app.db`、tasks、logs、exports 和 browser profiles 放到符合 Windows/Tauri 规范的用户数据目录，目标为 `%LOCALAPPDATA%\MediaCrawler Desktop\` 或等价路径，禁止写入 Program Files；
 - 验证安装、启动、升级和卸载；卸载默认不误删用户采集数据，具体保留策略在本阶段确定；
-- 构建前校验 `XHS_BROWSER_001` 文件哈希，阻止打包未经审计的 upstream。
+- 构建前校验全部批准补丁文件哈希，阻止打包未经审计的 upstream。
 
 ### Architecture
 
@@ -325,43 +326,59 @@ Phase 12.1 只读审计和 Phase 12.2 sidecar prototype 已完成。Phase 12.3 �
 - Cleanup：安装版 UI 正常关闭 exit 0；Desktop/backend/crawler/owned browser 均为 0，8765 释放；独立 Edge 验证进程在应用关闭后仍存活，记录证据后仅关闭该验证器自行创建的 Edge 实例。
 - Git：`27dcedb build: add Windows NSIS installer verification`。
 
-Phase 12.4 两个 blocker 均已关闭，验收为 PASS。未修改 `../MediaCrawler-main/`、`XHS_BROWSER_001`、PlatformAdapter、TaskService 或 Result Center 核心设计；本轮没有产品代码变更，因此未重跑产品测试。下一步直接进入 Phase AI-1 Model Adapter。
+Phase 12.4 两个 blocker 均已关闭，验收为 PASS。其后直接进入 Phase 13 Multi Platform Completion；传统 Release Gate 不作为独立产品阶段，不拆分 V1/V2。
 
-## 12. Phase 13 — Release Gate
+## 12. Phase 13 — Multi Platform Completion
 
-状态：**不作为当前下一阶段**。以下既有发布检查项仅在实际发布时复用；不再用传统 Release Gate 阻塞 AI 方向，也不据此拆分 V1/V2。本轮不进入该阶段。
+状态：**PASS**（2026-08-26）。
 
 ### Goal
 
-执行 V1 Release Qualification；本阶段以接近干净的 Windows 10/11 x64 环境验证成品，不新增大功能。
-
-### Scope
-
-- Install Gate：installer、安装、快捷方式、首次启动、Backend readiness 和数据目录初始化；
-- Functional Gate：小规模 XHS Search、Bilibili Search，以及 Task create、Queue、Stop、Result Center、搜索、分页和导出；
-- Login Gate：XHS QR、Bilibili QR/session、Account Center 和登录重启恢复；
-- Recovery Gate：正常关闭、Backend crash、Desktop crash、机器重启后的 task recovery、SQLite history 和 result index；
-- Process Gate：Desktop/backend/crawler/owned browser 清零、无关浏览器不受影响、端口释放；
-- Security Gate：Cookie、API token、session credential、proxy password 和平台敏感 URL 参数不进入普通日志、`task.json`、SQLite 公共配置、API response 或定义禁止的 export；
-- Data Gate：目录权限、数据库迁移、result attribution、partial results、export 和卸载行为；
-- Phase 13 实施时生成 `docs/RELEASE_CHECKLIST.md` 并保存逐项证据；若届时已有版本/更新设计则验证，否则只记录为 post-V1，不擅自实现自动更新。
+在不推翻现有架构的前提下，将产品从 XHS + Bilibili 扩展为 XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieba、Zhihu 七平台统一采集平台。本阶段只完成多平台采集基础，不实现任何 AI、Model Adapter、Agent 或报告功能。
 
 ### Architecture
 
-以已安装产物和重复可执行的 release checklist 为验收对象；测试环境不安装 Python、uv、Node 或 Rust，只允许 Windows 正常组件和系统 Chrome/Edge。发现缺陷返回所属阶段修复，Release Gate 本身不建立第二套运行架构。
+```text
+Desktop → API → TaskService → Scheduler → CrawlerGateway → PlatformAdapter
+                                                               ↓
+                                                        Platform Registry
+                                                               ↓
+                           XHS / Bilibili / Douyin / Kuaishou / Weibo / Tieba / Zhihu
+                                                               ↓
+                                          Account Center / Result Center
+```
 
-### Non-goals
+`backend/platforms.py` 是唯一平台能力权威。每个 `PlatformAdapter` 提供 `capabilities()`、`validate_request()`、`create_task()`、`build_command()`、`parse_result()` 与 `normalize_result()`；TaskService、CrawlerGateway、ResultService 和 Desktop 页面不增加平台分支。任务继续使用既有 `pending → queued → starting → waiting_login → running → completed|failed|cancelled` 状态机。
 
-- 新增产品大功能、完整自动更新系统或未授权的后续实现阶段；
-- 云服务、云数据库、远程 Backend、AI Agent 实现、团队账号或收费系统。
+### Platform Matrix
 
-### Acceptance Criteria
+| Platform | Search | Detail | Creator | Comments | SubComments | Media | Real Search |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| XHS (`xhs`) | supported | supported | supported | supported | supported | unsupported | PASS / 3 records |
+| Bilibili (`bili`) | supported | supported | unsupported | supported | supported | unsupported | PASS / 18 records |
+| Douyin (`dy`) | supported | supported | unsupported | supported | supported | unsupported | PASS / 13 records |
+| Kuaishou (`ks`) | supported | supported | unsupported | supported | supported | unsupported | PASS / 20 records |
+| Weibo (`wb`) | supported | supported | unsupported | supported | supported | unsupported | PASS / 15 records |
+| Tieba (`tieba`) | supported | supported | supported | supported | supported | unsupported | PASS / 10 records |
+| Zhihu (`zhihu`) | supported | supported | unsupported | supported | supported | unsupported | PASS / 18 records |
 
-- clean Windows install、真实双平台 smoke、登录、恢复、进程清理、安全与结果持久化全部 PASS；
-- installer 的安装/升级/卸载和数据保留行为有明确证据；
-- 仅当全部 Release Gate 通过时标记 `V1 RELEASE READY`；Phase 13 后 V1 complete。
+不支持的 crawler/login/comment 组合在 API 边界返回 `UNSUPPORTED_CAPABILITY`；不根据上游存在但未满足产品数量边界的入口伪造支持。Media 下载仍是上游 config-only 能力，不进入当前产品接口。
 
-Phase 10–13 延续本地架构：`Windows Desktop → Local FastAPI → Local SQLite → CrawlerGateway → MediaCrawler`。不需要云基础设施、服务器部署、云数据库或远程 Backend。
+### Verification
+
+- 七个平台均通过真实 Search：平台登录或已管理 session 复用、TaskService/Scheduler 执行、`completed`、Result Center `available`、preview 与 JSONL export；统一记录字段 `id/platform/dataset/author/content/timestamp/metrics/source_url/raw_sanitized` 均存在。
+- XHS、Weibo、Tieba 完成第二次任务免重新扫码的 session 复用；其余平台在真实任务中直接复用 Account Center/managed profile。Account 状态只保存非敏感状态，不保存明文 Cookie。
+- 七个平台的 preview、export 与任务日志重读均未发现未脱敏 Cookie、Authorization、password、token、session、sign/signature 或 URL credential。
+- Desktop 关闭后 backend、crawler 与 owned browser 均为 0，8765/9222 释放；清理只按产品进程路径和 managed profile 定位，不影响其他浏览器。
+- 必要 upstream 例外只有 `TIEBA_SEARCH_001`（搜索请求不附加会令真实返回退化的签名参数）与 `ZHIHU_LOG_001`（大型响应改为计数日志，避免 stdout 单行超过异步读取上限）；文件、风险、哈希和回归检查见 `docs/UPSTREAM_PATCHES.md`。
+
+### Limitations
+
+- 本阶段真实验收范围是七平台 Search；Detail、Creator、Comments 与 SubComments 只按平台矩阵暴露已有且经过契约测试的能力，没有伪造额外真实 smoke。
+- 上游平台页面/API/风控变化仍可能要求重新登录或导致采集失败；产品不绕过验证码、风控或访问控制。
+- 当前仍只允许一个 crawler 进程；Excel 仍只做结果文件元数据，不提供 workbook record preview。
+
+Phase 13 保持 `TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapter`、`Result Center` 与 `Account Center` 原有边界。下一步进入 Phase AI-1 Model Adapter，不提前实现 AI-2 至 AI-4。
 
 ## 13. Long Term AI Agent Architecture（仅设计）
 
@@ -369,7 +386,7 @@ Phase 10–13 延续本地架构：`Windows Desktop → Local FastAPI → Local 
 
 AI Agent 是数据采集与分析任务的大脑，而不是单独的数据分析 API。最终用户只需提交自然语言需求，例如“分析最近三个月新能源汽车市场舆情”，Agent 负责理解需求、分解目标、选择平台、生成采集计划、调用受控采集工具、等待结果、分析数据并生成可追溯报告。
 
-Phase 12.4 已 PASS；当前开始按本章既定边界进入 Phase AI-1，现有采集行为保持不变。
+Phase 13 已 PASS；七个平台均已进入当前产品支持范围。下一步按本章既定边界进入 Phase AI-1，现有采集行为保持不变。
 
 ### Architecture
 
@@ -474,16 +491,15 @@ analysis_reports
 
 #### Platform Registry
 
-长期目标平台为 XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieba、Zhihu。当前只有 XHS 与 Bilibili 已完成真实验证；Douyin、Kuaishou、Weibo、Tieba、Zhihu 仅进入规划，不注册为当前产品已支持平台，也不实现 Adapter、界面或采集链路。
+Platform Registry 当前支持 XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieba、Zhihu；七个平台均已完成 Adapter、Task、真实 Search、Result Center preview/export 和清理验证。AI 层未来只读取该注册表，不维护第二份平台清单。
 
 ### Non-goals
 
 - 在 Phase AI-1 提前实现 AgentService、Agent Runtime、Tool Registry、Planner、分析或报告功能；
 - 本地模型权重管理、GPU 管理、模型训练、模型文件导入或模型部署；
-- 修改 `../MediaCrawler-main/`；
+- 对 `../MediaCrawler-main/` 做未记录、非必要或扩大行为面的修改；
 - 改变 CrawlerGateway、PlatformAdapter、Result Center、TaskService 或 Scheduler 的现有契约；
-- 为五个未验证平台提前创建 Adapter、分支或空实现；
-- 进入 Phase 13/14 实现。
+- 为尚未验证的新平台提前创建 Adapter、分支或空实现；
 
 ### Security Boundary
 

@@ -372,45 +372,49 @@ const mockRecords: ResultRecord[] = [
   },
 ];
 
+function mockPlatform(
+  id: string,
+  name: string,
+  minItems: number,
+  crawlerTypes: PlatformDefinition["crawlerTypes"],
+  inputs: PlatformDefinition["inputs"],
+  defaultMaxItems = minItems,
+): PlatformDefinition {
+  return {
+    id, name, crawlerTypes, inputs,
+    loginMethods: ["qrcode"],
+    browserModes: ["managed", "existing"],
+    capabilities: {
+      search: crawlerTypes.includes("search"), detail: crawlerTypes.includes("detail"),
+      creator: crawlerTypes.includes("creator"), comments: true, subComments: true, media: false,
+    },
+    defaults: { maxItems: defaultMaxItems, comments: false, subComments: false, headless: false },
+    limits: { minItems, maxItems: 10_000 },
+    result: { datasets: ["contents", "comments"], formats: ["jsonl", "json", "csv", "excel"] },
+  };
+}
+
 const mockPlatforms: PlatformDefinition[] = [
-  {
-    id: "xhs",
-    name: "小红书",
-    crawlerTypes: ["search", "detail", "creator"],
-    loginMethods: ["qrcode"],
-    browserModes: ["managed", "existing"],
-    inputs: { search: "关键词", detail: "内容 ID / 内容链接", creator: "作者 ID / 作者主页链接" },
-    capabilities: { search: true, detail: true, creator: true, comments: true, subComments: true, media: false },
-    defaults: { maxItems: 3, comments: false, subComments: false, headless: false },
-    limits: { minItems: 1, maxItems: 10_000 },
-    result: { datasets: ["contents", "comments"], formats: ["jsonl", "json", "csv", "excel"] },
-  },
-  {
-    id: "bili",
-    name: "哔哩哔哩",
-    crawlerTypes: ["search", "detail"],
-    loginMethods: ["qrcode"],
-    browserModes: ["managed", "existing"],
-    inputs: { search: "关键词", detail: "视频 BV 号 / 视频链接" },
-    capabilities: { search: true, detail: true, creator: false, comments: true, subComments: true, media: false },
-    defaults: { maxItems: 20, comments: false, subComments: false, headless: false },
-    limits: { minItems: 20, maxItems: 10_000 },
-    result: { datasets: ["contents", "comments"], formats: ["jsonl", "json", "csv", "excel"] },
-  },
+  mockPlatform("xhs", "小红书", 1, ["search", "detail", "creator"], { search: "关键词", detail: "内容 ID / 内容链接", creator: "作者 ID / 作者主页链接" }, 3),
+  mockPlatform("bili", "哔哩哔哩", 20, ["search", "detail"], { search: "关键词", detail: "视频 BV 号 / 视频链接" }),
+  mockPlatform("dy", "抖音", 10, ["search", "detail"], { search: "关键词", detail: "视频 ID / 视频链接" }),
+  mockPlatform("ks", "快手", 20, ["search", "detail"], { search: "关键词", detail: "视频 ID / 视频链接" }),
+  mockPlatform("wb", "微博", 10, ["search", "detail"], { search: "关键词", detail: "微博 ID" }),
+  mockPlatform("tieba", "百度贴吧", 10, ["search", "detail", "creator"], { search: "关键词", detail: "帖子 ID / 帖子链接", creator: "作者 portrait ID / 主页链接" }),
+  mockPlatform("zhihu", "知乎", 20, ["search", "detail"], { search: "关键词", detail: "回答 / 文章 / 视频链接" }),
 ];
 
-const mockAccounts: PlatformSession[] = [
-  {
-    platform: "xhs", platformName: "小红书", profileId: "cdp_xhs_user_data_dir",
-    status: "logged_in", lastVerifiedAt: now(), updatedAt: now(),
-    errorCode: null, errorMessage: null, supportsLogout: true,
-  },
-  {
-    platform: "bili", platformName: "哔哩哔哩", profileId: "cdp_bili_user_data_dir",
-    status: "logged_out", lastVerifiedAt: null, updatedAt: now(),
-    errorCode: null, errorMessage: null, supportsLogout: true,
-  },
-];
+const mockAccounts: PlatformSession[] = mockPlatforms.map((platform, index) => ({
+  platform: platform.id,
+  platformName: platform.name,
+  profileId: `cdp_${platform.id}_user_data_dir`,
+  status: index === 0 ? "logged_in" : "logged_out",
+  lastVerifiedAt: index === 0 ? now() : null,
+  updatedAt: now(),
+  errorCode: null,
+  errorMessage: null,
+  supportsLogout: true,
+}));
 
 const mockSettings: AppSettings = {
   general: { language: "zh-CN", theme: "light", startBehavior: "dashboard" },

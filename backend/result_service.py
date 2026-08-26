@@ -89,7 +89,7 @@ class ResultService:
                         id=f"dataset_{uuid4().hex}",
                         result_id=result_id,
                         task_id=task.id,
-                        dataset_type=adapter.dataset_type(path.stem, path.suffix.lower()),
+                        dataset_type=adapter.parse_result(path.stem, path.suffix.lower()),
                         format=self._format(path),
                         path=path,
                         size=state.size,
@@ -131,7 +131,7 @@ class ResultService:
         search_root = root if save_format == "excel" else root / save_format
         states: dict[Path, _FileState] = {}
         for path in search_root.glob(pattern) if search_root.is_dir() else ():
-            if adapter.dataset_type(path.stem, path.suffix.lower()) not in {
+            if adapter.parse_result(path.stem, path.suffix.lower()) not in {
                 "contents", "comments", "creators", "workbook"
             }:
                 continue
@@ -223,7 +223,7 @@ class ResultService:
         wanted = query.casefold().strip()
         adapter = get_platform_adapter(self.task_repository.get(task_id).platform)
         for safe in self._task_records(file):
-            normalized = adapter.normalize(file.dataset_type, safe)
+            normalized = adapter.normalize_result(file.dataset_type, safe)
             if wanted and wanted not in " ".join(
                 str(normalized.get(key, "")) for key in ("title", "content", "author")
             ).casefold():

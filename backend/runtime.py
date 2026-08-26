@@ -266,4 +266,5 @@ class ProcessManager:
                 signaled = True
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
+        psutil.wait_procs(processes, timeout=1)
         return (processes, signaled) if kill else processes

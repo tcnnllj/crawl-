@@ -96,6 +96,7 @@ class SQLiteAccountRepository:
 class AccountService:
     VERIFY_TIMEOUT = 75
     LOGIN_TIMEOUT = 150
+    LOGIN_SETTLE_SECONDS = 6
 
     def __init__(
         self,
@@ -241,8 +242,13 @@ class AccountService:
                 if event_task in done:
                     event = event_task.result()
                     if event == "logged_in":
+                        await asyncio.wait(
+                            {wait_task}, timeout=self.LOGIN_SETTLE_SECONDS
+                        )
                         self._set(platform, AccountStatus.LOGGED_IN, verified=True)
-                        await self._stop(run_id)
+                        if not wait_task.done():
+                            await self._stop(run_id)
+                            await asyncio.gather(wait_task, return_exceptions=True)
                         return
                     if event == "running":
                         login_confirmed = True
@@ -262,7 +268,7 @@ class AccountService:
                     result = wait_task.result()
                     if self._shutting_down:
                         return
-                    if login_confirmed and result.success:
+                    if login_confirmed:
                         self._set(platform, AccountStatus.LOGGED_IN, verified=True)
                         return
                     code = "ACCOUNT_PROCESS_FAILED" if result.exit_code else "ACCOUNT_STATUS_UNKNOWN"

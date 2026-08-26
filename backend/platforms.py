@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic_core import PydanticCustomError
+
 
 @dataclass(frozen=True)
 class PlatformDefinition:
@@ -22,6 +24,16 @@ class PlatformDefinition:
     result_datasets: tuple[str, ...] = ("contents", "comments")
     result_formats: tuple[str, ...] = ("jsonl", "json", "csv", "excel")
 
+    def capabilities(self) -> dict[str, bool]:
+        return {
+            "search": "search" in self.crawler_types,
+            "detail": "detail" in self.crawler_types,
+            "creator": "creator" in self.crawler_types,
+            "comments": self.comments,
+            "subComments": self.sub_comments,
+            "media": self.media,
+        }
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
@@ -30,14 +42,7 @@ class PlatformDefinition:
             "loginMethods": list(self.login_methods),
             "browserModes": list(self.browser_modes),
             "inputs": self.input_labels,
-            "capabilities": {
-                "search": "search" in self.crawler_types,
-                "detail": "detail" in self.crawler_types,
-                "creator": "creator" in self.crawler_types,
-                "comments": self.comments,
-                "subComments": self.sub_comments,
-                "media": self.media,
-            },
+            "capabilities": self.capabilities(),
             "defaults": {
                 "maxItems": self.default_max_items,
                 "comments": False,
@@ -66,34 +71,76 @@ class PlatformAdapter:
     account_logged_in_markers: tuple[str, ...]
     account_logged_out_markers: tuple[str, ...]
     excel_directory: str | None = None
+    result_directory_name: str | None = None
     auth_expired_markers: tuple[str, ...] = ()
     platform_limit_markers: tuple[str, ...] = ()
 
-    def validate(
-        self,
-        crawler_type: str,
-        login_type: str,
-        max_items: int,
-        comments: bool,
-        sub_comments: bool,
-    ) -> None:
+    def capabilities(self) -> dict[str, bool]:
+        return self.definition.capabilities()
+
+    def validate_request(self, request: Any) -> None:
         definition = self.definition
-        if crawler_type not in definition.crawler_types:
-            raise ValueError(f"{definition.id} does not support {crawler_type}")
-        if login_type not in definition.runtime_login_methods:
-            raise ValueError(f"{definition.id} does not support {login_type} login")
-        if crawler_type == "search" and max_items < definition.search_min_items:
+        if request.crawler_type not in definition.crawler_types:
+            raise PydanticCustomError(
+                "unsupported_capability",
+                f"{definition.id} does not support {request.crawler_type}",
+            )
+        if request.login_type not in definition.runtime_login_methods:
+            raise PydanticCustomError(
+                "unsupported_capability",
+                f"{definition.id} does not support {request.login_type} login",
+            )
+        if request.crawler_type == "search" and request.max_items < definition.search_min_items:
             raise ValueError(
                 f"{definition.id} search requires at least {definition.search_min_items} items"
             )
-        if max_items > definition.max_items:
+        if request.max_items > definition.max_items:
             raise ValueError(f"{definition.id} supports at most {definition.max_items} items")
-        if comments and not definition.comments:
-            raise ValueError(f"{definition.id} does not support comments")
-        if sub_comments and not definition.sub_comments:
-            raise ValueError(f"{definition.id} does not support sub-comments")
+        if request.comments and not definition.comments:
+            raise PydanticCustomError(
+                "unsupported_capability", f"{definition.id} does not support comments"
+            )
+        if request.sub_comments and not definition.sub_comments:
+            raise PydanticCustomError(
+                "unsupported_capability", f"{definition.id} does not support sub-comments"
+            )
 
-    def dataset_type(self, stem: str, suffix: str) -> str:
+    def create_task(self, request: Any) -> Any:
+        self.validate_request(request)
+        return request
+
+    def build_command(self, request: Any) -> list[str]:
+        input_flag = {
+            "search": "--keywords",
+            "detail": "--specified_id",
+            "creator": "--creator_id",
+        }[request.crawler_type]
+        command = [
+            "uv", "run", "python", "main.py",
+            "--platform", request.platform,
+            "--lt", request.login_type,
+            "--type", request.crawler_type,
+            input_flag, request.input,
+            "--crawler_max_notes_count", str(request.max_items),
+            "--get_comment", str(request.comments).lower(),
+            "--get_sub_comment", str(request.sub_comments).lower(),
+            "--save_data_option", request.save_option,
+            "--headless", str(request.headless).lower(),
+            "--cdp_connect_existing", str(request.browser_mode == "existing").lower(),
+        ]
+        if request.cookies:
+            command.extend(["--cookies", request.cookies])
+        if request.proxy_mode == "manual":
+            command.extend([
+                "--enable_ip_proxy", "true",
+                "--ip_proxy_provider_name", "static",
+                "--static_proxy_url", request.proxy_url,
+            ])
+        else:
+            command.extend(["--enable_ip_proxy", "false"])
+        return command
+
+    def parse_result(self, stem: str, suffix: str) -> str:
         if suffix == ".xlsx":
             return "workbook"
         for source, target in self.dataset_aliases.items():
@@ -104,13 +151,26 @@ class PlatformAdapter:
     def result_directory(self, save_format: str) -> str:
         if save_format == "excel" and self.excel_directory:
             return self.excel_directory
-        return self.definition.id
+        return self.result_directory_name or self.definition.id
 
-    def normalize(self, dataset_type: str, raw: dict[str, Any]) -> dict[str, Any]:
+    def normalize_result(self, dataset_type: str, raw: dict[str, Any]) -> dict[str, Any]:
         fields = self.comment_fields if dataset_type == "comments" else self.content_fields
+        legacy = {name: _first(raw, keys) for name, keys in fields.items()}
         return {
+            **legacy,
+            "id": legacy.get("id"),
             "platform": self.definition.id,
-            **{name: _first(raw, keys) for name, keys in fields.items()},
+            "dataset": dataset_type,
+            "author": legacy.get("author"),
+            "content": legacy.get("content"),
+            "timestamp": legacy.get("publishTime"),
+            "metrics": {
+                key: legacy[key]
+                for key in ("likes", "comments", "collects", "shares")
+                if legacy.get(key) is not None
+            },
+            "source_url": legacy.get("url"),
+            "raw_sanitized": raw,
         }
 
     def runtime_parser(self) -> PlatformRuntimeParser:
@@ -284,6 +344,273 @@ _ADAPTERS = {
         account_logged_in_markers=("Use cache login state get web interface successfull!",),
         account_logged_out_markers=("Begin login Bilibili",),
         excel_directory="bilibili",
+    ),
+    "dy": PlatformAdapter(
+        definition=PlatformDefinition(
+            id="dy",
+            display_name="抖音",
+            crawler_types=("search", "detail"),
+            login_methods=("qrcode",),
+            runtime_login_methods=("qrcode", "cookie"),
+            browser_modes=("managed", "existing"),
+            input_labels={"search": "关键词", "detail": "视频 ID / 视频链接"},
+            comments=True,
+            sub_comments=True,
+            media=False,
+            default_max_items=10,
+            search_min_items=10,
+        ),
+        output_markers=("[store.douyin.update_douyin_aweme] douyin aweme id:",),
+        waiting_login_markers=("[DouYinLogin.begin] login finished then check login state",),
+        running_markers=(
+            "[DouYinLogin.begin] Login successful then wait",
+            "[DouYinCrawler.get_creators_and_videos] Begin get douyin creators",
+        ),
+        auth_failure_markers=(
+            "[DouYinLogin.begin] login failed please confirm",
+            "login qrcode not found please confirm",
+        ),
+        platform_limit_markers=("账号也许被风控了",),
+        content_fields={
+            "id": ("aweme_id",),
+            "title": ("title",),
+            "content": ("desc",),
+            "author": ("nickname",),
+            "url": ("aweme_url",),
+            "publishTime": ("create_time",),
+            "likes": ("liked_count",),
+            "comments": ("comment_count",),
+            "collects": ("collected_count",),
+            "shares": ("share_count",),
+        },
+        comment_fields={
+            "id": ("comment_id",),
+            "contentId": ("aweme_id",),
+            "author": ("nickname",),
+            "content": ("content",),
+            "publishTime": ("create_time",),
+            "likes": ("like_count",),
+            "parentId": ("parent_comment_id",),
+        },
+        dataset_aliases={"contents": "contents", "comments": "comments"},
+        managed_profile="cdp_dy_user_data_dir",
+        account_logged_in_markers=("[DouYinLogin.begin] Login successful then wait",),
+        account_logged_out_markers=(),
+        result_directory_name="douyin",
+    ),
+    "ks": PlatformAdapter(
+        definition=PlatformDefinition(
+            id="ks",
+            display_name="快手",
+            crawler_types=("search", "detail"),
+            login_methods=("qrcode",),
+            runtime_login_methods=("qrcode", "cookie"),
+            browser_modes=("managed", "existing"),
+            input_labels={"search": "关键词", "detail": "视频 ID / 视频链接"},
+            comments=True,
+            sub_comments=True,
+            media=False,
+            default_max_items=20,
+            search_min_items=20,
+        ),
+        output_markers=("[store.kuaishou.update_kuaishou_video] Kuaishou video id:",),
+        waiting_login_markers=("[KuaishouLogin.login_by_qrcode] waiting for scan code login",),
+        running_markers=(
+            "[KuaishouLogin.login_by_qrcode] Login successful then wait",
+            "[KuaiShouCrawler.get_creators_and_videos] Begin get kuaishou creators",
+        ),
+        auth_failure_markers=(
+            "Login kuaishou failed by qrcode login method",
+            "login failed , have not found qrcode",
+        ),
+        platform_limit_markers=("may be been blocked", "result: 50"),
+        content_fields={
+            "id": ("video_id",),
+            "title": ("title",),
+            "content": ("desc",),
+            "author": ("nickname",),
+            "url": ("video_url",),
+            "publishTime": ("create_time",),
+            "likes": ("liked_count",),
+            "comments": ("comment_count",),
+            "collects": ("collected_count",),
+            "shares": ("share_count",),
+        },
+        comment_fields={
+            "id": ("comment_id",),
+            "contentId": ("video_id",),
+            "author": ("nickname",),
+            "content": ("content",),
+            "publishTime": ("create_time",),
+            "likes": ("like_count",),
+            "parentId": ("parent_comment_id",),
+        },
+        dataset_aliases={"contents": "contents", "comments": "comments"},
+        managed_profile="cdp_ks_user_data_dir",
+        account_logged_in_markers=("[KuaishouLogin.login_by_qrcode] Login successful then wait",),
+        account_logged_out_markers=(),
+        result_directory_name="kuaishou",
+    ),
+    "wb": PlatformAdapter(
+        definition=PlatformDefinition(
+            id="wb",
+            display_name="微博",
+            crawler_types=("search", "detail"),
+            login_methods=("qrcode",),
+            runtime_login_methods=("qrcode", "cookie"),
+            browser_modes=("managed", "existing"),
+            input_labels={"search": "关键词", "detail": "微博 ID"},
+            comments=True,
+            sub_comments=True,
+            media=False,
+            default_max_items=10,
+            search_min_items=10,
+        ),
+        output_markers=("[store.weibo.update_weibo_note] weibo note id:",),
+        waiting_login_markers=("[WeiboLogin.login_by_qrcode] Waiting for scan code login",),
+        running_markers=(
+            "[WeiboLogin.login_by_qrcode] Login successful then wait",
+            "[WeiboCrawler.get_creators_and_notes] Begin get weibo creators",
+        ),
+        auth_failure_markers=(
+            "Login weibo failed by qrcode login method",
+            "login failed , have not found qrcode",
+        ),
+        platform_limit_markers=("may be been blocked",),
+        content_fields={
+            "id": ("note_id",),
+            "title": ("content",),
+            "content": ("content",),
+            "author": ("nickname",),
+            "url": ("note_url",),
+            "publishTime": ("create_time",),
+            "likes": ("liked_count",),
+            "comments": ("comments_count",),
+            "collects": ("collected_count",),
+            "shares": ("shared_count",),
+        },
+        comment_fields={
+            "id": ("comment_id",),
+            "contentId": ("note_id",),
+            "author": ("nickname",),
+            "content": ("content",),
+            "publishTime": ("create_time",),
+            "likes": ("comment_like_count",),
+            "parentId": ("parent_comment_id",),
+        },
+        dataset_aliases={"contents": "contents", "comments": "comments"},
+        managed_profile="cdp_wb_user_data_dir",
+        account_logged_in_markers=("[WeiboLogin.login_by_qrcode] Login successful then wait",),
+        account_logged_out_markers=("[WeiboClient.pong] cookie may be invalid",),
+        result_directory_name="weibo",
+    ),
+    "tieba": PlatformAdapter(
+        definition=PlatformDefinition(
+            id="tieba",
+            display_name="百度贴吧",
+            crawler_types=("search", "detail", "creator"),
+            login_methods=("qrcode",),
+            runtime_login_methods=("qrcode", "cookie"),
+            browser_modes=("managed", "existing"),
+            input_labels={
+                "search": "关键词",
+                "detail": "帖子 ID / 帖子链接",
+                "creator": "作者 portrait ID / 主页链接",
+            },
+            comments=True,
+            sub_comments=True,
+            media=False,
+            default_max_items=10,
+            search_min_items=10,
+        ),
+        output_markers=("[store.tieba.update_tieba_note] tieba note:",),
+        waiting_login_markers=("[BaiduTieBaLogin.login_by_qrcode] waiting for scan code login",),
+        running_markers=(
+            "[BaiduTieBaLogin.login_by_qrcode] Login successful then wait",
+            "[TieBaCrawler.get_creators_and_notes] Begin get tieba creators",
+        ),
+        auth_failure_markers=(
+            "Login baidutieba failed by qrcode login method",
+            "login failed , have not found qrcode",
+        ),
+        platform_limit_markers=("security verification",),
+        content_fields={
+            "id": ("note_id",),
+            "title": ("title",),
+            "content": ("desc",),
+            "author": ("user_nickname",),
+            "url": ("note_url",),
+            "publishTime": ("publish_time",),
+            "likes": ("liked_count",),
+            "comments": ("total_replay_num",),
+            "collects": ("collected_count",),
+            "shares": ("share_count",),
+        },
+        comment_fields={
+            "id": ("comment_id",),
+            "contentId": ("note_id",),
+            "author": ("user_nickname",),
+            "content": ("content",),
+            "publishTime": ("publish_time",),
+            "likes": ("like_count",),
+            "parentId": ("parent_comment_id",),
+        },
+        dataset_aliases={"contents": "contents", "comments": "comments", "creators": "creators"},
+        managed_profile="cdp_tieba_user_data_dir",
+        account_logged_in_markers=("[BaiduTieBaLogin.login_by_qrcode] Login successful then wait",),
+        account_logged_out_markers=("No valid login cookies found, need to login",),
+    ),
+    "zhihu": PlatformAdapter(
+        definition=PlatformDefinition(
+            id="zhihu",
+            display_name="知乎",
+            crawler_types=("search", "detail"),
+            login_methods=("qrcode",),
+            runtime_login_methods=("qrcode", "cookie"),
+            browser_modes=("managed", "existing"),
+            input_labels={"search": "关键词", "detail": "回答 / 文章 / 视频链接"},
+            comments=True,
+            sub_comments=True,
+            media=False,
+            default_max_items=20,
+            search_min_items=20,
+        ),
+        output_markers=("[store.zhihu.update_zhihu_content] zhihu content:",),
+        waiting_login_markers=("[ZhiHu.login_by_qrcode] waiting for scan code login",),
+        running_markers=(
+            "[ZhiHu.login_by_qrcode] Login successful then wait",
+            "[ZhihuCrawler.get_creators_and_notes] Begin get xiaohongshu creators",
+        ),
+        auth_failure_markers=(
+            "Login zhihu failed by qrcode login method",
+            "login failed , have not found qrcode",
+        ),
+        platform_limit_markers=("Request failed with status code 429",),
+        content_fields={
+            "id": ("content_id",),
+            "title": ("title",),
+            "content": ("content_text", "desc"),
+            "author": ("user_nickname",),
+            "url": ("content_url",),
+            "publishTime": ("created_time",),
+            "likes": ("voteup_count",),
+            "comments": ("comment_count",),
+            "collects": ("collected_count",),
+            "shares": ("share_count",),
+        },
+        comment_fields={
+            "id": ("comment_id",),
+            "contentId": ("content_id",),
+            "author": ("user_nickname",),
+            "content": ("content",),
+            "publishTime": ("publish_time",),
+            "likes": ("like_count",),
+            "parentId": ("parent_comment_id",),
+        },
+        dataset_aliases={"contents": "contents", "comments": "comments"},
+        managed_profile="cdp_zhihu_user_data_dir",
+        account_logged_in_markers=("[ZhiHu.login_by_qrcode] Login successful then wait",),
+        account_logged_out_markers=("[ZhiHuClient.pong] Ping zhihu failed",),
     ),
 }
 

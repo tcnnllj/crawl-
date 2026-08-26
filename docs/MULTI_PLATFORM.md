@@ -1,26 +1,26 @@
 # Multi-Platform Architecture
 
-Phase 9 makes the existing task and result pipeline platform-independent without adding a second command builder or task state machine.
+Phase 9 made the task and result pipeline platform-independent; Phase 13 completed the same registry-driven path for all seven platforms without adding a second task state machine.
 
 ## Registry and adapter
 
 `backend/platforms.py` is the platform capability authority. Each `PlatformDefinition` supplies the product-visible name, crawler/login/browser modes, input labels, safe defaults and limits, comments/media capability, and result datasets/formats. `GET /api/platforms` projects those definitions to Desktop; `pages.tsx` does not maintain platform rules.
 
-The adjacent `PlatformAdapter` owns only the differences that cannot be generic:
+The adjacent `PlatformAdapter` owns only the differences that cannot be generic and exposes the required surface:
 
-- validate a request against the definition;
+- `capabilities()` and `validate_request()`;
+- `create_task()` and deterministic `build_command()`;
 - recognize stable login, output, and failure markers;
-- map result filenames and upstream directory aliases;
-- normalize content/comment fields.
+- `parse_result()` for filenames/directories and `normalize_result()` for records.
 
-The existing `CrawlerRequest` still builds one deterministic argv list for every platform. `TaskScheduler` still owns the same FIFO and state transitions, and `ResultService` still owns one snapshot/range attribution algorithm.
+`TaskScheduler` still owns the same FIFO and state transitions, and `ResultService` still owns one snapshot/range attribution algorithm. Platform command mapping is delegated by the shared `build_command()` entry point to the selected adapter; TaskService and CrawlerGateway contain no platform branches.
 
 ```text
 GET /api/platforms → platform-driven Desktop form
-Desktop request → CrawlerRequest → PlatformAdapter validation
-                → existing build_command → CrawlerGateway → CLI
+Desktop request → CrawlerRequest → PlatformAdapter validation/create_task
+                → PlatformAdapter build_command → CrawlerGateway → CLI
 CLI logs → PlatformRuntimeParser → existing task state machine
-CLI files → PlatformAdapter discovery/normalization → ResultService
+CLI files → PlatformAdapter parse_result/normalize_result → ResultService
 ```
 
 ## Capability API and request mapping
@@ -29,13 +29,13 @@ The authenticated `GET /api/platforms` response contains product IDs/names, supp
 
 Task creation resolves the adapter before execution. Unsupported platform IDs, crawler/login modes, counts, or comment combinations fail at the API boundary. Cookie mode remains accepted only by the existing runtime-only backend path and continues to require a non-empty secret; the GUI advertises QR only. Desktop always uses the existing managed-browser default.
 
-Bilibili Search has a safe default and minimum of 20 because the audited upstream implementation fetches fixed twenty-item pages. Bilibili Creator is rejected because its loop crawls the creator's complete video history instead of honoring `maxItems`.
+Search minimums follow the audited upstream page sizes: XHS 1, Douyin/Weibo/Tieba 10, Bilibili/Kuaishou/Zhihu 20. Creator remains registered only for XHS and Tieba; Bilibili Creator is rejected because its loop crawls the creator's complete video history instead of honoring `maxItems`. Every unsupported combination returns `UNSUPPORTED_CAPABILITY`.
 
 ## Results and errors
 
-Result discovery remains incremental: a start snapshot and terminal snapshot assign only new records/files to the task. The adapter maps Bilibili's CSV `videos` name to `contents` and its Excel `bilibili` directory/prefix. Record previews include `platform` plus the common content/comment projection; raw data is still sanitized before API/UI/export use.
+Result discovery remains incremental: a start snapshot and terminal snapshot assign only new records/files to the task. Adapter-owned aliases map platform filenames/directories to common datasets. Record previews include `id/platform/dataset/author/content/timestamp/metrics/source_url/raw_sanitized` plus existing compatibility fields; raw data is sanitized before API/UI/export use.
 
-Common browser/network failures and platform-specific authentication, rate-limit, and output evidence are evaluated in one runtime parser path. Technical logs remain bounded and redacted. Bilibili Cookie keys such as `SESSDATA` and `bili_jct` are included in the shared redaction boundary.
+Common browser/network failures and platform-specific authentication, rate-limit, and output evidence are evaluated in one runtime parser path. Technical logs remain bounded and redacted. Shared redaction covers Cookie/auth/token/session/signature keys and URL credentials for every platform.
 
 ## Adding another platform
 
@@ -47,4 +47,4 @@ Common browser/network failures and platform-specific authentication, rate-limit
 6. Run all Python/frontend/Rust checks and verify existing XHS behavior.
 7. Complete a visible real Desktop Search, login, result preview/export, Stop, attribution, persistence, ownership, and cleanup smoke before marking the platform real-verified.
 
-An upstream source change is not part of this procedure. If a product-safe vertical slice requires one, stop and request explicit patch approval first.
+An upstream source change remains exceptional. If a real vertical slice proves one necessary, record the exact behavior, files, reason, risk, focused regression check, and before/after hashes in `docs/UPSTREAM_PATCHES.md`; add the after hashes to the packaging gate. Never patch upstream speculatively.

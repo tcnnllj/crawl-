@@ -300,6 +300,7 @@ class TaskService:
     async def create_task(self, request: CrawlerRequest, auto_start: bool = False) -> CrawlerTask:
         if not self._accepting:
             raise RuntimeError("task service is shutting down")
+        request = get_platform_adapter(request.platform).create_task(request)
         await self._ensure_started()
         now = utc_now()
         task_id = f"task_{uuid4().hex}"

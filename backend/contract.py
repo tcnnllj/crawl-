@@ -44,59 +44,12 @@ class CrawlerRequest(BaseModel):
             self.proxy_url = validate_proxy_url(self.proxy_url)
         elif self.proxy_url:
             raise ValueError("proxy URL is only allowed in manual mode")
-        adapter.validate(
-            self.crawler_type,
-            self.login_type,
-            self.max_items,
-            self.comments,
-            self.sub_comments,
-        )
+        adapter.validate_request(self)
         return self
 
 
 def build_command(request: CrawlerRequest) -> list[str]:
-    input_flag = {
-        "search": "--keywords",
-        "detail": "--specified_id",
-        "creator": "--creator_id",
-    }[request.crawler_type]
-    command = [
-        "uv",
-        "run",
-        "python",
-        "main.py",
-        "--platform",
-        request.platform,
-        "--lt",
-        request.login_type,
-        "--type",
-        request.crawler_type,
-        input_flag,
-        request.input,
-        "--crawler_max_notes_count",
-        str(request.max_items),
-        "--get_comment",
-        str(request.comments).lower(),
-        "--get_sub_comment",
-        str(request.sub_comments).lower(),
-        "--save_data_option",
-        request.save_option,
-        "--headless",
-        str(request.headless).lower(),
-        "--cdp_connect_existing",
-        str(request.browser_mode == "existing").lower(),
-    ]
-    if request.cookies:
-        command.extend(["--cookies", request.cookies])
-    if request.proxy_mode == "manual":
-        command.extend([
-            "--enable_ip_proxy", "true",
-            "--ip_proxy_provider_name", "static",
-            "--static_proxy_url", request.proxy_url,
-        ])
-    else:
-        command.extend(["--enable_ip_proxy", "false"])
-    return command
+    return get_platform_adapter(request.platform).build_command(request)
 
 
 def build_help_command() -> list[str]:
@@ -147,11 +100,11 @@ def validate_proxy_url(value: str) -> str:
 _SECRET_PATTERNS = (
     re.compile(r"(?i)\b(cookie|authorization)\b(\s*:\s*)[^\r\n]+"),
     re.compile(
-        r"(?i)([\"'])(cookie|authorization|password|(?:[\w-]*token)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\1"
+        r"(?i)([\"'])(cookie|authorization|password|(?:[\w-]*token)|(?:[\w-]*sign(?:ature)?)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\1"
         r"(\s*[:=]\s*)([\"']).*?\4"
     ),
     re.compile(
-        r"(?i)\b(cookie|authorization|password|(?:[\w-]*token)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\b"
+        r"(?i)\b(cookie|authorization|password|(?:[\w-]*token)|(?:[\w-]*sign(?:ature)?)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\b"
         r"(\s*[:=]\s*)[^\s,&}\]]+"
     ),
     re.compile(r"(?i)(https?://)([^\s/@:]+):([^\s/@]+)@"),

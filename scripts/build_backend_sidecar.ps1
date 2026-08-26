@@ -29,6 +29,10 @@ $approvedHashes = [ordered]@{
     "tests\test_api_limits.py" = "67F06187C839F25B6E92D720540E144BA23AC84D08A9DF26DE761242D3D4A78B"
     "tests\test_cdp_browser.py" = "440EC0F127B09115E6289EB71DAB5F5668BBC92334928155416720A58EA97E00"
     "tests\test_xhs_core_access_error.py" = "8B5F7D9CC07D9A9FFEBCF45EBC9285E4A82A45E45843F3AC30D8B8D3ACBF0671"
+    "media_platform\tieba\client.py" = "DB8F4FB68E738448F4E387DF21FFD59A1E4CFCD009775FBC52A4F58A4A5D5136"
+    "tests\test_tieba_client_pagination.py" = "05B77717A0316F05D9FB532C320E39C6398123D781AE277CFBFCF586EC334232"
+    "media_platform\zhihu\client.py" = "1275C6D1E96BEC63EF42A62EB6906B868C295DBB2FE0943768CB3AE251FA9D6F"
+    "media_platform\zhihu\core.py" = "B70ECFF7DF6738A345D6CE131E2A9816D87890433FA3D7B593338462E26619BD"
 }
 foreach ($relativePath in $approvedHashes.Keys) {
     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $engineRoot $relativePath)).Hash
@@ -87,7 +91,7 @@ $manifest = [ordered]@{
     sourceFileCount = $sourceFiles.Count
     sourceTreeSha256 = $treeHash
     platformConfiguration = "embedded in backend sidecar"
-    approvedPatch = "XHS_BROWSER_001"
+    approvedPatch = "XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001"
 }
 
 $engineStages = @(

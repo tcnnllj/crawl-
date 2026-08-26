@@ -76,12 +76,22 @@ def test_platform_registry_is_authenticated_and_explicit(tmp_path):
         assert client.get("/api/platforms").status_code == 401
         platforms = client.get("/api/platforms", headers=AUTH).json()
 
-    assert [platform["id"] for platform in platforms] == ["xhs", "bili"]
+    assert [platform["id"] for platform in platforms] == [
+        "xhs", "bili", "dy", "ks", "wb", "tieba", "zhihu"
+    ]
     bili = platforms[1]
     assert bili["crawlerTypes"] == ["search", "detail"]
     assert bili["loginMethods"] == ["qrcode"]
     assert bili["browserModes"] == ["managed", "existing"]
     assert bili["defaults"]["maxItems"] == bili["limits"]["minItems"] == 20
+
+    unsupported = client.post(
+        "/api/tasks",
+        headers=AUTH,
+        json={"platform": "dy", "crawlerType": "creator", "input": "creator"},
+    )
+    assert unsupported.status_code == 400
+    assert unsupported.json()["error"]["code"] == "UNSUPPORTED_CAPABILITY"
 
 
 def test_runner_rejects_non_loopback(monkeypatch):

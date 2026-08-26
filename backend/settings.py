@@ -208,13 +208,7 @@ class SettingsService:
             request.browser_mode = settings.browser.mode
         request.proxy_mode = settings.proxy.mode
         request.proxy_url = settings.proxy.url
-        get_platform_adapter(request.platform).validate(
-            request.crawler_type,
-            request.login_type,
-            request.max_items,
-            request.comments,
-            request.sub_comments,
-        )
+        get_platform_adapter(request.platform).validate_request(request)
 
     def response(self, settings: SettingsUpdate | None = None) -> dict:
         settings = settings or self.get()
