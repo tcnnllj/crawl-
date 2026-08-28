@@ -305,10 +305,10 @@ class ResultService:
         result = self.get_task_result(task_id)
         if not result.files:
             raise ResultFileMissingError("task has no result files")
-        directory = result.files[0].path.parent.resolve()
-        allowed = self.result_root
-        if not directory.is_relative_to(allowed):
-            raise ResultFileMissingError("result folder is outside the engine data directory")
+        file = result.files[0].path
+        if not file.is_file():
+            raise ResultFileMissingError(str(file))
+        directory = file.parent.resolve()
         self._folder_opener(directory)
         return directory
 

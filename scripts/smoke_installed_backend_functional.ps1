@@ -32,9 +32,29 @@ function Wait-TaskStatus([string]$TaskId, [string[]]$Statuses, [int]$Seconds) {
         if ($task.status -in $Statuses) {
             return $task
         }
+        if ($task.status -in @("completed", "failed", "cancelled")) {
+            throw "Task $TaskId stopped at $($task.status): $($task.errorCode) $($task.errorMessage)"
+        }
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "Task $TaskId did not reach $($Statuses -join ', '); last status: $($task.status)."
+}
+
+function Wait-TaskLogMarker([string]$TaskId, [string[]]$Markers, [int]$Seconds) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    do {
+        $task = Get-Task $TaskId
+        $logs = Invoke-RestMethod -Uri "$baseUrl/api/tasks/$TaskId/logs" -Headers $headers -TimeoutSec 3
+        $text = @($logs.lines) -join "`n"
+        if (@($Markers | Where-Object { $text.Contains($_) }).Count -gt 0) {
+            return $task
+        }
+        if ($task.status -in @("completed", "failed", "cancelled")) {
+            throw "Task $TaskId stopped before client initialization at $($task.status): $($task.errorCode) $($task.errorMessage)"
+        }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Task $TaskId did not initialize the Kuaishou client."
 }
 
 if (-not (Test-Path -LiteralPath $backendPath -PathType Leaf)) {
@@ -133,6 +153,21 @@ try {
     Wait-TaskStatus $taskB.id @("starting", "waiting_login", "running") 30 | Out-Null
     Invoke-RestMethod -Method Post -Uri "$baseUrl/api/tasks/$($taskB.id)/stop" -Headers $headers -TimeoutSec 5 | Out-Null
     $taskB = Wait-TaskStatus $taskB.id @("cancelled") 30
+
+    $ksRequest = @{ platform = "ks"; crawlerType = "search"; input = "packaged-kuaishou-smoke"; maxItems = 20 }
+    $ksTask = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/tasks" -Headers $headers `
+        -ContentType "application/json" -Body ($ksRequest | ConvertTo-Json) -TimeoutSec 3
+    Invoke-RestMethod -Method Post -Uri "$baseUrl/api/tasks/$($ksTask.id)/start" -Headers $headers -TimeoutSec 3 | Out-Null
+    $ksTask = Wait-TaskLogMarker $ksTask.id @(
+        "Pong kuaishou failed",
+        "waiting for scan code login",
+        "Login state result",
+        "Login successful"
+    ) 60
+    if ($ksTask.status -ne "completed") {
+        Invoke-RestMethod -Method Post -Uri "$baseUrl/api/tasks/$($ksTask.id)/stop" -Headers $headers -TimeoutSec 5 | Out-Null
+        $ksTask = Wait-TaskStatus $ksTask.id @("cancelled") 30
+    }
     $results = @(Invoke-RestMethod -Uri "$baseUrl/api/results" -Headers $headers -TimeoutSec 5)
     Invoke-RestMethod -Method Post -Uri "$baseUrl/api/shutdown" -Headers $headers -TimeoutSec 3 | Out-Null
     if (-not $backend.WaitForExit(15000)) {
@@ -163,6 +198,7 @@ try {
         QueueObserved = $queueObserved
         TaskA = $taskA.status
         TaskB = $taskB.status
+        Kuaishou = $ksTask.status
         ResultsVisible = $results.Count
         BackendCount = $ownedBackendCount
         OwnedBrowserCount = $ownedBrowserCount

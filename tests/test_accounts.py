@@ -79,7 +79,7 @@ def test_real_markers_drive_session_state_and_persist_no_secrets(tmp_path):
 
     asyncio.run(scenario())
     with repository._connect() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
     assert b"super-secret" not in repository.path.read_bytes()
     restarted = AccountService(SQLiteAccountRepository(repository.path), FakeAccountEngine())
     assert restarted.get_session("xhs").status == AccountStatus.UNKNOWN

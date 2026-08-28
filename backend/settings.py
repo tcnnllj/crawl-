@@ -44,6 +44,7 @@ class BrowserSettings(_SettingsModel):
 
 class DataSettings(_SettingsModel):
     data_directory: str = Field(alias="dataDirectory", min_length=1, max_length=1024)
+    results_directory: str = Field(alias="resultsDirectory", min_length=1, max_length=1024)
 
 
 class ProxySettings(_SettingsModel):
@@ -89,6 +90,13 @@ class SettingsService:
         self.resolver = resolver or RuntimeResolver()
         self.backend_port = backend_port or int(os.environ.get("MEDIACRAWLER_API_PORT", "8765"))
         self._initial_data_root = task_service.data_root.resolve()
+        self._initial_results_root = (
+            task_service.result_service.result_root
+            if task_service.result_service
+            else self.resolver.result_root
+        ).resolve()
+        self._data_roots = {self._initial_data_root}
+        self._result_roots = {self._initial_results_root}
         self._lock = threading.Lock()
         try:
             self._apply(self.get())
@@ -98,13 +106,17 @@ class SettingsService:
     def _connect(self):
         connection = sqlite3.connect(self.database, timeout=10)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
     def _default(self) -> SettingsUpdate:
         return SettingsUpdate(
             general=GeneralSettings(),
             browser=BrowserSettings(),
-            data=DataSettings(data_directory=str(self._initial_data_root)),
+            data=DataSettings(
+                data_directory=str(self._initial_data_root),
+                results_directory=str(self._initial_results_root),
+            ),
             proxy=ProxySettings(),
             advanced=AdvancedSettings(),
         )
@@ -125,7 +137,10 @@ class SettingsService:
                     "startBehavior": row["start_behavior"],
                 },
                 browser={"mode": row["browser_mode"]},
-                data={"dataDirectory": row["data_directory"]},
+                data={
+                    "dataDirectory": row["data_directory"],
+                    "resultsDirectory": row["results_directory"] or str(self._initial_results_root),
+                },
                 proxy={"mode": row["proxy_mode"], "url": row["proxy_url"]},
                 advanced={
                     "defaultMaxItems": row["default_max_items"],
@@ -137,8 +152,21 @@ class SettingsService:
             raise SettingsError("SETTINGS_INVALID", "Stored settings are invalid.", 500) from exc
 
     def update(self, settings: SettingsUpdate) -> SettingsUpdate:
-        directory = self._validate_directory(settings.data.data_directory)
-        settings.data.data_directory = str(directory)
+        settings.data.data_directory = str(self._validate_directory(settings.data.data_directory))
+        settings.data.results_directory = str(self._validate_directory(settings.data.results_directory))
+        current_results = Path(self.get().data.results_directory).resolve()
+        if (
+            Path(settings.data.results_directory) != current_results
+            and (
+                self.task_service.scheduler.active_task_id
+                or self.task_service.repository.get_pending_tasks()
+            )
+        ):
+            raise SettingsError(
+                "DATA_BUSY",
+                "Cancel non-terminal tasks before changing the crawler result directory.",
+                409,
+            )
         now = datetime.now(timezone.utc).isoformat()
         values = (
             settings.general.language,
@@ -146,6 +174,7 @@ class SettingsService:
             settings.general.start_behavior,
             settings.browser.mode,
             settings.data.data_directory,
+            settings.data.results_directory,
             settings.proxy.mode,
             settings.proxy.url,
             settings.advanced.default_max_items,
@@ -156,11 +185,16 @@ class SettingsService:
         try:
             with self._lock, self._connect() as connection:
                 connection.execute(
-                    """INSERT INTO application_settings VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """INSERT INTO application_settings (
+                    id, language, theme, start_behavior, browser_mode, data_directory,
+                    results_directory, proxy_mode, proxy_url, default_max_items,
+                    comments_default, debug_log_level, updated_at
+                    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                     language=excluded.language, theme=excluded.theme,
                     start_behavior=excluded.start_behavior, browser_mode=excluded.browser_mode,
-                    data_directory=excluded.data_directory, proxy_mode=excluded.proxy_mode,
+                    data_directory=excluded.data_directory, results_directory=excluded.results_directory,
+                    proxy_mode=excluded.proxy_mode,
                     proxy_url=excluded.proxy_url, default_max_items=excluded.default_max_items,
                     comments_default=excluded.comments_default, debug_log_level=excluded.debug_log_level,
                     updated_at=excluded.updated_at""",
@@ -177,6 +211,8 @@ class SettingsService:
         if not path.is_absolute():
             raise SettingsError("DIRECTORY_INVALID", "Data directory must be an absolute path.")
         path = path.resolve()
+        if path.parent == path:
+            raise SettingsError("DIRECTORY_INVALID", "A filesystem root cannot be used as a data directory.")
         if not path.is_dir():
             raise SettingsError("DIRECTORY_NOT_FOUND", "Data directory does not exist.")
         try:
@@ -189,12 +225,74 @@ class SettingsService:
     def _apply(self, settings: SettingsUpdate) -> None:
         try:
             data_root = self._validate_directory(settings.data.data_directory)
+            results_root = self._validate_directory(settings.data.results_directory)
         except SettingsError:
             return
         self.task_service.data_root = data_root
+        self._data_roots.add(data_root)
+        self._result_roots.add(results_root)
         if self.task_service.result_service:
             self.task_service.result_service.add_data_root(data_root)
+            self.task_service.result_service.result_root = results_root
+        self.resolver.set_result_root(results_root)
         logging.getLogger().setLevel(settings.advanced.debug_log_level.upper())
+
+    def clear_data(self) -> dict[str, int]:
+        if (
+            self.task_service.scheduler.active_task_id
+            or self.task_service.repository.oldest_queued()
+            or bool(getattr(self.accounts, "is_busy", False))
+        ):
+            raise SettingsError("DATA_BUSY", "Stop active and queued operations before clearing data.", 409)
+
+        settings = self.get()
+        self._validate_directory(settings.data.results_directory)
+        with self._connect() as connection:
+            tasks = connection.execute("SELECT id, output_directory FROM crawler_tasks").fetchall()
+            result_files = connection.execute("SELECT DISTINCT path FROM result_files").fetchall()
+
+        targets: set[Path] = set()
+        for row in tasks:
+            directory = Path(row["output_directory"]).resolve()
+            if not any(directory == root / "tasks" / row["id"] for root in self._data_roots):
+                raise SettingsError("DATA_CLEAR_UNSAFE", "A task directory is outside the expected layout.", 500)
+            targets.add(directory)
+        result_directories = {
+            get_platform_adapter(definition.id).result_directory(save_format)
+            for definition in list_platforms()
+            for save_format in ("jsonl", "excel")
+        }
+        allowed_result_directories = {
+            root / directory for root in self._result_roots for directory in result_directories
+        }
+        for row in result_files:
+            path = Path(row["path"]).resolve()
+            directory = next(
+                (candidate for candidate in allowed_result_directories if path.is_relative_to(candidate)),
+                None,
+            )
+            if directory is None:
+                raise SettingsError("DATA_CLEAR_UNSAFE", "A result file is outside known crawler directories.", 500)
+            targets.add(directory)
+        targets.update(allowed_result_directories)
+
+        removed = 0
+        try:
+            for target in sorted(targets, key=lambda path: len(path.parts), reverse=True):
+                if target.is_dir():
+                    shutil.rmtree(target)
+                    removed += 1
+                elif target.is_file():
+                    target.unlink()
+                    removed += 1
+        except OSError as exc:
+            raise SettingsError("DATA_CLEAR_FAILED", "Application data could not be fully removed.", 500) from exc
+
+        with self._lock, self._connect() as connection:
+            connection.execute("DELETE FROM result_files")
+            connection.execute("DELETE FROM task_results")
+            connection.execute("DELETE FROM crawler_tasks")
+        return {"tasks": len(tasks), "paths": removed}
 
     def apply_task_defaults(self, request: CrawlerRequest) -> None:
         settings = self.get()
@@ -215,10 +313,6 @@ class SettingsService:
         browsers = self._browsers()
         profiles = self._profiles()
         data_root = Path(settings.data.data_directory)
-        try:
-            results_directory = str(self.resolver.resolve().result_root)
-        except Exception:
-            results_directory = "Unavailable"
         response = settings.model_dump(by_alias=True)
         response["browser"].update({
             "currentBrowser": next((item["id"] for item in browsers if item["installed"]), None),
@@ -226,7 +320,6 @@ class SettingsService:
             "managedProfiles": profiles,
         })
         response["data"].update({
-            "resultsDirectory": results_directory,
             "exportDirectory": str(data_root / "tasks") + os.sep + "<task-id>" + os.sep + "exports",
         })
         response["advanced"]["backendPort"] = self.backend_port
@@ -249,11 +342,15 @@ class SettingsService:
             add("sqlite", "SQLite", status, "SQLITE_OK" if status == "ok" else "SQLITE_ERROR", f"quick_check={integrity}; schema={schema}")
         except sqlite3.Error:
             add("sqlite", "SQLite", "error", "SQLITE_ERROR", "Database check failed.")
-        try:
-            directory = self._validate_directory(settings.data.data_directory)
-            add("data", "Data directory", "ok", "DATA_WRITABLE", str(directory))
-        except SettingsError as exc:
-            add("data", "Data directory", "error", exc.code, str(exc))
+        for identifier, label, value in (
+            ("data", "Task and log directory", settings.data.data_directory),
+            ("results", "Crawler result directory", settings.data.results_directory),
+        ):
+            try:
+                directory = self._validate_directory(value)
+                add(identifier, label, "ok", "DATA_WRITABLE", str(directory))
+            except SettingsError as exc:
+                add(identifier, label, "error", exc.code, str(exc))
         browsers = self._browsers()
         installed = [item["name"] for item in browsers if item["installed"]]
         add(
@@ -374,4 +471,4 @@ class SettingsService:
         try:
             return version("mediacrawler-desktop")
         except PackageNotFoundError:
-            return "0.1.0"
+            return "1.0.0"

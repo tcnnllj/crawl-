@@ -1,8 +1,8 @@
 # MediaCrawler Desktop — Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform 接手文档
 
-> 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 当前是 upstream + 已批准 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001` 最小补丁；后续不得无明确理由继续修改。
+> 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 当前是 upstream + 已批准 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001` 最小补丁；后续不得无明确理由继续修改。
 >
-> 最后更新：2026-08-26
+> 最后更新：2026-08-28
 
 ## 新对话快速接手
 
@@ -10,8 +10,8 @@
 WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
 RELEASE_VERSION: 1.0.0
-RELEASE_ARTIFACT: MediaCrawler Desktop_1.0.0_x64-setup.exe (130788015 bytes)
-RELEASE_SHA256: 412A14A6AB5DCD326EF64F808E2F9BFBF80A8ED11EDC81C0C13723DF61E1720A
+RELEASE_ARTIFACT: MediaCrawler Desktop_1.0.0_x64-setup.exe (130793188 bytes)
+RELEASE_SHA256: 2765D0653DA2AB1D30B5C2091D263823DF76ED69A220B21252099E94BBB55DCF
 RELEASE_SIGNATURE: NotSigned
 RELEASE_REPOSITORY: https://github.com/tcnnllj/crawl-
 PHASE_8_PRODUCT_COMMIT: b7a7f32 feat: add task result center
@@ -24,6 +24,7 @@ PHASE_12_4_IMPLEMENTATION_COMMIT: 27dcedb build: add Windows NSIS installer veri
 CURRENT_PHASE: Phase 13 — Multi Platform Completion COMPLETE
 PHASE_12_4_STATUS: PASS
 PHASE_13_STATUS: PASS
+CURRENT_HOTFIX: KUAISHOU_GRAPHQL_001 + configurable task/result paths + safe data clear + test review PASS
 NEXT_PHASE: Phase AI-1 — Model Adapter
 PHASE_9_STARTED: YES — COMPLETE
 PHASE_10_STARTED: YES — COMPLETE
@@ -39,7 +40,7 @@ REAL_VERIFIED_PLATFORMS: xhs, bili, dy, ks, wb, tieba, zhihu
 REAL_VERIFIED: Phase 12.4 clean install/result PASS; Phase 13 all seven real Search/task/result/preview/JSONL export/session/redaction/cleanup PASS
 CAPABILITY_REGISTRY: backend/platforms.py; authenticated GET /api/platforms
 RESULT_NORMALIZATION: adapter-owned dataset aliases, directories and normalized fields
-UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 approved patched；无新理由不得修改）
+UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 + KUAISHOU_GRAPHQL_001 approved patched；无新理由不得修改）
 ```
 
 新对话按以下顺序接手：
@@ -73,9 +74,9 @@ Phase 12.4 安装基线保持 PASS。Phase 13 在现有 Platform Registry、Task
 - Phase 9 已实现 `PlatformDefinition`、`PlatformAdapter`、平台注册表、认证 `GET /api/platforms`、按能力动态表单、通用 runtime/error mapper 及平台结果归一化；
 - Phase 13 已将注册表扩展为 `xhs/bili/dy/ks/wb/tieba/zhihu`，Adapter 统一提供 capabilities/validation/task/command/result parsing/normalization，未在 TaskService、CrawlerGateway、Result Center 或 UI 增加平台分支；
 - Phase 10 已实现 `AccountStatus`、`PlatformSession`、`AccountService`、SQLite v3、认证 account API、真实 Accounts 页面和安全 managed profile 清理；
-- Phase 11 已实现 `SettingsService`、SQLite v4、认证 settings/diagnostics API、General/Browser/Data/Proxy/Advanced 页面、Environment Doctor 与 allowlisted report；
+- Phase 11 已实现 `SettingsService`、认证 settings/diagnostics API、General/Browser/Data/Proxy/Advanced 页面、Environment Doctor 与 allowlisted report；当前 schema 已随结果目录持久化升级至 SQLite v5；
 - Long Term AI Agent Architecture 已在 SDD 定义 AgentService、Planner、受控 Tool Registry、Multi Platform Orchestrator、Model Adapter 和报告链路；下一步为 AI-1，当前仍没有 AI API、Model Adapter 代码、模型依赖、数据表或 UI；
-- 上游只保留三组已记录最小补丁：`XHS_BROWSER_001`（browser ownership/count）、`TIEBA_SEARCH_001`（Search 签名开关）、`ZHIHU_LOG_001`（大型响应改为计数日志）；未新增依赖；
+- 上游只保留四组已记录最小补丁：`XHS_BROWSER_001`（browser ownership/count）、`TIEBA_SEARCH_001`（Search 签名开关）、`ZHIHU_LOG_001`（大型响应改为计数日志）、`KUAISHOU_GRAPHQL_001`（模块相对 GraphQL 资源）；未新增依赖；
 - 产品接口：平台能力、账号 session、任务控制/事件、`/api/results`、任务结果/记录/导出/打开目录，以及宿主专用的认证 `shutdown`；
 - 上游本体自带的 `/api/crawler/*` 仅是只读参考，不属于产品调用链；
 - CLI 的真实参数定义位于 `../MediaCrawler-main/cmd_arg/arg.py`；
@@ -92,7 +93,7 @@ Phase 12.4 安装基线保持 PASS。Phase 13 在现有 Platform Registry、Task
 - AI 业务动作未来必须经过 Tool Registry，不能直接调用 crawler、修改数据库或执行 shell；
 - 不管理本地模型权重、GPU、模型训练、模型文件导入或模型部署；Phase AI-1 只调用外部 API；
 - 相同请求生成确定的参数数组；
-- SQLite v4 保存任务、结果索引、非敏感账号状态与非敏感应用设置，每个任务使用独立结果目录；
+- SQLite v5 保存任务、结果索引、非敏感账号状态、非敏感应用设置与采集结果目录；每个任务使用独立任务/日志/导出目录；
 - 不可靠的进度只显示计数，不显示伪百分比；
 - 原始日志与用户日志分层，Cookie/凭据必须脱敏；
 - 商业用途受仓库许可证限制，商业化前必须完成授权审查。
@@ -195,7 +196,7 @@ backend/engine.py                                     Gateway 与单实例 CLI E
 backend/account.py                                    Account 状态、SQLite repository 与 session 操作编排
 backend/settings.py                                   SettingsService、目录/代理校验、Doctor 与 allowlisted report
 backend/task.py                                       任务领域模型与合法状态转换
-backend/task_repository.py                            SQLite schema v4 迁移与任务查询
+backend/task_repository.py                            SQLite schema v5 迁移与任务查询
 backend/task_service.py                               Service、FIFO Scheduler、恢复与日志
 backend/result.py                                     结果领域模型与稳定错误
 backend/result_repository.py                          SQLite 结果索引
@@ -329,6 +330,12 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-08-27：快手安装版故障根因已关闭：`media_platform/kuaishou/graphql.py` 改为从模块目录读取 7 个 GraphQL 查询，PyInstaller 显式打包资源并以 SHA256 门禁登记 `KUAISHOU_GRAPHQL_001`；不再依赖进程工作目录。
+- 2026-08-27：设置页可分别配置“任务、日志与导出目录”和“采集结果目录”；设置经 schema v5 持久化并同时驱动 ResultService 与 packaged CrawlerGateway，历史数据不自动迁移。
+- 2026-08-27：新增受认证的数据清理入口与 UI 二次确认；只清除任务历史、结果索引、任务日志、导出和已知平台结果目录，保留应用设置、7 个账号状态与浏览器登录 Profile；运行中或排队操作会拒绝清理。
+- 2026-08-27：实际数据清理完成并复核：`crawler_tasks/task_results/result_files=0/0/0`，AppLocalData tasks/results、旧开发结果目录及自定义任务目录文件均为 0；`application_settings=1`、`account_sessions=7` 保留，SQLite schema=5。
+- 2026-08-27：最终回归 PASS：Python `89 passed / 3 skipped`，Frontend `23 passed`，TypeScript/Vite production build PASS，packaged sidecar + GraphQL resource + 真实快手客户端初始化/自定义路径/清理 smoke `4 passed`，`git diff --check` PASS。
+- 2026-08-27：NSIS x64 installer 构建 PASS；`MediaCrawler Desktop_1.0.0_x64-setup.exe` 为 130767408 bytes，SHA256 `81D9432C2A8E8D48F4C6FC13D1499548B23AC71F7F7CC0B17C048ACC9D2562DB`，仍为 NotSigned。
 - 2026-08-25：第三个全新 Windows Sandbox（Windows 11 企业版 10.0.26100 x64）独立复验 PASS；启动前删除 host-side `done.flag`，排除旧结果复用。Python/uv/Node/npm/Rust/Cargo/Git/Visual Studio Build Tools 命令与已安装产品匹配均为 0；installer SHA256 `EB24D5363D1E0FA68653173CA8A5D8693807777C71C4FE3CE3191FC31916184D`，静默安装 exit 0。
 - 2026-08-25：clean Sandbox Desktop first launch、backend `health=ok`、AppLocalData `app.db/tasks/exports/logs/browser_profiles/results`、Doctor `PACKAGED/SIDECAR_READY/ENGINE_OK`、immutable install tree、graceful close、backend/crawler/owned browser=0 与 8765 释放均 PASS。
 - 2026-08-25：安装版 XHS session 由 `expired` 真实重新登录为 `logged_in`；真实 Search 任务 `task_5b5de0e3ce084503ad6ed1216d8e811a` 为 `completed / exit 0`，Result Center `available / 1 record`，API preview 1 条且递归脱敏 PASS。
@@ -918,6 +925,71 @@ NEXT:
 - Phase AI-1 — Model Adapter
 ```
 
+## 2026-08-27 快手、数据路径与清理修复记录
+
+```text
+STATUS:
+PASS
+
+ROOT CAUSE:
+- installed sidecar 缺少 7 个 Kuaishou GraphQL 文件
+- KuaiShouGraphQL 以 cwd 相对路径读取资源；packaged cwd 位于 AppLocalData，因此即使浏览器/CDP 正常也会 FileNotFoundError
+- 原 sidecar/installer smoke 没有启动快手客户端，测试只覆盖了通用健康检查和 XHS 队列
+
+CHANGES:
+- KUAISHOU_GRAPHQL_001: module-relative resource lookup + per-instance query state
+- build_backend_sidecar.ps1: 7-file completeness check + PyInstaller add-data + approved hash gate
+- SQLite schema v5: persist results_directory
+- Settings: separate task/log/export root and crawler result root; both require existing writable absolute directories
+- POST /api/data/clear + Settings UI confirmation: clear task/result records and owned task/platform paths; preserve settings/accounts/profiles
+- installed functional smoke now starts Kuaishou and fails immediately on terminal error
+
+PONYTAIL AUDIT:
+- Lean already. No dependency, architecture split, speculative abstraction or broad refactor added.
+- Existing SettingsService, RuntimeResolver, ResultService, TaskService and API/UI patterns were reused.
+
+VERIFICATION:
+- Python: 89 passed / 3 skipped
+- Frontend: 23 passed; production build PASS
+- Packaged sidecar/Kuaishou live smoke: 4 passed
+- NSIS installer: PASS, 130767408 bytes, SHA256 81D9432C2A8E8D48F4C6FC13D1499548B23AC71F7F7CC0B17C048ACC9D2562DB
+- Actual local task/log/result data: cleared and independently recounted as zero
+
+NOT DONE:
+- New installer was built but not silently installed over the user's current installation.
+- Public signing and clean-machine requalification were not implied by this hotfix.
+```
+
+## 2026-08-28 测试 Review 修复记录
+
+```text
+STATUS:
+PASS
+
+FIXED:
+- Results root changes are rejected while any task is non-terminal, so capture snapshots cannot switch roots mid-task.
+- Historical result folders open from the exact SQLite-indexed file after a later root change.
+- Sidecar builds fail unless all seven non-empty Kuaishou GraphQL resources are present in both source and packaged output.
+- Installed functional smoke waits for a real Kuaishou client initialization marker instead of accepting a generic running state.
+- Python package, FastAPI, Desktop diagnostics, Tauri and Rust release versions are unified at 1.0.0.
+- Data clear rejects active operations, filesystem roots, malformed task/result paths and partial deletion failures; settings, account rows and managed profiles remain intact.
+- Live packaged Kuaishou smoke uses an available ephemeral port and fails immediately if the backend exits.
+
+VERIFICATION:
+- Python compileall: PASS
+- Python: 92 passed / 3 explicit environment-gated skips
+- Frontend: 23 passed; production build PASS (existing bundle-size warning only)
+- Rust: cargo fmt --check and cargo check PASS; cargo test 3 passed (existing linker message only)
+- Backend sidecar rebuild and approved patch/resource gate: PASS
+- Packaged sidecar/auth/resource tests: 3 passed / 1 explicit live skip
+- Packaged Kuaishou real client initialization and configurable path/clear smoke: 1 passed
+- Installed smoke PowerShell parser: PASS
+- NSIS installer build: PASS, 130793188 bytes, SHA256 2765D0653DA2AB1D30B5C2091D263823DF76ED69A220B21252099E94BBB55DCF
+
+NOT RUN:
+- The new setup was not installed over the user's current Windows installation; clean-machine installation remains a release qualification action.
+```
+
 ## 未决事项
 
 - Phase 12.4 clean Windows 与真实安装版 Result/export blocker 已关闭；Phase 13 七平台真实 Search blocker 也已关闭。签名与许可证仍限制公开分发/商业使用，但不改变两阶段 PASS。
@@ -926,8 +998,8 @@ NEXT:
 - upstream 许可证限制非商业学习/研究用途；安装包分发和任何商业用途须先获得书面授权/法律确认。
 - release launcher 已移除 `CARGO_MANIFEST_DIR` 与 `.venv`/uv/sibling engine 运行依赖；debug Tauri 仍有意使用动态发现的产品 `.venv` 与 sibling engine。
 - PyInstaller 6.22.2 允许从现有 upstream venv pathex 收集依赖但警告 PyInstaller 7 将拒绝；Phase 12.4 若升级构建器，先建立单一专用 packaging environment，不在两个仓库 venv 间复制包。
-- production immutable engine resource、AppLocalData crawler work/profile 与 result root 已分离；为保持 upstream 不变，运行所需三个 JS 在 crawler 启动前复制到 writable work root。
-- 上游补丁无独立 Git，升级后必须按 `docs/UPSTREAM_PATCHES.md` 重新审计和重放 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`，不得盲目覆盖。
+- production immutable engine resource、AppLocalData crawler work/profile 与 result root 已分离；三个 JS 在 crawler 启动前复制到 writable work root，7 个 Kuaishou GraphQL 查询随 frozen module 打包。
+- 上游补丁无独立 Git，升级后必须按 `docs/UPSTREAM_PATCHES.md` 重新审计和重放 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001`，不得盲目覆盖。
 - 上游结果仍写入共享的 `data/xhs/<format>/`；Phase 8 以记录区间归属，若无关外部进程在同一任务窗口写同一文件，无法区分该外部增量。
 - Phase 7 历史文件未做猜测性回填；只有 Phase 8 后捕获到明确启动快照的任务进入索引。
 - Excel 当前只索引文件元数据；产品没有加入 openpyxl，因而不提供 workbook record preview。
@@ -943,7 +1015,7 @@ NEXT:
 - `npm run tauri dev` 被 Ctrl+C 强制中断时可能绕过 Rust 正常退出清理；正常窗口关闭已通过。开发中强制中断后应检查 8765，打包阶段再验证 OS kill/崩溃恢复。
 - Windows Job Object 尚未引入；如果打包验证发现浏览器子进程会在树发现前脱离，再在打包阶段处理。
 - Vite 生产构建当前有约 1.14 MB 单包警告；等真实页面或启动性能需要时再按路由拆包。
-- SQLite schema v4 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
+- SQLite schema v5 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
 - production 首次启动只幂等创建 AppLocalData，不覆盖/删除已有文件；source-tree 历史 data 不自动复制，Phase 12.4 installer 如需导入必须设计显式、可回滚且不覆盖的迁移。
 - 代理设置不保存凭据：manual 仅支持无用户名/密码的 HTTP(S) host:port，system 依赖浏览器/系统已有行为；只有明确需要代理认证时才选择并审计 Windows 安全存储。
 - Environment Doctor 在开发模式继续如实报告 `SIDECAR_PLACEHOLDER` warning；packaged executable 已验证报告 `PACKAGED`、`SIDECAR_READY`、`ENGINE_OK` 与 bundled runtime。

@@ -65,6 +65,7 @@ def test_backend_sidecar_health_auth_websocket_and_shutdown(tmp_path):
             check["id"]: check
             for check in client.get("/api/diagnostics", headers=AUTH).json()["checks"]
         }
+        assert checks["desktop"]["message"] == "1.0.0"
         assert checks["development"]["code"] == "PACKAGED"
         assert checks["sidecar"]["code"] == "SIDECAR_READY"
         assert checks["engine"]["code"] == "ENGINE_OK"

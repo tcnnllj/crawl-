@@ -40,6 +40,7 @@ class RuntimeSpec:
 class RuntimeResolver:
     def __init__(self, product_root: Path | None = None):
         self.product_root = product_root or Path(__file__).resolve().parents[1]
+        self._result_root: Path | None = None
 
     @property
     def engine_root(self) -> Path:
@@ -57,8 +58,13 @@ class RuntimeResolver:
 
     @property
     def result_root(self) -> Path:
+        if self._result_root is not None:
+            return self._result_root
         default = self.data_root / "results" if self.packaged else self.engine_root / "data"
         return Path(os.environ.get("MEDIACRAWLER_RESULTS_ROOT", default)).resolve()
+
+    def set_result_root(self, path: Path) -> None:
+        self._result_root = Path(path).resolve()
 
     @property
     def work_root(self) -> Path:

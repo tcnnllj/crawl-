@@ -276,7 +276,7 @@ def create_app(
         await accounts.shutdown()
         await service.shutdown()
 
-    app = FastAPI(title="MediaCrawler Desktop API", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="MediaCrawler Desktop API", version="1.0.0", lifespan=lifespan)
     app.state.task_service = service
     app.state.account_service = accounts
     app.state.settings_service = settings
@@ -387,6 +387,10 @@ def create_app(
     @app.put("/api/settings", dependencies=[Depends(require_token)])
     async def update_settings(request: SettingsUpdate):
         return settings.response(settings.update(request))
+
+    @app.post("/api/data/clear", dependencies=[Depends(require_token)])
+    async def clear_data():
+        return settings.clear_data()
 
     @app.get("/api/diagnostics", dependencies=[Depends(require_token)])
     async def diagnostics():

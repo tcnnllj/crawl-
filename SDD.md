@@ -4,7 +4,7 @@
 >
 > 实现进度：Phase 13 Multi Platform Completion PASS；七个平台真实 Search、Result Center preview/export、session 复用与清理均已验证，下一步进入 Phase AI-1 Model Adapter
 >
-> 更新日期：2026-08-26
+> 更新日期：2026-08-28
 >
 > 长期架构状态：Architecture Updated（2026-08-25）
 >
@@ -12,7 +12,7 @@
 >
 > 产品边界：采集平台、采集引擎和 AI 模型都是可替换的 Adapter；Desktop 只通过本地 API 使用它们。
 
-产品代码位于本仓库。相邻的 `../MediaCrawler-main/` 是上游本体加经批准的 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001` 最小兼容补丁；补丁范围、理由、风险与哈希记录在 `docs/UPSTREAM_PATCHES.md`。桌面软件的新代码、测试和文档仍只放在本仓库，后续上游修改必须有新的明确理由。
+产品代码位于本仓库。相邻的 `../MediaCrawler-main/` 是上游本体加经批准的 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001` 最小兼容补丁；补丁范围、理由、风险与哈希记录在 `docs/UPSTREAM_PATCHES.md`。桌面软件的新代码、测试和文档仍只放在本仓库，后续上游修改必须有新的明确理由。
 
 ## 1. 产品定位与当前范围
 
@@ -153,9 +153,9 @@ data/tasks/<task-id>/
 
 SQLite 是任务列表的事实来源；`task.json` 用于导出和故障恢复。删除任务不得默认删除结果文件，文件删除需单独明确操作。
 
-开发模式下 MediaCrawler 的采集结果仍写入 sibling engine 的 `data/<platform>/<format>/`；生产模式通过上游既有 `--save_data_path` 写入 AppLocalData `data/results/<platform>/<format>/`，并继续作为记录事实来源。Phase 8 通过启动前/终止后快照把新增记录区间归属到任务；JSONL/JSON/CSV 保存 `start_record + record_count`，Excel 保存文件元数据。SQLite 是结果索引事实来源，任务目录只保存元数据、日志和用户显式生成的脱敏导出，不搬运或改写上游文件。
+开发模式下 MediaCrawler 的采集结果默认写入 sibling engine 的 `data/<platform>/<format>/`；生产模式默认通过上游既有 `--save_data_path` 写入 AppLocalData `data/results/<platform>/<format>/`。Settings 可分别切换后续任务/日志/导出根和采集结果根；存在未终结任务时拒绝切换结果根，历史文件继续通过 SQLite 索引预览、导出和打开目录，不自动迁移。Phase 8 通过启动前/终止后快照把新增记录区间归属到任务；JSONL/JSON/CSV 保存 `start_record + record_count`，Excel 保存文件元数据。SQLite 是结果索引事实来源，任务目录只保存元数据、日志和用户显式生成的脱敏导出，不搬运或改写上游文件。
 
-标准库 SQLite schema v2 保留 `crawler_tasks`，并新增 `task_results`、`result_files`；v1 到 v2 使用 `PRAGMA user_version` 事务迁移。含 Cookie 的配置只在当前进程内存中保留明文；持久层仅保存脱敏值，因此这类排队任务重启后以 `MISSING_RUNTIME_SECRET` 失败。
+当前标准库 SQLite schema v5：v2 新增 `task_results`、`result_files`，v3 新增账号状态，v4 新增应用设置，v5 持久化 `results_directory`；升级继续使用 `PRAGMA user_version` 事务迁移。含 Cookie 的配置只在当前进程内存中保留明文；持久层仅保存脱敏值，因此这类排队任务重启后以 `MISSING_RUNTIME_SECRET` 失败。
 
 ## 6. 进程、日志与错误
 
@@ -175,7 +175,7 @@ Phase 7 在产品层集中加入 XHS runtime event parser 和 error mapper。稳
 
 Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册表；Phase 13 沿用该边界注册并真实验证全部七个平台。任务能力与数量边界、command mapping、runtime 标记、错误映射、结果目录/别名/字段归一化由同一权威源提供；Task、Scheduler、API、Desktop 和 Result Center 不新增平台专用状态机。`GET /api/platforms` 是 Desktop 表单的能力来源。审计矩阵和扩展规则见 `docs/PLATFORMS.md`、`docs/MULTI_PLATFORM.md`。
 
-上游兼容补丁保持最小：`XHS_BROWSER_001` 处理 browser ownership 与 XHS Search count；`TIEBA_SEARCH_001` 只修正真实 Search 请求的签名开关；`ZHIHU_LOG_001` 只把两个完整响应/内容列表日志改为计数。构建脚本逐文件校验批准哈希，范围见 `docs/UPSTREAM_PATCHES.md`。
+上游兼容补丁保持最小：`XHS_BROWSER_001` 处理 browser ownership 与 XHS Search count；`TIEBA_SEARCH_001` 只修正真实 Search 请求的签名开关；`ZHIHU_LOG_001` 只把两个完整响应/内容列表日志改为计数；`KUAISHOU_GRAPHQL_001` 只修正 GraphQL 模块相对资源定位与实例查询状态。构建脚本逐文件校验批准哈希，并验证七个 GraphQL 文件真实进入 sidecar，范围见 `docs/UPSTREAM_PATCHES.md`。
 
 ## 7. 安全、合规与许可
 
@@ -255,7 +255,7 @@ Phase 10 已完成：Account Center、真实 session 验证、QR 登录/重新�
 
 - General：简体中文、light / dark / system 主题，以及工作台/新建任务/任务列表启动行为；
 - Browser：Chrome/Edge 自动检测、当前浏览器、managed / existing browser mode 和只读 managed profile 状态；
-- Data：可写的产品数据目录、只读上游结果目录和按任务派生的导出目录；目录变更只影响后续新任务，不自动迁移历史数据；
+- Data：分别配置可写的任务/日志/导出目录与采集结果目录；结果目录变更只影响后续新任务，不自动迁移历史数据，存在未终结任务时拒绝切换；经二次确认可清理任务、日志、导出和采集结果，但保留设置、账号状态与 managed profiles；
 - Proxy：none / system / manual；manual 只接受带显式端口且不含用户名、密码、path、query 或 fragment 的 HTTP(S) 地址。当前未引入安全凭据存储，因此不保存代理密码；
 - Advanced：默认 max items、默认 comments、debug log level，以及只读 backend port；
 - Environment Doctor 检测 Desktop version、Backend health、SQLite、数据目录及写权限、浏览器、MediaCrawler engine、开发版 Python/backend runtime、打包后 sidecar、端口、active crawler 和 known profiles；
@@ -263,7 +263,7 @@ Phase 10 已完成：Account Center、真实 session 验证、QR 登录/重新�
 
 ### Architecture
 
-`UI → TaskApiClient → localhost API → SettingsService → SQLite v4 application_settings` 是唯一设置链路。SettingsService 复用 RuntimeResolver、TaskService/ResultService data root、SQLite、浏览器检测和进程状态；手动代理映射到上游已有 static proxy CLI 参数。数据目录切换保留旧 root 的导出安全边界，不移动历史文件。诊断报告使用显式允许字段，不包含 Cookie、Bearer token、proxy URL/password、session credential、browser storage 或完整敏感 URL。
+`UI → TaskApiClient → localhost API → SettingsService → SQLite v5 application_settings` 是唯一设置链路。SettingsService 复用 RuntimeResolver、TaskService/ResultService roots、SQLite、浏览器检测和进程状态；手动代理映射到上游已有 static proxy CLI 参数。历史任务目录和结果文件继续以已索引路径作为目录、预览和导出安全边界，不移动历史文件。诊断报告使用显式允许字段，不包含 Cookie、Bearer token、proxy URL/password、session credential、browser storage 或完整敏感 URL。
 
 ### Non-goals
 
@@ -275,6 +275,7 @@ Phase 10 已完成：Account Center、真实 session 验证、QR 登录/重新�
 
 - 用户可在 Desktop 查看运行环境、浏览器、Backend、数据目录、端口冲突和 crawler runtime 状态；
 - 设置重启后按定义恢复，非法目录、端口或代理输入有明确错误；
+- 结果目录不能在未终结任务存在时切换；数据清理在任务/账号操作期间拒绝，并保留设置、账号状态和 managed profiles；
 - Environment Doctor 可生成经过自动化敏感字段检查的安全诊断报告。
 
 Phase 11 已完成并通过：SQLite schema v4 migration、认证 Settings/Diagnostics API、React Settings/Environment Doctor、非法目录/权限/代理校验、诊断 allowlist 测试，以及真实 Tauri 设置页、报告生成和正常关闭清理。Phase 12.2 已产出独立 Backend executable 原型；Tauri 仍未连接该产物，因此开发模式 `SIDECAR_PLACEHOLDER` 仍是预期 warning。
@@ -370,7 +371,7 @@ Desktop → API → TaskService → Scheduler → CrawlerGateway → PlatformAda
 - XHS、Weibo、Tieba 完成第二次任务免重新扫码的 session 复用；其余平台在真实任务中直接复用 Account Center/managed profile。Account 状态只保存非敏感状态，不保存明文 Cookie。
 - 七个平台的 preview、export 与任务日志重读均未发现未脱敏 Cookie、Authorization、password、token、session、sign/signature 或 URL credential。
 - Desktop 关闭后 backend、crawler 与 owned browser 均为 0，8765/9222 释放；清理只按产品进程路径和 managed profile 定位，不影响其他浏览器。
-- 必要 upstream 例外只有 `TIEBA_SEARCH_001`（搜索请求不附加会令真实返回退化的签名参数）与 `ZHIHU_LOG_001`（大型响应改为计数日志，避免 stdout 单行超过异步读取上限）；文件、风险、哈希和回归检查见 `docs/UPSTREAM_PATCHES.md`。
+- 必要 upstream 例外为 `TIEBA_SEARCH_001`（搜索请求不附加会令真实返回退化的签名参数）、`ZHIHU_LOG_001`（大型响应改为计数日志，避免 stdout 单行超过异步读取上限）与后续 `KUAISHOU_GRAPHQL_001`（模块相对资源定位）；文件、风险、哈希和回归检查见 `docs/UPSTREAM_PATCHES.md`。
 
 ### Limitations
 

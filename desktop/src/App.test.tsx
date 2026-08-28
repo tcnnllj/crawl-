@@ -131,6 +131,7 @@ describe("desktop app", () => {
     window.location.hash = "#/settings";
     const client = new MockTaskApiClient([], false);
     const update = vi.spyOn(client, "updateSettings");
+    const clear = vi.spyOn(client, "clearData");
     const report = vi.spyOn(client, "createDiagnosticsReport");
     render(<App client={client} />);
 
@@ -138,8 +139,14 @@ describe("desktop app", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
     await waitFor(() => expect(update).toHaveBeenCalled());
 
+    fireEvent.click(screen.getByRole("tab", { name: "数据" }));
+    fireEvent.click(screen.getByRole("button", { name: "清除任务与采集数据" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认清除" }));
+    await waitFor(() => expect(clear).toHaveBeenCalled());
+
     fireEvent.click(screen.getByRole("tab", { name: "环境检查" }));
     expect(await screen.findByText("Desktop version")).toBeInTheDocument();
+    expect(screen.getByText("1.0.0")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "生成脱敏报告" }));
     await waitFor(() => expect(report).toHaveBeenCalled());
     expect(await screen.findByText("mediacrawler-diagnostics-mock.json")).toBeInTheDocument();

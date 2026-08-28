@@ -236,7 +236,7 @@ def test_excel_metadata_missing_file_and_schema_migration(tmp_path):
     migrated = SQLiteTaskRepository(repository.path)
     assert migrated.get(task.id).id == task.id
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 def test_partial_malformed_and_discovery_failure_do_not_change_task_status(tmp_path):
@@ -270,6 +270,9 @@ def test_result_api_is_authenticated_paginated_and_opens_only_indexed_folder(tmp
         encoding="utf-8",
     )
     result = result_service.finish_capture(task)
+    new_root = tmp_path / "new-results"
+    new_root.mkdir()
+    result_service.result_root = new_root
     task_service = TaskService(repository, FakeEngine(), tmp_path / "data", result_service=result_service)
     client = TestClient(create_app(task_service, TOKEN))
 

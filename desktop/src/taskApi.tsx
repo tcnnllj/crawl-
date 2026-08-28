@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react";
-import type { AppSettings, CreateTaskRequest, Diagnostics, DiagnosticsReport, HealthResponse, PlatformDefinition, PlatformSession, ResultExport, ResultRecordPage, SettingsUpdate, Task, TaskEvent, TaskLog, TaskResult } from "./task";
+import type { AppSettings, CreateTaskRequest, DataClearSummary, Diagnostics, DiagnosticsReport, HealthResponse, PlatformDefinition, PlatformSession, ResultExport, ResultRecordPage, SettingsUpdate, Task, TaskEvent, TaskLog, TaskResult } from "./task";
 
 export type Unsubscribe = () => void;
 
@@ -8,6 +8,7 @@ export interface TaskApiClient {
   listPlatforms(): Promise<PlatformDefinition[]>;
   getSettings(): Promise<AppSettings>;
   updateSettings(settings: SettingsUpdate): Promise<AppSettings>;
+  clearData(): Promise<DataClearSummary>;
   getDiagnostics(): Promise<Diagnostics>;
   createDiagnosticsReport(): Promise<DiagnosticsReport>;
   listAccounts(): Promise<PlatformSession[]>;

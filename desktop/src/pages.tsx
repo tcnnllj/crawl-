@@ -404,7 +404,7 @@ export function AccountsPage() {
 
 export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (settings: AppSettings) => void }) {
   const api = useTaskApi();
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const [form] = Form.useForm<SettingsUpdate>();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
@@ -461,6 +461,23 @@ export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (setting
     }
   };
 
+  const clearData = () => modal.confirm({
+    title: "清除所有采集数据？",
+    content: "将删除任务历史、任务日志、导出文件和采集结果；设置与登录会话会保留。此操作不可恢复。",
+    okText: "确认清除",
+    okButtonProps: { danger: true },
+    cancelText: "取消",
+    onOk: async () => {
+      try {
+        const cleared = await api.clearData();
+        message.success(`已清除 ${cleared.tasks} 个任务及其数据`);
+      } catch (reason) {
+        message.error(reason instanceof Error ? reason.message : "清除数据失败");
+        throw reason;
+      }
+    },
+  });
+
   if (loading) return <LoadingBlock />;
   if (error || !settings || !diagnostics) return <ErrorBlock message={error ?? "设置不可用"} />;
   return <Page title="设置与诊断" subtitle="本地配置、运行环境检查与脱敏报告" actions={<Button type="primary" loading={saving} onClick={() => form.submit()}>保存设置</Button>}>
@@ -482,11 +499,12 @@ export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (setting
           </div> },
           { key: "data", label: "数据", forceRender: true, children: <div className="settings-pane">
             <Alert className="status-alert" type="info" showIcon title="不会迁移历史数据" description="修改后仅影响后续新任务及其导出；已有任务和结果保留在原目录。" />
-            <Form.Item name={["data", "dataDirectory"]} label="产品数据目录" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
+            <Form.Item name={["data", "dataDirectory"]} label="任务、日志与导出目录" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
+            <Form.Item name={["data", "resultsDirectory"]} label="采集结果目录" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
             <Descriptions bordered size="small" column={1} items={[
-              { key: "results", label: "采集结果目录", children: <Typography.Text code copyable>{settings.data.resultsDirectory}</Typography.Text> },
               { key: "exports", label: "导出目录", children: <Typography.Text code copyable>{settings.data.exportDirectory}</Typography.Text> },
             ]} />
+            <Button danger onClick={clearData}>清除任务与采集数据</Button>
           </div> },
           { key: "proxy", label: "代理", forceRender: true, children: <div className="settings-pane">
             <Alert className="status-alert" type="warning" showIcon title="不保存代理凭据" description="手动代理只接受不含用户名和密码的 HTTP(S) 地址。" />
@@ -641,7 +659,7 @@ function settingsUpdate(settings: AppSettings): SettingsUpdate {
   return {
     general: { ...settings.general },
     browser: { mode: settings.browser.mode },
-    data: { dataDirectory: settings.data.dataDirectory },
+    data: { dataDirectory: settings.data.dataDirectory, resultsDirectory: settings.data.resultsDirectory },
     proxy: { ...settings.proxy },
     advanced: {
       defaultMaxItems: settings.advanced.defaultMaxItems,

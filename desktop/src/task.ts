@@ -168,9 +168,14 @@ export interface AppSettings {
 export interface SettingsUpdate {
   general: AppSettings["general"];
   browser: Pick<AppSettings["browser"], "mode">;
-  data: Pick<AppSettings["data"], "dataDirectory">;
+  data: Pick<AppSettings["data"], "dataDirectory" | "resultsDirectory">;
   proxy: AppSettings["proxy"];
   advanced: Omit<AppSettings["advanced"], "backendPort">;
+}
+
+export interface DataClearSummary {
+  tasks: number;
+  paths: number;
 }
 
 export interface DiagnosticCheck {

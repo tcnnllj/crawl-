@@ -26,7 +26,7 @@ class TaskRepository(Protocol):
 
 
 class SQLiteTaskRepository:
-    SCHEMA_VERSION = 4
+    SCHEMA_VERSION = 5
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path or Path(__file__).resolve().parents[1] / "data" / "app.db")
@@ -122,6 +122,13 @@ class SQLiteTaskRepository:
                     updated_at TEXT NOT NULL
                 )""")
                 connection.execute("PRAGMA user_version = 4")
+            if version < 5:
+                columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(application_settings)")
+                }
+                if "results_directory" not in columns:
+                    connection.execute("ALTER TABLE application_settings ADD COLUMN results_directory TEXT")
+                connection.execute("PRAGMA user_version = 5")
 
     @staticmethod
     def _values(task: CrawlerTask) -> tuple:

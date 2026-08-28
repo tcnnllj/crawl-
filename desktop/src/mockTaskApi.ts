@@ -1,4 +1,4 @@
-import { ApiError, type AppSettings, type CreateTaskRequest, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
+import { ApiError, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type Subscriber = (event: TaskEvent) => void;
@@ -107,6 +107,15 @@ export class MockTaskApiClient implements TaskApiClient {
     return this.getSettings();
   }
 
+  async clearData(): Promise<DataClearSummary> {
+    const tasks = this.tasks.size;
+    for (const timers of this.timers.values()) timers.forEach(window.clearTimeout);
+    this.tasks.clear();
+    this.logs.clear();
+    this.timers.clear();
+    return { tasks, paths: tasks };
+  }
+
   async getDiagnostics(): Promise<Diagnostics> {
     return structuredClone(mockDiagnostics);
   }
@@ -116,7 +125,7 @@ export class MockTaskApiClient implements TaskApiClient {
       fileName: "mediacrawler-diagnostics-mock.json",
       content: JSON.stringify({
         generatedAt: mockDiagnostics.generatedAt,
-        desktopVersion: "0.1.0",
+        desktopVersion: "1.0.0",
         overallStatus: mockDiagnostics.overallStatus,
         configuration: { browserMode: this.settings.browser.mode, proxyMode: this.settings.proxy.mode },
         checks: mockDiagnostics.checks,
@@ -445,9 +454,9 @@ const mockDiagnostics: Diagnostics = {
   generatedAt: now(),
   overallStatus: "warning",
   checks: [
-    { id: "desktop", label: "Desktop version", status: "ok", code: "DESKTOP_OK", message: "0.1.0" },
+    { id: "desktop", label: "Desktop version", status: "ok", code: "DESKTOP_OK", message: "1.0.0" },
     { id: "backend", label: "Backend health", status: "ok", code: "BACKEND_OK", message: "Local FastAPI service is responding." },
-    { id: "sqlite", label: "SQLite", status: "ok", code: "SQLITE_OK", message: "quick_check=ok; schema=4" },
+    { id: "sqlite", label: "SQLite", status: "ok", code: "SQLITE_OK", message: "quick_check=ok; schema=5" },
     { id: "browser", label: "Browser", status: "ok", code: "BROWSER_OK", message: "Google Chrome, Microsoft Edge" },
     { id: "sidecar", label: "Packaged sidecar", status: "warning", code: "SIDECAR_PLACEHOLDER", message: "Not used in development mode." },
   ],

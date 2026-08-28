@@ -121,24 +121,27 @@ describe("HttpTaskApiClient", () => {
     const update = {
       general: settings.general,
       browser: { mode: settings.browser.mode },
-      data: { dataDirectory: settings.data.dataDirectory },
+      data: { dataDirectory: settings.data.dataDirectory, resultsDirectory: settings.data.resultsDirectory },
       proxy: settings.proxy,
       advanced: { defaultMaxItems: 3, commentsDefault: false, debugLogLevel: "info" as const },
     };
     const fetcher = vi.fn<typeof fetch>()
       .mockImplementationOnce(() => response(settings))
       .mockImplementationOnce(() => response(settings))
+      .mockImplementationOnce(() => response({ tasks: 2, paths: 4 }))
       .mockImplementationOnce(() => response({ generatedAt: task.createdAt, overallStatus: "ok", checks: [] }))
       .mockImplementationOnce(() => response({ fileName: "diagnostics.json", content: "{}" }));
     const client = new HttpTaskApiClient({ baseUrl: "http://127.0.0.1:8765", token: "session-secret" }, fetcher);
 
     expect((await client.getSettings()).advanced.backendPort).toBe(8765);
     await client.updateSettings(update);
+    expect((await client.clearData()).tasks).toBe(2);
     expect((await client.getDiagnostics()).overallStatus).toBe("ok");
     expect((await client.createDiagnosticsReport()).fileName).toBe("diagnostics.json");
     expect(fetcher.mock.calls.map((call) => [String(call[0]), call[1]?.method ?? "GET"])).toEqual([
       ["http://127.0.0.1:8765/api/settings", "GET"],
       ["http://127.0.0.1:8765/api/settings", "PUT"],
+      ["http://127.0.0.1:8765/api/data/clear", "POST"],
       ["http://127.0.0.1:8765/api/diagnostics", "GET"],
       ["http://127.0.0.1:8765/api/diagnostics/report", "POST"],
     ]);

@@ -17,9 +17,14 @@ $distRoot = Join-Path $repoRoot "dist"
 $entry = Join-Path $repoRoot "scripts\backend_sidecar.py"
 $executable = Join-Path $distRoot "backend\backend.exe"
 $tauriBinary = Join-Path $repoRoot "desktop\src-tauri\binaries\backend-$TargetTriple.exe"
+$kuaishouGraphql = Join-Path $engineRoot "media_platform\kuaishou\graphql"
+$kuaishouGraphqlFiles = @(Get-ChildItem -LiteralPath $kuaishouGraphql -Filter "*.graphql" -File | Sort-Object Name)
 
 if (-not (Test-Path -LiteralPath $engineSitePackages -PathType Container)) {
     throw "MediaCrawler dependency environment not found: $engineSitePackages"
+}
+if ($kuaishouGraphqlFiles.Count -ne 7 -or $kuaishouGraphqlFiles.Length -contains 0) {
+    throw "Kuaishou GraphQL resources are incomplete: $kuaishouGraphql"
 }
 
 $approvedHashes = [ordered]@{
@@ -33,6 +38,7 @@ $approvedHashes = [ordered]@{
     "tests\test_tieba_client_pagination.py" = "05B77717A0316F05D9FB532C320E39C6398123D781AE277CFBFCF586EC334232"
     "media_platform\zhihu\client.py" = "1275C6D1E96BEC63EF42A62EB6906B868C295DBB2FE0943768CB3AE251FA9D6F"
     "media_platform\zhihu\core.py" = "B70ECFF7DF6738A345D6CE131E2A9816D87890433FA3D7B593338462E26619BD"
+    "media_platform\kuaishou\graphql.py" = "40B395185FE72BC08F2C6EDBF35F2B7951DD1D1A057F9686AC920F61129594C9"
 }
 foreach ($relativePath in $approvedHashes.Keys) {
     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $engineRoot $relativePath)).Hash
@@ -61,6 +67,7 @@ try {
         --paths $engineRoot `
         --paths $engineSitePackages `
         --hidden-import main `
+        --add-data "$kuaishouGraphql;media_platform/kuaishou/graphql" `
         --collect-all playwright `
         $entry
     if ($LASTEXITCODE -ne 0) {
@@ -73,6 +80,15 @@ try {
 
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw "Backend executable was not created: $executable"
+}
+$packagedGraphql = Join-Path $distRoot "backend\_internal\media_platform\kuaishou\graphql"
+$packagedGraphqlFiles = @(Get-ChildItem -LiteralPath $packagedGraphql -Filter "*.graphql" -File | Sort-Object Name)
+if (
+    $packagedGraphqlFiles.Count -ne 7 `
+    -or $packagedGraphqlFiles.Length -contains 0 `
+    -or (Compare-Object $kuaishouGraphqlFiles.Name $packagedGraphqlFiles.Name)
+) {
+    throw "Packaged Kuaishou GraphQL resources are incomplete: $packagedGraphql"
 }
 
 $sourceFiles = Get-ChildItem -LiteralPath $engineRoot -Recurse -File | Sort-Object FullName
@@ -91,7 +107,7 @@ $manifest = [ordered]@{
     sourceFileCount = $sourceFiles.Count
     sourceTreeSha256 = $treeHash
     platformConfiguration = "embedded in backend sidecar"
-    approvedPatch = "XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001"
+    approvedPatch = "XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 + KUAISHOU_GRAPHQL_001"
 }
 
 $engineStages = @(
