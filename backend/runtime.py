@@ -207,12 +207,17 @@ class ProcessManager:
 
     async def _read(self, stream, source, target, logs, sequence, spec: ProcessSpec) -> None:
         assert stream is not None
-        while line := await stream.readline():
+        def emit(line: bytes, was_truncated: bool = False) -> None:
             sequence[0] += 1
+            text = (
+                "[oversized log line omitted]"
+                if was_truncated
+                else redact_text(line.decode(spec.encoding, errors=spec.errors).rstrip("\r"))
+            )
             entry = LogLine(
                 datetime.now(timezone.utc),
                 source,
-                redact_text(line.decode(spec.encoding, errors=spec.errors).rstrip("\r\n")),
+                text + (" ... [truncated]" if was_truncated else ""),
                 sequence[0],
             )
             target.append(entry)
@@ -222,6 +227,22 @@ class ProcessManager:
                     spec.log_sink(entry)
                 except Exception:
                     pass
+
+        pending = bytearray()
+        truncated = False
+        while chunk := await stream.read(64 * 1024):
+            parts = chunk.split(b"\n")
+            for index, part in enumerate(parts):
+                if not truncated:
+                    remaining = 64 * 1024 - len(pending)
+                    pending.extend(part[:remaining])
+                    truncated = len(part) > remaining
+                if index < len(parts) - 1:
+                    emit(bytes(pending), truncated)
+                    pending.clear()
+                    truncated = False
+        if pending or truncated:
+            emit(bytes(pending), truncated)
 
     def is_running(self, handle: ProcessHandle) -> bool:
         return handle.process.returncode is None

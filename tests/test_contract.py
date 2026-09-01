@@ -162,3 +162,7 @@ def test_xhs_url_token_is_passed_to_process_but_redacted_from_log():
 def test_sensitive_log_text_is_redacted(line):
     assert "secret_value" not in redact_text(line)
     assert "other_secret" not in redact_text(line)
+
+
+def test_non_secret_sign_words_are_not_redacted():
+    assert redact_text("design=modern assignment=homework") == "design=modern assignment=homework"

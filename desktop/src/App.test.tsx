@@ -115,6 +115,26 @@ describe("desktop app", () => {
     expect(screen.getByText(/"xsec_token": "\*\*\*"/)).toBeInTheDocument();
   });
 
+  it("clears the previous task records when selecting a missing result", async () => {
+    const client = new MockTaskApiClient();
+    const [available] = await client.listResults();
+    vi.spyOn(client, "listResults").mockResolvedValue([
+      available,
+      { ...available, id: "result_mock_missing", taskId: "task_mock_missing", status: "missing" },
+    ]);
+    window.location.hash = "#/results?task=task_mock_completed";
+    render(<App client={client} />);
+
+    expect(await screen.findByText("人工智能入门")).toBeInTheDocument();
+    const button = screen.getByText("task_mock_missing").closest("tr")?.querySelector("button");
+    expect(button).not.toBeNull();
+    fireEvent.click(button!);
+
+    expect(await screen.findByText("任务结果 · task_mock_missing")).toBeInTheDocument();
+    expect(screen.getByText("结果文件已不存在")).toBeInTheDocument();
+    expect(screen.queryByText("人工智能入门")).not.toBeInTheDocument();
+  });
+
   it("manages reusable platform sessions from the account center", async () => {
     window.location.hash = "#/accounts";
     const client = new MockTaskApiClient([], false);
@@ -167,6 +187,18 @@ describe("desktop app", () => {
     expect(await screen.findByText("停止中")).toBeInTheDocument();
     client.advanceTask(task.id, "cancelled");
     expect(await screen.findByText("已取消")).toBeInTheDocument();
+  });
+
+  it("refreshes a task started from the task list until it is terminal", async () => {
+    const client = new MockTaskApiClient([], true, 10);
+    const task = await client.createTask(request);
+    window.location.hash = "#/tasks";
+    render(<App client={client} />);
+
+    fireEvent.click(await screen.findByText("开始"));
+    expect(await screen.findByText("排队中")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("已完成")).toBeInTheDocument(), { timeout: 2_500 });
+    expect(screen.getByText(task.id).closest("tr")?.querySelectorAll("button")).toHaveLength(1);
   });
 
   it("maps every backend task status to a label", () => {

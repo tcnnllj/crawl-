@@ -69,7 +69,7 @@ def test_settings_migrate_persist_and_apply_without_moving_history(tmp_path):
         }
         assert {key: persisted.configuration[key] for key in expected} == expected
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert connection.execute("SELECT theme FROM application_settings WHERE id=1").fetchone()[0] == "dark"
 
     restarted = SettingsService(repository.path, service, client.app.state.account_service)
@@ -227,6 +227,71 @@ def test_clear_data_removes_tasks_logs_exports_and_results_but_keeps_settings(tm
         assert connection.execute("SELECT COUNT(*) FROM task_results").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM result_files").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM account_sessions").fetchone()[0] == 1
+
+
+def test_clear_data_remembers_historical_roots_after_restart(tmp_path):
+    client, _, repository, _ = setup_settings(tmp_path)
+    old_tasks = tmp_path / "old-tasks"
+    old_results = tmp_path / "old-results"
+    current_tasks = tmp_path / "current-tasks"
+    current_results = tmp_path / "current-results"
+    for directory in (old_tasks, old_results, current_tasks, current_results):
+        directory.mkdir()
+
+    with client:
+        assert client.put(
+            "/api/settings", headers=AUTH, json=update_payload(old_tasks, old_results)
+        ).status_code == 200
+        task = client.post(
+            "/api/tasks",
+            headers=AUTH,
+            json={"platform": "ks", "crawlerType": "search", "input": "restart-cleanup"},
+        ).json()
+        assert client.post(f"/api/tasks/{task['id']}/stop", headers=AUTH).status_code == 200
+        raw = old_results / "kuaishou" / "jsonl" / "search_contents.jsonl"
+        raw.parent.mkdir(parents=True)
+        raw.write_text("{}\n", encoding="utf-8")
+        with sqlite3.connect(repository.path) as connection:
+            connection.execute(
+                "INSERT INTO task_results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "result-restart", task["id"], "ks", "search", "cancelled",
+                    "partial", task["createdAt"], None,
+                ),
+            )
+            connection.execute(
+                "INSERT INTO result_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "dataset-restart", "result-restart", task["id"], "contents", "jsonl",
+                    str(raw), raw.stat().st_size, task["createdAt"], 0, 1, 0,
+                ),
+            )
+        assert client.put(
+            "/api/settings", headers=AUTH, json=update_payload(current_tasks, current_results)
+        ).status_code == 200
+
+    with sqlite3.connect(repository.path) as connection:
+        connection.execute("DROP TABLE storage_roots")
+        connection.execute("PRAGMA user_version = 5")
+    restarted_repository = SQLiteTaskRepository(repository.path)
+    restarted_service = TaskService(restarted_repository, FakeEngine(), tmp_path / "data")
+    restarted = TestClient(create_app(restarted_service, TOKEN))
+    with restarted:
+        cleared = restarted.post("/api/data/clear", headers=AUTH)
+        assert cleared.status_code == 200, cleared.json()
+        unrelated = old_results / "xhs" / "unrelated.txt"
+        unrelated.parent.mkdir(parents=True)
+        unrelated.write_text("keep", encoding="utf-8")
+        assert restarted.post("/api/data/clear", headers=AUTH).status_code == 200
+        assert unrelated.is_file()
+
+    assert not Path(task["outputDirectory"]).exists()
+    assert not raw.parent.exists()
+    with sqlite3.connect(repository.path) as connection:
+        assert set(connection.execute("SELECT kind, path FROM storage_roots")) == {
+            ("data", str(current_tasks.resolve())),
+            ("results", str(current_results.resolve())),
+        }
 
 
 def test_clear_data_rejects_busy_unsafe_and_failed_deletions(tmp_path, monkeypatch):

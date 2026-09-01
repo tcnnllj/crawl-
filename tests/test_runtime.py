@@ -35,6 +35,26 @@ def test_normal_and_nonzero_exit_capture_separate_streams():
     asyncio.run(scenario())
 
 
+def test_oversized_log_line_does_not_break_process_wait():
+    async def scenario():
+        manager = ProcessManager()
+        handle = await manager.start(ProcessSpec(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.write('x' * 65515 + 'https://alice:synthetic-secret@example.com/')",
+            ],
+            Path.cwd(),
+        ))
+        result = await manager.wait(handle)
+
+        assert result.success
+        assert len(handle.stdout_buffer) == 1
+        assert handle.stdout_buffer[0].text == "[oversized log line omitted] ... [truncated]"
+
+    asyncio.run(scenario())
+
+
 def test_graceful_stop_and_forced_kill():
     async def scenario():
         manager = ProcessManager()

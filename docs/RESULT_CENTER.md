@@ -20,7 +20,7 @@ The v1-to-v2 migration is transactional and leaves `crawler_tasks` unchanged. Ex
 ## Formats
 
 - JSONL: streamed line by line; malformed lines are skipped and counted.
-- CSV: Python standard-library `csv`, UTF-8 BOM accepted, streamed by row.
+- CSV: Python standard-library `csv`, UTF-8 BOM accepted, streamed by row; exported cells beginning with spreadsheet formula prefixes are escaped with a leading apostrophe.
 - JSON: an upstream list or object; parsing requires loading the JSON document.
 - Excel: file/workbook metadata only. Preview is explicitly unavailable because the product has no Excel runtime dependency.
 
@@ -42,7 +42,7 @@ The Desktop Result Center provides task summaries, content/comment tabs, server-
 
 ## Security and limits
 
-Dataset IDs are repository lookups, never paths. Folder opening accepts only indexed directories below the engine data root; exports accept only a repository-known task directory below product `data/tasks`. API preview and export recursively redact Cookie, Authorization, password, session, token fields, URL tokens, and proxy credentials.
+Dataset IDs are repository lookups, never paths. Folder opening accepts only indexed directories below the engine data root; exports accept only a repository-known task directory below product `data/tasks`. API preview and export recursively redact exact credential fields and separated sign/signature suffixes, URL tokens, and proxy credentials without treating ordinary words such as `design` or `assignment` as secrets.
 
 The product scheduler prevents concurrent crawler tasks, but an unrelated external process writing the same upstream file during a run cannot be distinguished by a before/after range. There is no file watcher or historical import. JSON preview is document-sized; add a streaming JSON parser only if measured result sizes require it. No dependency was added.
 

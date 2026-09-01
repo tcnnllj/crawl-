@@ -24,7 +24,7 @@ PHASE_12_4_IMPLEMENTATION_COMMIT: 27dcedb build: add Windows NSIS installer veri
 CURRENT_PHASE: Phase 13 — Multi Platform Completion COMPLETE
 PHASE_12_4_STATUS: PASS
 PHASE_13_STATUS: PASS
-CURRENT_HOTFIX: KUAISHOU_GRAPHQL_001 + configurable task/result paths + safe data clear + test review PASS
+CURRENT_HOTFIX: 2026-08-31 reviewer findings fixed; automated + packaged sidecar verification PASS
 NEXT_PHASE: Phase AI-1 — Model Adapter
 PHASE_9_STARTED: YES — COMPLETE
 PHASE_10_STARTED: YES — COMPLETE
@@ -74,7 +74,7 @@ Phase 12.4 安装基线保持 PASS。Phase 13 在现有 Platform Registry、Task
 - Phase 9 已实现 `PlatformDefinition`、`PlatformAdapter`、平台注册表、认证 `GET /api/platforms`、按能力动态表单、通用 runtime/error mapper 及平台结果归一化；
 - Phase 13 已将注册表扩展为 `xhs/bili/dy/ks/wb/tieba/zhihu`，Adapter 统一提供 capabilities/validation/task/command/result parsing/normalization，未在 TaskService、CrawlerGateway、Result Center 或 UI 增加平台分支；
 - Phase 10 已实现 `AccountStatus`、`PlatformSession`、`AccountService`、SQLite v3、认证 account API、真实 Accounts 页面和安全 managed profile 清理；
-- Phase 11 已实现 `SettingsService`、认证 settings/diagnostics API、General/Browser/Data/Proxy/Advanced 页面、Environment Doctor 与 allowlisted report；当前 schema 已随结果目录持久化升级至 SQLite v5；
+- Phase 11 已实现 `SettingsService`、认证 settings/diagnostics API、General/Browser/Data/Proxy/Advanced 页面、Environment Doctor 与 allowlisted report；当前 schema 已随历史数据/结果根持久化升级至 SQLite v6；
 - Long Term AI Agent Architecture 已在 SDD 定义 AgentService、Planner、受控 Tool Registry、Multi Platform Orchestrator、Model Adapter 和报告链路；下一步为 AI-1，当前仍没有 AI API、Model Adapter 代码、模型依赖、数据表或 UI；
 - 上游只保留四组已记录最小补丁：`XHS_BROWSER_001`（browser ownership/count）、`TIEBA_SEARCH_001`（Search 签名开关）、`ZHIHU_LOG_001`（大型响应改为计数日志）、`KUAISHOU_GRAPHQL_001`（模块相对 GraphQL 资源）；未新增依赖；
 - 产品接口：平台能力、账号 session、任务控制/事件、`/api/results`、任务结果/记录/导出/打开目录，以及宿主专用的认证 `shutdown`；
@@ -93,7 +93,7 @@ Phase 12.4 安装基线保持 PASS。Phase 13 在现有 Platform Registry、Task
 - AI 业务动作未来必须经过 Tool Registry，不能直接调用 crawler、修改数据库或执行 shell；
 - 不管理本地模型权重、GPU、模型训练、模型文件导入或模型部署；Phase AI-1 只调用外部 API；
 - 相同请求生成确定的参数数组；
-- SQLite v5 保存任务、结果索引、非敏感账号状态、非敏感应用设置与采集结果目录；每个任务使用独立任务/日志/导出目录；
+- SQLite v6 保存任务、结果索引、非敏感账号状态、非敏感应用设置、采集结果目录与经验证的历史数据/结果根；每个任务使用独立任务/日志/导出目录；
 - 不可靠的进度只显示计数，不显示伪百分比；
 - 原始日志与用户日志分层，Cookie/凭据必须脱敏；
 - 商业用途受仓库许可证限制，商业化前必须完成授权审查。
@@ -196,7 +196,7 @@ backend/engine.py                                     Gateway 与单实例 CLI E
 backend/account.py                                    Account 状态、SQLite repository 与 session 操作编排
 backend/settings.py                                   SettingsService、目录/代理校验、Doctor 与 allowlisted report
 backend/task.py                                       任务领域模型与合法状态转换
-backend/task_repository.py                            SQLite schema v5 迁移与任务查询
+backend/task_repository.py                            SQLite schema v6 迁移与任务查询
 backend/task_service.py                               Service、FIFO Scheduler、恢复与日志
 backend/result.py                                     结果领域模型与稳定错误
 backend/result_repository.py                          SQLite 结果索引
@@ -330,6 +330,11 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-08-31：reviewer 后续报告的 5 项问题已修复：清理成功后剪除失效历史根、超限日志整行省略、精确凭据键匹配、CSV 公式转义、GraphQL 资源非空校验；完整源码树哈希改为 PowerShell 5.1/7 一致的 ordinal 排序。本轮 review 进一步将生产 `cache` 包纳入完整源码树门禁，并补回 `STOKEN`、`PTOKEN` 与 `sessionid` 脱敏。未新增依赖、抽象或上游修改。
+- 2026-08-31：Python `98 passed / 3 skipped`，Frontend `25 passed`，TypeScript/Vite production build PASS，backend sidecar 完整重建 PASS；manifest 为 `325 files / sourceTreeSha256 f139aa074da7c986e84752c50bb1a88a7f8fb83509fd17c398bbc99add59cb81`，sidecar auth/resource smoke `4 passed / 1 skipped`，`git diff --check` PASS。未运行真实平台、installer 构建/安装或 clean Windows smoke。
+- 2026-08-30：reviewer 报告的 7 项问题已修复：完整结果凭据键脱敏、64 KiB 单行日志有界截断、完整审计源码树打包门禁、SQLite v6 历史根持久化、ResultViewer 跨任务状态隔离、异构字段 CSV 导出、任务列表终态刷新；未新增依赖或上游修改。
+- 2026-08-30：Python `97 passed / 3 skipped`，Frontend `25 passed`，TypeScript/Vite production build PASS，Rust fmt/check PASS + `3 passed`，`git diff --check` PASS。
+- 2026-08-30：backend sidecar 完整重建 PASS；manifest 为 `320 files / sourceTreeSha256 54f98356ca4f1d3b5a74142ea629b9cc89672cae83f079ce2c3e2c24c0f6b6e3`，sidecar auth/resource smoke `2 passed`。未运行真实平台、installer 构建/安装或 clean Windows smoke。
 - 2026-08-27：快手安装版故障根因已关闭：`media_platform/kuaishou/graphql.py` 改为从模块目录读取 7 个 GraphQL 查询，PyInstaller 显式打包资源并以 SHA256 门禁登记 `KUAISHOU_GRAPHQL_001`；不再依赖进程工作目录。
 - 2026-08-27：设置页可分别配置“任务、日志与导出目录”和“采集结果目录”；设置经 schema v5 持久化并同时驱动 ResultService 与 packaged CrawlerGateway，历史数据不自动迁移。
 - 2026-08-27：新增受认证的数据清理入口与 UI 二次确认；只清除任务历史、结果索引、任务日志、导出和已知平台结果目录，保留应用设置、7 个账号状态与浏览器登录 Profile；运行中或排队操作会拒绝清理。
@@ -1015,7 +1020,7 @@ NOT RUN:
 - `npm run tauri dev` 被 Ctrl+C 强制中断时可能绕过 Rust 正常退出清理；正常窗口关闭已通过。开发中强制中断后应检查 8765，打包阶段再验证 OS kill/崩溃恢复。
 - Windows Job Object 尚未引入；如果打包验证发现浏览器子进程会在树发现前脱离，再在打包阶段处理。
 - Vite 生产构建当前有约 1.14 MB 单包警告；等真实页面或启动性能需要时再按路由拆包。
-- SQLite schema v5 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
+- SQLite schema v6 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
 - production 首次启动只幂等创建 AppLocalData，不覆盖/删除已有文件；source-tree 历史 data 不自动复制，Phase 12.4 installer 如需导入必须设计显式、可回滚且不覆盖的迁移。
 - 代理设置不保存凭据：manual 仅支持无用户名/密码的 HTTP(S) host:port，system 依赖浏览器/系统已有行为；只有明确需要代理认证时才选择并审计 Windows 安全存储。
 - Environment Doctor 在开发模式继续如实报告 `SIDECAR_PLACEHOLDER` warning；packaged executable 已验证报告 `PACKAGED`、`SIDECAR_READY`、`ENGINE_OK` 与 bundled runtime。

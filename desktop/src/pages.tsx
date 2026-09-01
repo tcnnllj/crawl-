@@ -169,6 +169,12 @@ export function TasksPage() {
     );
     return () => { active = false; };
   }, [api]);
+  const changing = tasks.some((task) => ["queued", "starting", "waiting_login", "running", "stopping"].includes(task.status));
+  useEffect(() => {
+    if (!changing) return;
+    const timer = window.setInterval(() => void api.listTasks().then(setTasks, () => undefined), 1_000);
+    return () => window.clearInterval(timer);
+  }, [api, changing]);
   const act = async (action: "start" | "stop", task: Task) => {
     try {
       const updated = action === "start" ? await api.startTask(task.id) : await api.stopTask(task.id);
@@ -323,7 +329,7 @@ export function ResultsPage() {
           ]}
         />
       </Card>
-      {selected && <ResultViewer result={selected} />}
+      {selected && <ResultViewer key={selected.id} result={selected} />}
     </Page>
   );
 }

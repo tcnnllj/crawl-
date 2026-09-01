@@ -126,4 +126,4 @@ Recorded result: `1 passed`; both files compiled. Real task `task_a39739caf6d843
 | --- | --- | --- |
 | `media_platform/kuaishou/graphql.py` | Not recorded before diagnosis | `40B395185FE72BC08F2C6EDBF35F2B7951DD1D1A057F9686AC920F61129594C9` |
 
-The packaging gate in `scripts/build_backend_sidecar.ps1` verifies all eleven patched source/test files before creating the sidecar and records `XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 + KUAISHOU_GRAPHQL_001` in the runtime manifest.
+The packaging gate in `scripts/build_backend_sidecar.ps1` verifies all eleven patched source/test files plus the complete audited source tree using ordinal path ordering (excluding generated data, caches, dependency environments, browser profiles, and build outputs) before creating the sidecar. It also requires all seven packaged GraphQL files to be present and nonempty, and records `XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 + KUAISHOU_GRAPHQL_001` in the runtime manifest.

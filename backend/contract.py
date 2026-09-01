@@ -100,11 +100,11 @@ def validate_proxy_url(value: str) -> str:
 _SECRET_PATTERNS = (
     re.compile(r"(?i)\b(cookie|authorization)\b(\s*:\s*)[^\r\n]+"),
     re.compile(
-        r"(?i)([\"'])(cookie|authorization|password|(?:[\w-]*token)|(?:[\w-]*sign(?:ature)?)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\1"
+        r"(?i)([\"'])(cookie|authorization|password|(?:[\w-]*token)|(?:sign(?:ature)?|[\w-]+[-_]sign(?:ature)?)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\1"
         r"(\s*[:=]\s*)([\"']).*?\4"
     ),
     re.compile(
-        r"(?i)\b(cookie|authorization|password|(?:[\w-]*token)|(?:[\w-]*sign(?:ature)?)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\b"
+        r"(?i)\b(cookie|authorization|password|(?:[\w-]*token)|(?:sign(?:ature)?|[\w-]+[-_]sign(?:ature)?)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\b"
         r"(\s*[:=]\s*)[^\s,&}\]]+"
     ),
     re.compile(r"(?i)(https?://)([^\s/@:]+):([^\s/@]+)@"),

@@ -155,7 +155,7 @@ SQLite 是任务列表的事实来源；`task.json` 用于导出和故障恢复�
 
 开发模式下 MediaCrawler 的采集结果默认写入 sibling engine 的 `data/<platform>/<format>/`；生产模式默认通过上游既有 `--save_data_path` 写入 AppLocalData `data/results/<platform>/<format>/`。Settings 可分别切换后续任务/日志/导出根和采集结果根；存在未终结任务时拒绝切换结果根，历史文件继续通过 SQLite 索引预览、导出和打开目录，不自动迁移。Phase 8 通过启动前/终止后快照把新增记录区间归属到任务；JSONL/JSON/CSV 保存 `start_record + record_count`，Excel 保存文件元数据。SQLite 是结果索引事实来源，任务目录只保存元数据、日志和用户显式生成的脱敏导出，不搬运或改写上游文件。
 
-当前标准库 SQLite schema v5：v2 新增 `task_results`、`result_files`，v3 新增账号状态，v4 新增应用设置，v5 持久化 `results_directory`；升级继续使用 `PRAGMA user_version` 事务迁移。含 Cookie 的配置只在当前进程内存中保留明文；持久层仅保存脱敏值，因此这类排队任务重启后以 `MISSING_RUNTIME_SECRET` 失败。
+当前标准库 SQLite schema v6：v2 新增 `task_results`、`result_files`，v3 新增账号状态，v4 新增应用设置，v5 持久化 `results_directory`，v6 持久化经设置验证的数据/结果历史根目录，保证切换目录并重启后仍能安全预览、导出和清理历史数据；成功清理数据后会剪除失效历史根，只保留当前已验证根，避免后续清理波及已无索引归属的文件。升级继续使用 `PRAGMA user_version` 事务迁移。含 Cookie 的配置只在当前进程内存中保留明文；持久层仅保存脱敏值，因此这类排队任务重启后以 `MISSING_RUNTIME_SECRET` 失败。
 
 ## 6. 进程、日志与错误
 
@@ -175,7 +175,7 @@ Phase 7 在产品层集中加入 XHS runtime event parser 和 error mapper。稳
 
 Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册表；Phase 13 沿用该边界注册并真实验证全部七个平台。任务能力与数量边界、command mapping、runtime 标记、错误映射、结果目录/别名/字段归一化由同一权威源提供；Task、Scheduler、API、Desktop 和 Result Center 不新增平台专用状态机。`GET /api/platforms` 是 Desktop 表单的能力来源。审计矩阵和扩展规则见 `docs/PLATFORMS.md`、`docs/MULTI_PLATFORM.md`。
 
-上游兼容补丁保持最小：`XHS_BROWSER_001` 处理 browser ownership 与 XHS Search count；`TIEBA_SEARCH_001` 只修正真实 Search 请求的签名开关；`ZHIHU_LOG_001` 只把两个完整响应/内容列表日志改为计数；`KUAISHOU_GRAPHQL_001` 只修正 GraphQL 模块相对资源定位与实例查询状态。构建脚本逐文件校验批准哈希，并验证七个 GraphQL 文件真实进入 sidecar，范围见 `docs/UPSTREAM_PATCHES.md`。
+上游兼容补丁保持最小：`XHS_BROWSER_001` 处理 browser ownership 与 XHS Search count；`TIEBA_SEARCH_001` 只修正真实 Search 请求的签名开关；`ZHIHU_LOG_001` 只把两个完整响应/内容列表日志改为计数；`KUAISHOU_GRAPHQL_001` 只修正 GraphQL 模块相对资源定位与实例查询状态。构建脚本逐文件校验批准补丁哈希、校验完整审计源码树哈希，并验证七个 GraphQL 文件真实进入 sidecar，范围见 `docs/UPSTREAM_PATCHES.md`。
 
 ## 7. 安全、合规与许可
 
@@ -263,7 +263,7 @@ Phase 10 已完成：Account Center、真实 session 验证、QR 登录/重新�
 
 ### Architecture
 
-`UI → TaskApiClient → localhost API → SettingsService → SQLite v5 application_settings` 是唯一设置链路。SettingsService 复用 RuntimeResolver、TaskService/ResultService roots、SQLite、浏览器检测和进程状态；手动代理映射到上游已有 static proxy CLI 参数。历史任务目录和结果文件继续以已索引路径作为目录、预览和导出安全边界，不移动历史文件。诊断报告使用显式允许字段，不包含 Cookie、Bearer token、proxy URL/password、session credential、browser storage 或完整敏感 URL。
+`UI → TaskApiClient → localhost API → SettingsService → SQLite v6 application_settings/storage_roots` 是唯一设置链路。SettingsService 复用 RuntimeResolver、TaskService/ResultService roots、SQLite、浏览器检测和进程状态；手动代理映射到上游已有 static proxy CLI 参数。历史任务目录和结果文件继续以已索引路径及持久化的已验证根目录作为目录、预览、导出和清理安全边界，不移动历史文件。诊断报告使用显式允许字段，不包含 Cookie、Bearer token、proxy URL/password、session credential、browser storage 或完整敏感 URL。
 
 ### Non-goals
 

@@ -26,7 +26,7 @@ class TaskRepository(Protocol):
 
 
 class SQLiteTaskRepository:
-    SCHEMA_VERSION = 5
+    SCHEMA_VERSION = 6
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path or Path(__file__).resolve().parents[1] / "data" / "app.db")
@@ -129,6 +129,36 @@ class SQLiteTaskRepository:
                 if "results_directory" not in columns:
                     connection.execute("ALTER TABLE application_settings ADD COLUMN results_directory TEXT")
                 connection.execute("PRAGMA user_version = 5")
+            if version < 6:
+                connection.execute("""CREATE TABLE IF NOT EXISTS storage_roots (
+                    kind TEXT NOT NULL CHECK (kind IN ('data', 'results')),
+                    path TEXT NOT NULL,
+                    PRIMARY KEY (kind, path)
+                )""")
+                for row in connection.execute(
+                    "SELECT id, output_directory FROM crawler_tasks"
+                ).fetchall():
+                    output = Path(row["output_directory"]).resolve()
+                    if output.name == row["id"] and output.parent.name == "tasks":
+                        connection.execute(
+                            "INSERT OR IGNORE INTO storage_roots VALUES ('data', ?)",
+                            (str(output.parent.parent),),
+                        )
+                for row in connection.execute(
+                    "SELECT format, path FROM result_files"
+                ).fetchall():
+                    result = Path(row["path"]).resolve()
+                    root = None
+                    if row["format"] == "excel":
+                        root = result.parent.parent
+                    elif result.parent.name == row["format"]:
+                        root = result.parent.parent.parent
+                    if root is not None:
+                        connection.execute(
+                            "INSERT OR IGNORE INTO storage_roots VALUES ('results', ?)",
+                            (str(root),),
+                        )
+                connection.execute("PRAGMA user_version = 6")
 
     @staticmethod
     def _values(task: CrawlerTask) -> tuple:

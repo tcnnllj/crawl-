@@ -125,6 +125,56 @@ def test_task_attribution_is_incremental_sanitized_and_persistent(tmp_path):
     assert total == 1 and records[0].normalized["id"] == "B"
 
 
+def test_recursive_sanitize_covers_platform_credential_keys():
+    value = {
+        "sign": "secret",
+        "signature": "secret",
+        "cookies": "secret",
+        "SESSDATA": "secret",
+        "bili_jct": "secret",
+        "dedeuserid_ckmd5": "secret",
+        "STOKEN": "secret",
+        "PTOKEN": "secret",
+        "sessionid": "secret",
+        "nested": {"web_session": "secret", "xsec_token": "secret"},
+    }
+
+    sanitized = ResultService._sanitize(value)
+
+    assert sanitized["nested"] == {"web_session": "***", "xsec_token": "***"}
+    assert all(
+        item == "***" for key, item in sanitized.items() if key != "nested"
+    )
+    assert ResultService._sanitize({"design": "modern", "assignment": "homework"}) == {
+        "design": "modern", "assignment": "homework"
+    }
+
+
+def test_csv_export_preserves_fields_added_after_the_first_record(tmp_path):
+    service, repository, engine_root = make_result_service(tmp_path)
+    task = make_task(repository, tmp_path)
+    path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-08-30.jsonl"
+    service.begin_capture(task)
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "\n".join(json.dumps(record) for record in (
+            {"note_id": "first", "title": "=HYPERLINK(\"https://example.com\")"},
+            {"note_id": "second", "title": "Second", "optional": "kept", "+formula": "@unsafe"},
+        )) + "\n",
+        encoding="utf-8",
+    )
+    result = service.finish_capture(task)
+
+    export, count = service.export(task.id, result.files[0].id, "csv")
+    with export.open(encoding="utf-8-sig", newline="") as file:
+        rows = list(csv.DictReader(file))
+
+    assert count == 2
+    assert rows[0]["optional"] == "" and rows[1]["optional"] == "kept"
+    assert rows[0]["title"].startswith("'=")
+    assert rows[1]["'+formula"] == "'@unsafe"
+
+
 @pytest.mark.parametrize("save", ["json", "csv"])
 def test_json_and_csv_adapters_attribute_only_new_records(tmp_path, save):
     service, repository, engine_root = make_result_service(tmp_path)
@@ -236,7 +286,7 @@ def test_excel_metadata_missing_file_and_schema_migration(tmp_path):
     migrated = SQLiteTaskRepository(repository.path)
     assert migrated.get(task.id).id == task.id
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
 
 
 def test_partial_malformed_and_discovery_failure_do_not_change_task_status(tmp_path):

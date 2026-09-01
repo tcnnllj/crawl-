@@ -456,7 +456,7 @@ const mockDiagnostics: Diagnostics = {
   checks: [
     { id: "desktop", label: "Desktop version", status: "ok", code: "DESKTOP_OK", message: "1.0.0" },
     { id: "backend", label: "Backend health", status: "ok", code: "BACKEND_OK", message: "Local FastAPI service is responding." },
-    { id: "sqlite", label: "SQLite", status: "ok", code: "SQLITE_OK", message: "quick_check=ok; schema=5" },
+    { id: "sqlite", label: "SQLite", status: "ok", code: "SQLITE_OK", message: "quick_check=ok; schema=6" },
     { id: "browser", label: "Browser", status: "ok", code: "BROWSER_OK", message: "Google Chrome, Microsoft Edge" },
     { id: "sidecar", label: "Packaged sidecar", status: "warning", code: "SIDECAR_PLACEHOLDER", message: "Not used in development mode." },
   ],

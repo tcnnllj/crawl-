@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import shutil
 import socket
 import subprocess
 import time
@@ -19,6 +20,22 @@ GRAPHQL_FILES = {
     "vision_profile_user_list.graphql",
     "vision_sub_comment_list.graphql",
 }
+
+
+@pytest.mark.skipif(os.name != "nt", reason="packaging gate is a Windows PowerShell script")
+def test_packaging_gate_verifies_the_audited_source_tree():
+    script = Path(__file__).resolve().parents[1] / "scripts" / "build_backend_sidecar.ps1"
+    powershell = shutil.which("pwsh") or shutil.which("powershell")
+    assert powershell
+    completed = subprocess.run(
+        [powershell, "-NoProfile", "-File", str(script), "-VerifyOnly"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip() == "f139aa074da7c986e84752c50bb1a88a7f8fb83509fd17c398bbc99add59cb81"
 
 
 def test_kuaishou_graphql_loads_outside_engine_working_directory(tmp_path, monkeypatch):
@@ -42,7 +59,9 @@ def test_kuaishou_graphql_loads_outside_engine_working_directory(tmp_path, monke
 def test_packaged_sidecar_contains_kuaishou_graphql_resources():
     executable = Path(os.environ["MEDIACRAWLER_SIDECAR_EXE"]).resolve()
     resource_dir = executable.parent / "_internal" / "media_platform" / "kuaishou" / "graphql"
-    assert {path.name for path in resource_dir.glob("*.graphql")} == GRAPHQL_FILES
+    resources = list(resource_dir.glob("*.graphql"))
+    assert {path.name for path in resources} == GRAPHQL_FILES
+    assert all(path.stat().st_size for path in resources)
 
 
 @pytest.mark.skipif(

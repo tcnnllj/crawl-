@@ -13,7 +13,7 @@ The engine requests termination for the root and recursively discovered children
 
 ## Logging
 
-stdout and stderr have distinct buffers and are consumed concurrently. A combined `deque(maxlen=1000)` provides recent ordered events. Every line is redacted before entering memory; TaskService persists the task-specific log.
+stdout and stderr have distinct buffers and are consumed concurrently. A combined `deque(maxlen=1000)` provides recent ordered events. Lines up to 64 KiB are redacted before entering memory; oversized lines are omitted and marked as truncated so an incomplete credential can never be persisted. TaskService persists the task-specific log.
 
 ## Limitations
 

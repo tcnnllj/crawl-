@@ -249,7 +249,14 @@ class ResultService:
             directory.mkdir(parents=True, exist_ok=True)
             target = directory / f"{task.platform}_{file.dataset_type}_{uuid4().hex[:8]}.{output_format}"
             temporary = target.with_suffix(target.suffix + ".tmp")
-            count = self._write_export(temporary, self._task_records(file), output_format)
+            fieldnames = None
+            if output_format == "csv":
+                fieldnames = list(dict.fromkeys(
+                    key for record in self._task_records(file) for key in record
+                ))
+            count = self._write_export(
+                temporary, self._task_records(file), output_format, fieldnames
+            )
             temporary.replace(target)
             return target, count
         except (ResultFileMissingError, ResultParseError, ResultExportError):
@@ -270,7 +277,12 @@ class ResultService:
             yield self._sanitize(raw)
 
     @staticmethod
-    def _write_export(path: Path, values: Iterator[dict[str, Any]], output_format: str) -> int:
+    def _write_export(
+        path: Path,
+        values: Iterator[dict[str, Any]],
+        output_format: str,
+        fieldnames: list[str] | None = None,
+    ) -> int:
         count = 0
         with path.open("w", encoding="utf-8-sig" if output_format == "csv" else "utf-8", newline="") as file:
             if output_format == "json":
@@ -283,22 +295,19 @@ class ResultService:
                 for value in values:
                     file.write(json.dumps(value, ensure_ascii=False) + "\n")
                     count += 1
-            else:
-                first = next(values, None)
-                if first is not None:
-                    writer = csv.DictWriter(file, fieldnames=list(first))
-                    writer.writeheader()
-                    writer.writerow({
-                        key: json.dumps(item, ensure_ascii=False) if isinstance(item, (dict, list)) else item
-                        for key, item in first.items()
-                    })
-                    count = 1
-                    for value in values:
-                        writer.writerow({
-                            key: json.dumps(item, ensure_ascii=False) if isinstance(item, (dict, list)) else item
-                            for key, item in value.items()
-                        })
-                        count += 1
+            elif fieldnames is not None:
+                def csv_cell(item: Any) -> Any:
+                    if isinstance(item, (dict, list)):
+                        item = json.dumps(item, ensure_ascii=False)
+                    if isinstance(item, str) and item.startswith(("=", "+", "-", "@", "\t", "\r", "\n")):
+                        return "'" + item
+                    return item
+
+                writer = csv.DictWriter(file, fieldnames=fieldnames)
+                csv.writer(file).writerow(csv_cell(key) for key in fieldnames)
+                for value in values:
+                    writer.writerow({key: csv_cell(item) for key, item in value.items()})
+                    count += 1
         return count
 
     def open_result_folder(self, task_id: str) -> Path:
@@ -320,7 +329,15 @@ class ResultService:
 
     @classmethod
     def _sanitize(cls, value: Any, key: str = "") -> Any:
-        if re.search(r"(?i)(cookie|authorization|password|token|session)", key):
+        normalized = re.sub(
+            r"(?<=[a-z0-9])(?=[A-Z])", "_", str(key) if key is not None else ""
+        ).casefold().replace("-", "_")
+        parts = set(normalized.split("_"))
+        if (
+            parts.intersection({"cookie", "cookies", "authorization", "password", "token", "session"})
+            or normalized in {"sign", "signature", "sessdata", "bili_jct", "dedeuserid_ckmd5"}
+            or normalized.endswith(("token", "sessionid", "_sign", "_signature"))
+        ):
             return "***"
         if isinstance(value, dict):
             return {item_key: cls._sanitize(item, item_key) for item_key, item in value.items()}

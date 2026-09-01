@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$EngineRoot = "",
-    [string]$TargetTriple = "x86_64-pc-windows-msvc"
+    [string]$TargetTriple = "x86_64-pc-windows-msvc",
+    [switch]$VerifyOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,7 +24,7 @@ $kuaishouGraphqlFiles = @(Get-ChildItem -LiteralPath $kuaishouGraphql -Filter "*
 if (-not (Test-Path -LiteralPath $engineSitePackages -PathType Container)) {
     throw "MediaCrawler dependency environment not found: $engineSitePackages"
 }
-if ($kuaishouGraphqlFiles.Count -ne 7 -or $kuaishouGraphqlFiles.Length -contains 0) {
+if ($kuaishouGraphqlFiles.Count -ne 7 -or @($kuaishouGraphqlFiles | Where-Object Length -eq 0).Count -gt 0) {
     throw "Kuaishou GraphQL resources are incomplete: $kuaishouGraphql"
 }
 
@@ -45,6 +46,37 @@ foreach ($relativePath in $approvedHashes.Keys) {
     if ($actual -ne $approvedHashes[$relativePath]) {
         throw "Unapproved MediaCrawler source state: $relativePath"
     }
+}
+
+$approvedSourceTreeHash = "f139aa074da7c986e84752c50bb1a88a7f8fb83509fd17c398bbc99add59cb81"
+$excludedSourceDirectories = @(
+    ".git", ".playwright-browsers", ".pytest_cache", ".venv", "__pycache__",
+    "browser_data", "build", "data", "dist", "node_modules"
+)
+$sourceFiles = @(Get-ChildItem -LiteralPath $engineRoot -Recurse -File | Where-Object {
+    $relativePath = $_.FullName.Substring($engineRoot.Length + 1)
+    $parts = $relativePath -split '[\\/]'
+    -not ($parts | Where-Object { $excludedSourceDirectories -contains $_ })
+})
+$sourceEntries = [string[]]@($sourceFiles | ForEach-Object {
+    $relativePath = $_.FullName.Substring($engineRoot.Length + 1).Replace('\', '/')
+    $fileHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+    "$relativePath`0$fileHash`n"
+})
+[Array]::Sort($sourceEntries, [StringComparer]::Ordinal)
+$treeHasher = [System.Security.Cryptography.SHA256]::Create()
+foreach ($sourceTreeEntry in $sourceEntries) {
+    $line = [System.Text.Encoding]::UTF8.GetBytes($sourceTreeEntry)
+    [void]$treeHasher.TransformBlock($line, 0, $line.Length, $line, 0)
+}
+[void]$treeHasher.TransformFinalBlock([byte[]]::new(0), 0, 0)
+$treeHash = ([BitConverter]::ToString($treeHasher.Hash)).Replace("-", "").ToLowerInvariant()
+if ($treeHash -ne $approvedSourceTreeHash) {
+    throw "Unapproved MediaCrawler source tree: $treeHash"
+}
+if ($VerifyOnly) {
+    Write-Output $treeHash
+    return
 }
 
 New-Item -ItemType Directory -Force -Path $workRoot | Out-Null
@@ -85,22 +117,12 @@ $packagedGraphql = Join-Path $distRoot "backend\_internal\media_platform\kuaisho
 $packagedGraphqlFiles = @(Get-ChildItem -LiteralPath $packagedGraphql -Filter "*.graphql" -File | Sort-Object Name)
 if (
     $packagedGraphqlFiles.Count -ne 7 `
-    -or $packagedGraphqlFiles.Length -contains 0 `
+    -or @($packagedGraphqlFiles | Where-Object Length -eq 0).Count -gt 0 `
     -or (Compare-Object $kuaishouGraphqlFiles.Name $packagedGraphqlFiles.Name)
 ) {
     throw "Packaged Kuaishou GraphQL resources are incomplete: $packagedGraphql"
 }
 
-$sourceFiles = Get-ChildItem -LiteralPath $engineRoot -Recurse -File | Sort-Object FullName
-$treeHasher = [System.Security.Cryptography.SHA256]::Create()
-foreach ($file in $sourceFiles) {
-    $relativePath = $file.FullName.Substring($engineRoot.Length + 1).Replace('\', '/')
-    $fileHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
-    $line = [System.Text.Encoding]::UTF8.GetBytes("$relativePath`0$fileHash`n")
-    [void]$treeHasher.TransformBlock($line, 0, $line.Length, $line, 0)
-}
-[void]$treeHasher.TransformFinalBlock([byte[]]::new(0), 0, 0)
-$treeHash = ([BitConverter]::ToString($treeHasher.Hash)).Replace("-", "").ToLowerInvariant()
 $manifest = [ordered]@{
     schemaVersion = 1
     source = "MediaCrawler-main"

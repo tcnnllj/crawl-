@@ -98,6 +98,10 @@ class SettingsService:
         self._data_roots = {self._initial_data_root}
         self._result_roots = {self._initial_results_root}
         self._lock = threading.Lock()
+        with self._connect() as connection:
+            for row in connection.execute("SELECT kind, path FROM storage_roots"):
+                roots = self._data_roots if row["kind"] == "data" else self._result_roots
+                roots.add(Path(row["path"]).resolve())
         try:
             self._apply(self.get())
         except SettingsError:
@@ -154,7 +158,8 @@ class SettingsService:
     def update(self, settings: SettingsUpdate) -> SettingsUpdate:
         settings.data.data_directory = str(self._validate_directory(settings.data.data_directory))
         settings.data.results_directory = str(self._validate_directory(settings.data.results_directory))
-        current_results = Path(self.get().data.results_directory).resolve()
+        current = self.get()
+        current_results = Path(current.data.results_directory).resolve()
         if (
             Path(settings.data.results_directory) != current_results
             and (
@@ -200,6 +205,16 @@ class SettingsService:
                     updated_at=excluded.updated_at""",
                     values,
                 )
+                for kind, path in (
+                    ("data", current.data.data_directory),
+                    ("results", current.data.results_directory),
+                    ("data", settings.data.data_directory),
+                    ("results", settings.data.results_directory),
+                ):
+                    connection.execute(
+                        "INSERT OR IGNORE INTO storage_roots VALUES (?, ?)",
+                        (kind, str(Path(path).resolve())),
+                    )
         except sqlite3.Error as exc:
             raise SettingsError("SETTINGS_SAVE_FAILED", "Settings could not be saved.", 500) from exc
         self._apply(settings)
@@ -232,6 +247,8 @@ class SettingsService:
         self._data_roots.add(data_root)
         self._result_roots.add(results_root)
         if self.task_service.result_service:
+            for known_root in self._data_roots:
+                self.task_service.result_service.add_data_root(known_root)
             self.task_service.result_service.add_data_root(data_root)
             self.task_service.result_service.result_root = results_root
         self.resolver.set_result_root(results_root)
@@ -246,7 +263,8 @@ class SettingsService:
             raise SettingsError("DATA_BUSY", "Stop active and queued operations before clearing data.", 409)
 
         settings = self.get()
-        self._validate_directory(settings.data.results_directory)
+        current_data_root = self._validate_directory(settings.data.data_directory)
+        current_results_root = self._validate_directory(settings.data.results_directory)
         with self._connect() as connection:
             tasks = connection.execute("SELECT id, output_directory FROM crawler_tasks").fetchall()
             result_files = connection.execute("SELECT DISTINCT path FROM result_files").fetchall()
@@ -292,6 +310,16 @@ class SettingsService:
             connection.execute("DELETE FROM result_files")
             connection.execute("DELETE FROM task_results")
             connection.execute("DELETE FROM crawler_tasks")
+            connection.execute("DELETE FROM storage_roots")
+            connection.executemany(
+                "INSERT INTO storage_roots VALUES (?, ?)",
+                (("data", str(current_data_root)), ("results", str(current_results_root))),
+            )
+        self._data_roots = {current_data_root}
+        self._result_roots = {current_results_root}
+        if self.task_service.result_service:
+            self.task_service.result_service.data_root = current_data_root
+            self.task_service.result_service.data_roots = {current_data_root}
         return {"tasks": len(tasks), "paths": removed}
 
     def apply_task_defaults(self, request: CrawlerRequest) -> None:
