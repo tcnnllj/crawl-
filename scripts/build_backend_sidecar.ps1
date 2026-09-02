@@ -12,17 +12,61 @@ $engineRoot = if ($EngineRoot) {
 } else {
     (Resolve-Path -LiteralPath (Join-Path $repoRoot "..\MediaCrawler-main")).Path
 }
-$engineSitePackages = Join-Path $engineRoot ".venv\Lib\site-packages"
+$packagingProject = Join-Path $repoRoot "packaging"
+$packagingEnvironment = Join-Path $repoRoot "build\packaging-venv"
+$packagingPython = Join-Path $packagingEnvironment "Scripts\python.exe"
 $workRoot = Join-Path $repoRoot "build\pyinstaller"
 $distRoot = Join-Path $repoRoot "dist"
+$backendDist = Join-Path $distRoot "backend"
+$engineStage = Join-Path $repoRoot "build\packaging\engine"
 $entry = Join-Path $repoRoot "scripts\backend_sidecar.py"
-$executable = Join-Path $distRoot "backend\backend.exe"
+$executable = Join-Path $backendDist "backend.exe"
 $tauriBinary = Join-Path $repoRoot "desktop\src-tauri\binaries\backend-$TargetTriple.exe"
 $kuaishouGraphql = Join-Path $engineRoot "media_platform\kuaishou\graphql"
 $kuaishouGraphqlFiles = @(Get-ChildItem -LiteralPath $kuaishouGraphql -Filter "*.graphql" -File | Sort-Object Name)
 
-if (-not (Test-Path -LiteralPath $engineSitePackages -PathType Container)) {
-    throw "MediaCrawler dependency environment not found: $engineSitePackages"
+function Reset-BuildDirectory([string]$Path, [string[]]$AllowedPaths) {
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    $rootPrefix = $repoRoot.TrimEnd('\') + '\'
+    $allowed = @($AllowedPaths | ForEach-Object { [IO.Path]::GetFullPath($_) })
+    if (
+        -not $fullPath.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase) `
+        -or $allowed -notcontains $fullPath
+    ) {
+        throw "Refusing to clean unexpected build directory: $fullPath"
+    }
+    if (Test-Path -LiteralPath $fullPath) {
+        Remove-Item -LiteralPath $fullPath -Recurse -Force
+    }
+    New-Item -ItemType Directory -Force -Path $fullPath | Out-Null
+}
+
+function Get-SourceTreeDigest([string]$Root, [string[]]$ExcludedDirectories) {
+    $files = @(Get-ChildItem -LiteralPath $Root -Recurse -File | Where-Object {
+        $relativePath = $_.FullName.Substring($Root.Length + 1)
+        $parts = $relativePath -split '[\\/]'
+        -not ($parts | Where-Object { $ExcludedDirectories -contains $_ })
+    })
+    $entries = [string[]]@($files | ForEach-Object {
+        $relativePath = $_.FullName.Substring($Root.Length + 1).Replace('\', '/')
+        $fileHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+        "$relativePath`0$fileHash`n"
+    })
+    [Array]::Sort($entries, [StringComparer]::Ordinal)
+    $hasher = [System.Security.Cryptography.SHA256]::Create()
+    foreach ($entry in $entries) {
+        $line = [System.Text.Encoding]::UTF8.GetBytes($entry)
+        [void]$hasher.TransformBlock($line, 0, $line.Length, $line, 0)
+    }
+    [void]$hasher.TransformFinalBlock([byte[]]::new(0), 0, 0)
+    [pscustomobject]@{
+        Files = $files
+        Hash = ([BitConverter]::ToString($hasher.Hash)).Replace("-", "").ToLowerInvariant()
+    }
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $packagingProject "uv.lock") -PathType Leaf)) {
+    throw "Locked packaging project not found: $packagingProject"
 }
 if ($kuaishouGraphqlFiles.Count -ne 7 -or @($kuaishouGraphqlFiles | Where-Object Length -eq 0).Count -gt 0) {
     throw "Kuaishou GraphQL resources are incomplete: $kuaishouGraphql"
@@ -53,39 +97,56 @@ $excludedSourceDirectories = @(
     ".git", ".playwright-browsers", ".pytest_cache", ".venv", "__pycache__",
     "browser_data", "build", "data", "dist", "node_modules"
 )
-$sourceFiles = @(Get-ChildItem -LiteralPath $engineRoot -Recurse -File | Where-Object {
-    $relativePath = $_.FullName.Substring($engineRoot.Length + 1)
-    $parts = $relativePath -split '[\\/]'
-    -not ($parts | Where-Object { $excludedSourceDirectories -contains $_ })
-})
-$sourceEntries = [string[]]@($sourceFiles | ForEach-Object {
-    $relativePath = $_.FullName.Substring($engineRoot.Length + 1).Replace('\', '/')
-    $fileHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
-    "$relativePath`0$fileHash`n"
-})
-[Array]::Sort($sourceEntries, [StringComparer]::Ordinal)
-$treeHasher = [System.Security.Cryptography.SHA256]::Create()
-foreach ($sourceTreeEntry in $sourceEntries) {
-    $line = [System.Text.Encoding]::UTF8.GetBytes($sourceTreeEntry)
-    [void]$treeHasher.TransformBlock($line, 0, $line.Length, $line, 0)
-}
-[void]$treeHasher.TransformFinalBlock([byte[]]::new(0), 0, 0)
-$treeHash = ([BitConverter]::ToString($treeHasher.Hash)).Replace("-", "").ToLowerInvariant()
+$engineSource = Get-SourceTreeDigest $engineRoot $excludedSourceDirectories
+$sourceFiles = $engineSource.Files
+$treeHash = $engineSource.Hash
 if ($treeHash -ne $approvedSourceTreeHash) {
     throw "Unapproved MediaCrawler source tree: $treeHash"
+}
+& uv lock --check --project $packagingProject --quiet
+if ($LASTEXITCODE -ne 0) {
+    throw "Packaging dependency lock does not match its project definition."
 }
 if ($VerifyOnly) {
     Write-Output $treeHash
     return
 }
 
-New-Item -ItemType Directory -Force -Path $workRoot | Out-Null
+$productExcludedDirectories = @(
+    ".git", ".pytest_cache", ".venv", "__pycache__", "binaries", "build", "dist",
+    "node_modules", "target"
+)
+$productSource = Get-SourceTreeDigest $repoRoot $productExcludedDirectories
+$allowedBuildDirectories = @($packagingEnvironment, $workRoot, $backendDist, $engineStage)
+Reset-BuildDirectory $packagingEnvironment $allowedBuildDirectories
+Reset-BuildDirectory $workRoot $allowedBuildDirectories
+Reset-BuildDirectory $backendDist $allowedBuildDirectories
+Reset-BuildDirectory $engineStage $allowedBuildDirectories
+
+$previousPackagingEnvironment = $env:UV_PROJECT_ENVIRONMENT
+$env:UV_PROJECT_ENVIRONMENT = $packagingEnvironment
+try {
+    & uv sync --frozen --project $packagingProject --no-install-local
+    if ($LASTEXITCODE -ne 0) {
+        throw "Locked packaging environment creation failed with exit code $LASTEXITCODE."
+    }
+} finally {
+    if ($null -eq $previousPackagingEnvironment) {
+        Remove-Item Env:UV_PROJECT_ENVIRONMENT -ErrorAction SilentlyContinue
+    } else {
+        $env:UV_PROJECT_ENVIRONMENT = $previousPackagingEnvironment
+    }
+}
+& uv pip check --python $packagingPython
+if ($LASTEXITCODE -ne 0) {
+    throw "Packaging environment dependency check failed with exit code $LASTEXITCODE."
+}
 
 Push-Location $repoRoot
 $previousBytecodeSetting = $env:PYTHONDONTWRITEBYTECODE
 $env:PYTHONDONTWRITEBYTECODE = "1"
 try {
-    & uv run --frozen python -m PyInstaller `
+    & $packagingPython -m PyInstaller `
         --noconfirm `
         --clean `
         --onedir `
@@ -97,7 +158,6 @@ try {
         --specpath $workRoot `
         --paths $repoRoot `
         --paths $engineRoot `
-        --paths $engineSitePackages `
         --hidden-import main `
         --add-data "$kuaishouGraphql;media_platform/kuaishou/graphql" `
         --collect-all playwright `
@@ -123,24 +183,70 @@ if (
     throw "Packaged Kuaishou GraphQL resources are incomplete: $packagedGraphql"
 }
 
+$packageJson = (& uv pip list --python $packagingPython --format json | Out-String)
+$parsedPackages = $packageJson | ConvertFrom-Json
+$packages = @($parsedPackages | Sort-Object name | ForEach-Object {
+    [ordered]@{ name = $_.name; version = $_.version }
+})
+$resources = @(
+    [ordered]@{
+        path = "engine/LICENSE"
+        sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $engineRoot "LICENSE")).Hash.ToLowerInvariant()
+    }
+)
+$resources += @(Get-ChildItem -LiteralPath (Join-Path $engineRoot "libs") -File | Sort-Object Name | ForEach-Object {
+    [ordered]@{
+        path = "engine/libs/$($_.Name)"
+        sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+    }
+})
+$resources += @($packagedGraphqlFiles | ForEach-Object {
+    [ordered]@{
+        path = "_internal/media_platform/kuaishou/graphql/$($_.Name)"
+        sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+    }
+})
+$resources = @($resources | Sort-Object { $_.path })
+$approvedFiles = @($approvedHashes.GetEnumerator() | ForEach-Object {
+    [ordered]@{ path = $_.Key.Replace('\', '/'); sha256 = $_.Value.ToLowerInvariant() }
+})
 $manifest = [ordered]@{
-    schemaVersion = 1
+    schemaVersion = 2
     source = "MediaCrawler-main"
     sourceFileCount = $sourceFiles.Count
     sourceTreeSha256 = $treeHash
+    productSourceFileCount = $productSource.Files.Count
+    productSourceTreeSha256 = $productSource.Hash
+    dependencyLockSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $packagingProject "uv.lock")).Hash.ToLowerInvariant()
+    pythonVersion = (& $packagingPython -c "import platform; print(platform.python_version())")
+    pyinstallerVersion = ($packages | Where-Object { $_.name -eq "pyinstaller" }).version
+    packages = $packages
+    resources = $resources
     platformConfiguration = "embedded in backend sidecar"
     approvedPatch = "XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 + KUAISHOU_GRAPHQL_001"
+    approvedFiles = $approvedFiles
 }
 
 $engineStages = @(
-    (Join-Path $distRoot "backend\engine"),
-    (Join-Path $repoRoot "build\packaging\engine")
+    (Join-Path $backendDist "engine"),
+    $engineStage
 )
 foreach ($stage in $engineStages) {
+    Reset-BuildDirectory $stage @($engineStages)
     New-Item -ItemType Directory -Force -Path (Join-Path $stage "libs") | Out-Null
     Copy-Item -LiteralPath (Join-Path $engineRoot "LICENSE") -Destination (Join-Path $stage "LICENSE") -Force
     Get-ChildItem -LiteralPath (Join-Path $engineRoot "libs") -File | Copy-Item -Destination (Join-Path $stage "libs") -Force
-    $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage "runtime-manifest.json") -Encoding utf8
+    $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $stage "runtime-manifest.json") -Encoding utf8
+}
+
+foreach ($resource in $resources) {
+    $packagedPath = Join-Path $backendDist $resource.path.Replace('/', '\')
+    if (
+        -not (Test-Path -LiteralPath $packagedPath -PathType Leaf) `
+        -or (Get-FileHash -Algorithm SHA256 -LiteralPath $packagedPath).Hash.ToLowerInvariant() -ne $resource.sha256
+    ) {
+        throw "Packaged resource hash mismatch: $($resource.path)"
+    }
 }
 
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $tauriBinary) | Out-Null

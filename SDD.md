@@ -155,7 +155,7 @@ SQLite 是任务列表的事实来源；`task.json` 用于导出和故障恢复�
 
 开发模式下 MediaCrawler 的采集结果默认写入 sibling engine 的 `data/<platform>/<format>/`；生产模式默认通过上游既有 `--save_data_path` 写入 AppLocalData `data/results/<platform>/<format>/`。Settings 可分别切换后续任务/日志/导出根和采集结果根；存在未终结任务时拒绝切换结果根，历史文件继续通过 SQLite 索引预览、导出和打开目录，不自动迁移。Phase 8 通过启动前/终止后快照把新增记录区间归属到任务；JSONL/JSON/CSV 保存 `start_record + record_count`，Excel 保存文件元数据。SQLite 是结果索引事实来源，任务目录只保存元数据、日志和用户显式生成的脱敏导出，不搬运或改写上游文件。
 
-当前标准库 SQLite schema v6：v2 新增 `task_results`、`result_files`，v3 新增账号状态，v4 新增应用设置，v5 持久化 `results_directory`，v6 持久化经设置验证的数据/结果历史根目录，保证切换目录并重启后仍能安全预览、导出和清理历史数据；成功清理数据后会剪除失效历史根，只保留当前已验证根，避免后续清理波及已无索引归属的文件。升级继续使用 `PRAGMA user_version` 事务迁移。含 Cookie 的配置只在当前进程内存中保留明文；持久层仅保存脱敏值，因此这类排队任务重启后以 `MISSING_RUNTIME_SECRET` 失败。
+当前标准库 SQLite schema v7：v2 新增 `task_results`、`result_files`，v3 新增账号状态，v4 新增应用设置，v5 持久化 `results_directory`，v6 记录数据/结果历史根目录，v7 为 `storage_roots` 增加显式 `trusted` 删除授权。迁移从历史 task/result path 推导的根默认 `trusted=0`，只能用于预览、导出和历史查找；只有重新通过当前 Settings 绝对路径、canonical、非 filesystem/drive/UNC/Home 根、存在且可写验证的目录才可递归删除。成功清理后只保留当前已验证根。升级继续使用 `PRAGMA user_version` 事务迁移。含 Cookie 的配置只在当前进程内存中保留明文；持久层仅保存脱敏值，因此这类排队任务重启后以 `MISSING_RUNTIME_SECRET` 失败。
 
 ## 6. 进程、日志与错误
 
@@ -263,7 +263,7 @@ Phase 10 已完成：Account Center、真实 session 验证、QR 登录/重新�
 
 ### Architecture
 
-`UI → TaskApiClient → localhost API → SettingsService → SQLite v6 application_settings/storage_roots` 是唯一设置链路。SettingsService 复用 RuntimeResolver、TaskService/ResultService roots、SQLite、浏览器检测和进程状态；手动代理映射到上游已有 static proxy CLI 参数。历史任务目录和结果文件继续以已索引路径及持久化的已验证根目录作为目录、预览、导出和清理安全边界，不移动历史文件。诊断报告使用显式允许字段，不包含 Cookie、Bearer token、proxy URL/password、session credential、browser storage 或完整敏感 URL。
+`UI → TaskApiClient → localhost API → SettingsService → SQLite v7 application_settings/storage_roots` 是唯一设置链路。SettingsService 复用 RuntimeResolver、TaskService/ResultService roots、SQLite、浏览器检测和进程状态；手动代理映射到上游已有 static proxy CLI 参数。历史任务目录和结果文件继续以精确索引路径支持目录、预览和导出；递归清理只接受 `trusted=1` 且重新通过当前目录安全校验的根，不移动历史文件。诊断报告使用显式允许字段，不包含 Cookie、Bearer token、proxy URL/password、session credential、browser storage 或完整敏感 URL。
 
 ### Non-goals
 
@@ -380,6 +380,18 @@ Desktop → API → TaskService → Scheduler → CrawlerGateway → PlatformAda
 - 当前仍只允许一个 crawler 进程；Excel 仍只做结果文件元数据，不提供 workbook record preview。
 
 Phase 13 保持 `TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapter`、`Result Center` 与 `Account Center` 原有边界。下一步进入 Phase AI-1 Model Adapter，不提前实现 AI-2 至 AI-4。
+
+### Security & Build Hardening Review Fix（2026-09-02）
+
+- P1-1 FIXED：`is_sensitive_key`、`redact_url`、`redact_text` 与 `sanitize_recursive` 成为日志、Result preview、`raw_sanitized` 及 JSON/JSONL/CSV 导出的统一脱敏边界；`sessionid/session_id/cookies/access_token/refresh_token/stoken/ptoken/api_key` 等普通文本、URL、嵌套对象和列表明文命中均为 0。
+- P1-2 FIXED：schema v7 分离 historical roots 与 trusted deletion roots；filesystem/drive/UNC/Home 根、`..`、畸形路径、历史推导根及 symlink/junction 逃逸均拒绝，clear target 必须 canonical 且位于当前可信根内。失败返回稳定错误并保留 SQLite 未完成状态。
+- P1-3 CLASSIFIED：上游完整套件为 `31 failed / 85 passed / 8 skipped`，其中外部 Redis 6、Windows `grep` 2、上游测试/实现契约不一致 23；`PRODUCT_INTRODUCED_REGRESSION=0`、`APPROVED_PATCH_REGRESSION=0`，详见 `docs/UPSTREAM_TEST_BASELINE.md`。
+- P2-1 FIXED：Platform Registry 的 `result_formats` 是保存能力唯一权威；未声明的 `db/sqlite/mongodb/postgres` 在任务/API 边界返回 `UNSUPPORTED_CAPABILITY`。
+- P2-2 FIXED：Backend、engine resource 与 portable staging 在构建前只对 repo 内显式 allowlist 目录做 canonical 校验、清空和重建；旧哨兵和已移除资源不会合并进入新产物。
+- P2-3 FIXED：release sidecar 每次从 `packaging/uv.lock` 创建干净 `build/packaging-venv`，不再拼接产品或上游开发 `.venv`；schema v2 runtime manifest 记录 Python/PyInstaller、两棵源码树、锁文件、实际包版本、批准补丁与资源 SHA256，锁或资源不匹配即失败。
+- P3 FIXED：crawler type 和 platform 切换都按 Registry 的当前 min/max clamp `maxItems`；合法旧值保留，过小/过大值自动收敛。
+
+验证基线：Product Python `122 passed / 4 skipped`；Frontend `27 passed` 且 production build PASS（仅既有 bundle-size warning）；Rust fmt/check PASS、tests `3 passed`；approved upstream focused tests `24 passed`；clean sidecar/portable staging、runtime manifest 与 packaged resource tests PASS。本轮未运行真实平台、installer 安装或 clean Windows 复验，不改变 Phase 12.4/13 已有真实验收，也未实现任何 AI 能力。
 
 ## 13. Long Term AI Agent Architecture（仅设计）
 

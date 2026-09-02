@@ -26,7 +26,7 @@ class TaskRepository(Protocol):
 
 
 class SQLiteTaskRepository:
-    SCHEMA_VERSION = 6
+    SCHEMA_VERSION = 7
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path or Path(__file__).resolve().parents[1] / "data" / "app.db")
@@ -133,6 +133,7 @@ class SQLiteTaskRepository:
                 connection.execute("""CREATE TABLE IF NOT EXISTS storage_roots (
                     kind TEXT NOT NULL CHECK (kind IN ('data', 'results')),
                     path TEXT NOT NULL,
+                    trusted INTEGER NOT NULL DEFAULT 0 CHECK (trusted IN (0, 1)),
                     PRIMARY KEY (kind, path)
                 )""")
                 for row in connection.execute(
@@ -141,7 +142,7 @@ class SQLiteTaskRepository:
                     output = Path(row["output_directory"]).resolve()
                     if output.name == row["id"] and output.parent.name == "tasks":
                         connection.execute(
-                            "INSERT OR IGNORE INTO storage_roots VALUES ('data', ?)",
+                            "INSERT OR IGNORE INTO storage_roots (kind, path, trusted) VALUES ('data', ?, 0)",
                             (str(output.parent.parent),),
                         )
                 for row in connection.execute(
@@ -155,10 +156,19 @@ class SQLiteTaskRepository:
                         root = result.parent.parent.parent
                     if root is not None:
                         connection.execute(
-                            "INSERT OR IGNORE INTO storage_roots VALUES ('results', ?)",
+                            "INSERT OR IGNORE INTO storage_roots (kind, path, trusted) VALUES ('results', ?, 0)",
                             (str(root),),
                         )
                 connection.execute("PRAGMA user_version = 6")
+            if version < 7:
+                columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(storage_roots)")
+                }
+                if "trusted" not in columns:
+                    connection.execute(
+                        "ALTER TABLE storage_roots ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0"
+                    )
+                connection.execute("PRAGMA user_version = 7")
 
     @staticmethod
     def _values(task: CrawlerTask) -> tuple:

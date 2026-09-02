@@ -1,0 +1,16 @@
+[project]
+name = "mediacrawler-packaging"
+version = "1.0.0"
+requires-python = "==3.11.*"
+dependencies = [
+    "mediacrawler",
+    "mediacrawler-desktop",
+    "pyinstaller==6.22.2",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+mediacrawler = { path = "../../MediaCrawler-main", package = false }
+mediacrawler-desktop = { path = "..", package = false }

@@ -253,15 +253,26 @@ def test_snapshots_logs_and_database_never_store_secret(tmp_path):
             auto_start=True,
         )
         await wait_for(service, task.id, TaskStatus.RUNNING)
+        secret_value = "plaintext-hit-must-be-zero"
+        for line in (
+            f"sessionid={secret_value}",
+            f"session_id={secret_value}",
+            f"Cookie: {secret_value}",
+            f"https://example.test/path?refresh_token={secret_value}&public=kept",
+            f"payload={{'nested': {{'api_key': '{secret_value}'}}}}",
+        ):
+            engine.emit(0, line)
         engine.finish(0)
         task = await wait_for(service, task.id, TaskStatus.COMPLETED)
         snapshot = (task.output_directory / "task.json").read_text(encoding="utf-8")
         log = (task.output_directory / "logs" / "crawler.log").read_text(encoding="utf-8")
+        returned_log = "\n".join(await service.get_logs(task.id))
         database = repository.path.read_bytes()
 
         assert json.loads(snapshot)["exit_code"] == 0
         assert "STDOUT" in log and "STDERR" in log
         assert "super-secret" not in log
+        assert secret_value not in log and secret_value not in returned_log
         assert secret not in snapshot and secret.encode() not in database
         await service.shutdown()
 

@@ -1,6 +1,6 @@
 import re
-from typing import Literal
-from urllib.parse import urlsplit
+from typing import Any, Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -97,22 +97,85 @@ def validate_proxy_url(value: str) -> str:
     return value.rstrip("/")
 
 
-_SECRET_PATTERNS = (
-    re.compile(r"(?i)\b(cookie|authorization)\b(\s*:\s*)[^\r\n]+"),
-    re.compile(
-        r"(?i)([\"'])(cookie|authorization|password|(?:[\w-]*token)|(?:sign(?:ature)?|[\w-]+[-_]sign(?:ature)?)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\1"
-        r"(\s*[:=]\s*)([\"']).*?\4"
-    ),
-    re.compile(
-        r"(?i)\b(cookie|authorization|password|(?:[\w-]*token)|(?:sign(?:ature)?|[\w-]+[-_]sign(?:ature)?)|(?:web_)?session|sessdata|bili_jct|dedeuserid_ckmd5)\b"
-        r"(\s*[:=]\s*)[^\s,&}\]]+"
-    ),
-    re.compile(r"(?i)(https?://)([^\s/@:]+):([^\s/@]+)@"),
+_SENSITIVE_KEYS = {
+    "api_key", "apikey", "authorization", "bili_jct", "cookie", "cookies",
+    "credential", "dedeuserid_ckmd5", "password", "passwd", "ptoken",
+    "secret", "sessdata", "session", "session_id", "sessionid", "sign",
+    "signature", "stoken", "token", "web_session",
+}
+_SENSITIVE_PARTS = {
+    "authorization", "cookie", "cookies", "credential", "password", "passwd",
+    "secret", "session", "token",
+}
+_URL_PATTERN = re.compile(r"(?i)https?://[^\s\"'<>]+")
+_HEADER_PATTERN = re.compile(r"(?i)\b(cookie|cookies|authorization)\b(\s*:\s*)[^\r\n]+")
+_QUOTED_PAIR_PATTERN = re.compile(
+    r"(?P<key_quote>[\"'])(?P<key>[A-Za-z][\w-]*)(?P=key_quote)"
+    r"(?P<separator>\s*[:=]\s*)(?P<value_quote>[\"']).*?(?P=value_quote)"
+)
+_PLAIN_PAIR_PATTERN = re.compile(
+    r"(?i)\b(?P<key>[a-z][\w-]*)\b(?P<separator>\s*[:=]\s*)[^\s,&}\]]+"
 )
 
 
+def _normalize_key(key: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key).casefold().replace("-", "_")
+
+
+def is_sensitive_key(key: str) -> bool:
+    normalized = _normalize_key(str(key) if key is not None else "")
+    parts = set(normalized.split("_"))
+    return (
+        normalized in _SENSITIVE_KEYS
+        or bool(parts.intersection(_SENSITIVE_PARTS))
+        or normalized.endswith(("token", "sessionid", "apikey", "_sign", "_signature"))
+    )
+
+
+def redact_url(url: str) -> str:
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme.casefold() not in {"http", "https"}:
+            return url
+        netloc = parsed.netloc
+        if "@" in netloc:
+            netloc = "***:***@" + netloc.rsplit("@", 1)[1]
+        query = urlencode(
+            [(key, "***" if is_sensitive_key(key) else value) for key, value in parse_qsl(
+                parsed.query, keep_blank_values=True
+            )],
+            doseq=True,
+            safe="*",
+        )
+        return urlunsplit((parsed.scheme, netloc, parsed.path, query, parsed.fragment))
+    except ValueError:
+        return url
+
+
 def redact_text(text: str) -> str:
-    text = _SECRET_PATTERNS[0].sub(r"\1\2***", text)
-    text = _SECRET_PATTERNS[1].sub(r"\1\2\1\3\4***\4", text)
-    text = _SECRET_PATTERNS[2].sub(r"\1\2***", text)
-    return _SECRET_PATTERNS[3].sub(r"\1***:***@", text)
+    text = _URL_PATTERN.sub(lambda match: redact_url(match.group(0)), text)
+    text = _HEADER_PATTERN.sub(r"\1\2***", text)
+
+    def quoted(match: re.Match[str]) -> str:
+        if not is_sensitive_key(match.group("key")):
+            return match.group(0)
+        quote = match.group("key_quote")
+        value_quote = match.group("value_quote")
+        return f"{quote}{match.group('key')}{quote}{match.group('separator')}{value_quote}***{value_quote}"
+
+    def plain(match: re.Match[str]) -> str:
+        if not is_sensitive_key(match.group("key")):
+            return match.group(0)
+        return f"{match.group('key')}{match.group('separator')}***"
+
+    return _PLAIN_PAIR_PATTERN.sub(plain, _QUOTED_PAIR_PATTERN.sub(quoted, text))
+
+
+def sanitize_recursive(value: Any, key: str = "") -> Any:
+    if is_sensitive_key(key):
+        return "***"
+    if isinstance(value, dict):
+        return {item_key: sanitize_recursive(item, item_key) for item_key, item in value.items()}
+    if isinstance(value, list):
+        return [sanitize_recursive(item) for item in value]
+    return redact_text(value) if isinstance(value, str) else value

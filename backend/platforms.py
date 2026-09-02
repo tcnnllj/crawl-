@@ -90,6 +90,11 @@ class PlatformAdapter:
                 "unsupported_capability",
                 f"{definition.id} does not support {request.login_type} login",
             )
+        if request.save_option not in definition.result_formats:
+            raise PydanticCustomError(
+                "unsupported_capability",
+                f"{definition.id} does not support {request.save_option} output",
+            )
         if request.crawler_type == "search" and request.max_items < definition.search_min_items:
             raise ValueError(
                 f"{definition.id} search requires at least {definition.search_min_items} items"

@@ -3,14 +3,13 @@ from __future__ import annotations
 import csv
 import json
 import os
-import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 from uuid import uuid4
 
-from .contract import redact_text
+from .contract import redact_text, sanitize_recursive
 from .platforms import get_platform_adapter
 from .result import (
     ResultDiscoveryError,
@@ -329,18 +328,4 @@ class ResultService:
 
     @classmethod
     def _sanitize(cls, value: Any, key: str = "") -> Any:
-        normalized = re.sub(
-            r"(?<=[a-z0-9])(?=[A-Z])", "_", str(key) if key is not None else ""
-        ).casefold().replace("-", "_")
-        parts = set(normalized.split("_"))
-        if (
-            parts.intersection({"cookie", "cookies", "authorization", "password", "token", "session"})
-            or normalized in {"sign", "signature", "sessdata", "bili_jct", "dedeuserid_ckmd5"}
-            or normalized.endswith(("token", "sessionid", "_sign", "_signature"))
-        ):
-            return "***"
-        if isinstance(value, dict):
-            return {item_key: cls._sanitize(item, item_key) for item_key, item in value.items()}
-        if isinstance(value, list):
-            return [cls._sanitize(item) for item in value]
-        return redact_text(value) if isinstance(value, str) else value
+        return sanitize_recursive(value, key)

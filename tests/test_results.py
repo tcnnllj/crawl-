@@ -150,6 +150,41 @@ def test_recursive_sanitize_covers_platform_credential_keys():
     }
 
 
+def test_preview_and_all_exports_have_zero_plaintext_secret_hits(tmp_path):
+    service, repository, engine_root = make_result_service(tmp_path)
+    task = make_task(repository, tmp_path)
+    path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-02.jsonl"
+    secret = "plaintext-hit-must-be-zero"
+    raw = {
+        "note_id": "secure-result",
+        "title": "Sanitized",
+        "desc": f"sessionid={secret}",
+        "note_url": f"https://example.test/note?access_token={secret}&public=kept",
+        "session_id": secret,
+        "nested": {"web_session": secret, "items": [{"api_key": secret}]},
+        "values": [f"authorization={secret}", {"refresh_token": secret}],
+    }
+    service.begin_capture(task)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(raw) + "\n", encoding="utf-8")
+    result = service.finish_capture(task)
+
+    records, total = service.get_records(task.id, result.files[0].id)
+    preview = json.dumps(records[0].raw, ensure_ascii=False)
+    normalized = json.dumps(records[0].normalized["raw_sanitized"], ensure_ascii=False)
+    assert total == 1
+    assert secret not in preview
+    assert secret not in normalized
+    assert records[0].raw["nested"]["items"][0]["api_key"] == "***"
+
+    exported = []
+    for output_format in ("json", "jsonl", "csv"):
+        export, count = service.export(task.id, result.files[0].id, output_format)
+        assert count == 1
+        exported.append(export.read_text(encoding="utf-8-sig"))
+    assert secret not in "".join(exported)
+
+
 def test_csv_export_preserves_fields_added_after_the_first_record(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path)
@@ -286,7 +321,7 @@ def test_excel_metadata_missing_file_and_schema_migration(tmp_path):
     migrated = SQLiteTaskRepository(repository.path)
     assert migrated.get(task.id).id == task.id
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
 
 
 def test_partial_malformed_and_discovery_failure_do_not_change_task_status(tmp_path):

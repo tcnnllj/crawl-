@@ -1,4 +1,6 @@
 import importlib.util
+import hashlib
+import json
 import os
 import shutil
 import socket
@@ -36,6 +38,42 @@ def test_packaging_gate_verifies_the_audited_source_tree():
 
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.strip() == "f139aa074da7c986e84752c50bb1a88a7f8fb83509fd17c398bbc99add59cb81"
+
+
+def test_packaging_uses_a_clean_locked_environment_and_allowlisted_resets():
+    root = Path(__file__).resolve().parents[1]
+    backend_script = (root / "scripts" / "build_backend_sidecar.ps1").read_text(encoding="utf-8")
+    portable_script = (root / "scripts" / "build_tauri_portable.ps1").read_text(encoding="utf-8")
+
+    assert ".venv\\Lib\\site-packages" not in backend_script
+    assert "uv sync --frozen --project $packagingProject --no-install-local" in backend_script
+    assert "Reset-BuildDirectory" in backend_script
+    assert "Reset-PortableDirectory" in portable_script
+
+
+@pytest.mark.skipif(
+    not os.environ.get("MEDIACRAWLER_SIDECAR_EXE"),
+    reason="set MEDIACRAWLER_SIDECAR_EXE after building the sidecar",
+)
+def test_packaged_runtime_manifest_is_complete_and_verifiable():
+    executable = Path(os.environ["MEDIACRAWLER_SIDECAR_EXE"]).resolve()
+    manifest = json.loads(
+        (executable.parent / "engine" / "runtime-manifest.json").read_text(encoding="utf-8-sig")
+    )
+
+    assert manifest["schemaVersion"] == 2
+    assert manifest["pythonVersion"].startswith("3.11.")
+    assert manifest["pyinstallerVersion"] == "6.22.2"
+    assert len(manifest["sourceTreeSha256"]) == 64
+    assert len(manifest["productSourceTreeSha256"]) == 64
+    assert len(manifest["dependencyLockSha256"]) == 64
+    assert {item["name"]: item["version"] for item in manifest["packages"]}["pyinstaller"] == "6.22.2"
+    assert manifest["approvedFiles"]
+
+    for resource in manifest["resources"]:
+        path = executable.parent / Path(resource["path"])
+        assert path.is_file(), resource["path"]
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == resource["sha256"]
 
 
 def test_kuaishou_graphql_loads_outside_engine_working_directory(tmp_path, monkeypatch):

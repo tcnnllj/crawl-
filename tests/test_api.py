@@ -93,6 +93,14 @@ def test_platform_registry_is_authenticated_and_explicit(tmp_path):
     assert unsupported.status_code == 400
     assert unsupported.json()["error"]["code"] == "UNSUPPORTED_CAPABILITY"
 
+    unsupported_output = client.post(
+        "/api/tasks",
+        headers=AUTH,
+        json=payload() | {"saveOption": "mongodb"},
+    )
+    assert unsupported_output.status_code == 400
+    assert unsupported_output.json()["error"]["code"] == "UNSUPPORTED_CAPABILITY"
+
 
 def test_runner_rejects_non_loopback(monkeypatch):
     monkeypatch.setenv("MEDIACRAWLER_API_HOST", "0.0.0.0")

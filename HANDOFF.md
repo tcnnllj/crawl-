@@ -2,7 +2,7 @@
 
 > 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 当前是 upstream + 已批准 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001` 最小补丁；后续不得无明确理由继续修改。
 >
-> 最后更新：2026-08-28
+> 最后更新：2026-09-02
 
 ## 新对话快速接手
 
@@ -24,7 +24,7 @@ PHASE_12_4_IMPLEMENTATION_COMMIT: 27dcedb build: add Windows NSIS installer veri
 CURRENT_PHASE: Phase 13 — Multi Platform Completion COMPLETE
 PHASE_12_4_STATUS: PASS
 PHASE_13_STATUS: PASS
-CURRENT_HOTFIX: 2026-08-31 reviewer findings fixed; automated + packaged sidecar verification PASS
+CURRENT_HOTFIX: 2026-09-02 Security & Build Hardening reviewer findings fixed; product/build gates PASS
 NEXT_PHASE: Phase AI-1 — Model Adapter
 PHASE_9_STARTED: YES — COMPLETE
 PHASE_10_STARTED: YES — COMPLETE
@@ -74,7 +74,7 @@ Phase 12.4 安装基线保持 PASS。Phase 13 在现有 Platform Registry、Task
 - Phase 9 已实现 `PlatformDefinition`、`PlatformAdapter`、平台注册表、认证 `GET /api/platforms`、按能力动态表单、通用 runtime/error mapper 及平台结果归一化；
 - Phase 13 已将注册表扩展为 `xhs/bili/dy/ks/wb/tieba/zhihu`，Adapter 统一提供 capabilities/validation/task/command/result parsing/normalization，未在 TaskService、CrawlerGateway、Result Center 或 UI 增加平台分支；
 - Phase 10 已实现 `AccountStatus`、`PlatformSession`、`AccountService`、SQLite v3、认证 account API、真实 Accounts 页面和安全 managed profile 清理；
-- Phase 11 已实现 `SettingsService`、认证 settings/diagnostics API、General/Browser/Data/Proxy/Advanced 页面、Environment Doctor 与 allowlisted report；当前 schema 已随历史数据/结果根持久化升级至 SQLite v6；
+- Phase 11 已实现 `SettingsService`、认证 settings/diagnostics API、General/Browser/Data/Proxy/Advanced 页面、Environment Doctor 与 allowlisted report；当前 schema v7 明确区分历史读取根与可信删除根；
 - Long Term AI Agent Architecture 已在 SDD 定义 AgentService、Planner、受控 Tool Registry、Multi Platform Orchestrator、Model Adapter 和报告链路；下一步为 AI-1，当前仍没有 AI API、Model Adapter 代码、模型依赖、数据表或 UI；
 - 上游只保留四组已记录最小补丁：`XHS_BROWSER_001`（browser ownership/count）、`TIEBA_SEARCH_001`（Search 签名开关）、`ZHIHU_LOG_001`（大型响应改为计数日志）、`KUAISHOU_GRAPHQL_001`（模块相对 GraphQL 资源）；未新增依赖；
 - 产品接口：平台能力、账号 session、任务控制/事件、`/api/results`、任务结果/记录/导出/打开目录，以及宿主专用的认证 `shutdown`；
@@ -93,7 +93,7 @@ Phase 12.4 安装基线保持 PASS。Phase 13 在现有 Platform Registry、Task
 - AI 业务动作未来必须经过 Tool Registry，不能直接调用 crawler、修改数据库或执行 shell；
 - 不管理本地模型权重、GPU、模型训练、模型文件导入或模型部署；Phase AI-1 只调用外部 API；
 - 相同请求生成确定的参数数组；
-- SQLite v6 保存任务、结果索引、非敏感账号状态、非敏感应用设置、采集结果目录与经验证的历史数据/结果根；每个任务使用独立任务/日志/导出目录；
+- SQLite v7 保存任务、结果索引、非敏感账号状态、非敏感应用设置、采集结果目录与历史根信任标记；历史推导根默认不可递归删除，每个任务使用独立任务/日志/导出目录；
 - 不可靠的进度只显示计数，不显示伪百分比；
 - 原始日志与用户日志分层，Cookie/凭据必须脱敏；
 - 商业用途受仓库许可证限制，商业化前必须完成授权审查。
@@ -196,7 +196,7 @@ backend/engine.py                                     Gateway 与单实例 CLI E
 backend/account.py                                    Account 状态、SQLite repository 与 session 操作编排
 backend/settings.py                                   SettingsService、目录/代理校验、Doctor 与 allowlisted report
 backend/task.py                                       任务领域模型与合法状态转换
-backend/task_repository.py                            SQLite schema v6 迁移与任务查询
+backend/task_repository.py                            SQLite schema v7 迁移、根信任标记与任务查询
 backend/task_service.py                               Service、FIFO Scheduler、恢复与日志
 backend/result.py                                     结果领域模型与稳定错误
 backend/result_repository.py                          SQLite 结果索引
@@ -330,6 +330,10 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-09-02：Security & Build Hardening reviewer findings 全部关闭。统一敏感键/URL/递归脱敏覆盖普通文本、嵌套 dict/list、Result preview、`raw_sanitized`、JSON/JSONL/CSV export 与 task log，测试明文命中 0；Platform Registry 拒绝未声明 saveOption；Desktop crawler type/platform 切换会按 Registry min/max clamp。
+- 2026-09-02：SQLite schema v7 将迁移推导的 historical roots 设为 `trusted=0`，只有通过当前 Settings 安全校验的根可递归删除；filesystem/drive/UNC/Home 根、`..`、畸形路径、历史 drive-root 推导及 symlink/junction 逃逸均返回拒绝。Backend/portable build 只清理 repo 内显式 allowlisted staging，旧哨兵复验为 0。
+- 2026-09-02：Product Python `122 passed / 4 skipped`；Frontend `27 passed` + production build PASS（既有 bundle warning）；Rust fmt/check PASS + tests `3 passed`；dedicated locked packaging environment、sidecar、schema v2 runtime manifest、packaged resource tests 与 portable build PASS。未运行 installer 安装、clean Windows 或真实平台。
+- 2026-09-02：approved upstream focused tests `24 passed`；完整 upstream 为 `31 failed / 85 passed / 8 skipped`，分类 Redis external dependency 6、Windows portability 2、upstream test/implementation contract mismatch 23；product regressions 0、approved patch regressions 0，记录在 `docs/UPSTREAM_TEST_BASELINE.md`。未修改 upstream。
 - 2026-08-31：reviewer 后续报告的 5 项问题已修复：清理成功后剪除失效历史根、超限日志整行省略、精确凭据键匹配、CSV 公式转义、GraphQL 资源非空校验；完整源码树哈希改为 PowerShell 5.1/7 一致的 ordinal 排序。本轮 review 进一步将生产 `cache` 包纳入完整源码树门禁，并补回 `STOKEN`、`PTOKEN` 与 `sessionid` 脱敏。未新增依赖、抽象或上游修改。
 - 2026-08-31：Python `98 passed / 3 skipped`，Frontend `25 passed`，TypeScript/Vite production build PASS，backend sidecar 完整重建 PASS；manifest 为 `325 files / sourceTreeSha256 f139aa074da7c986e84752c50bb1a88a7f8fb83509fd17c398bbc99add59cb81`，sidecar auth/resource smoke `4 passed / 1 skipped`，`git diff --check` PASS。未运行真实平台、installer 构建/安装或 clean Windows smoke。
 - 2026-08-30：reviewer 报告的 7 项问题已修复：完整结果凭据键脱敏、64 KiB 单行日志有界截断、完整审计源码树打包门禁、SQLite v6 历史根持久化、ResultViewer 跨任务状态隔离、异构字段 CSV 导出、任务列表终态刷新；未新增依赖或上游修改。
@@ -995,6 +999,39 @@ NOT RUN:
 - The new setup was not installed over the user's current Windows installation; clean-machine installation remains a release qualification action.
 ```
 
+## Security & Build Hardening Review Fix
+
+```text
+STATUS:
+PASS
+
+REVIEW FINDINGS:
+- P1-1 FIXED: one sensitive-key/URL/recursive sanitizer; plaintext leak count 0 across logs, preview, raw_sanitized and JSON/JSONL/CSV exports
+- P1-2 FIXED: SQLite v7 historical roots are untrusted until current Settings validation; unsafe roots and link escapes rejected
+- P1-3 CLASSIFIED: UPSTREAM_FULL_SUITE=BASELINE_NOT_GREEN; product/approved-patch regressions both 0
+- P2-1 FIXED: Registry result_formats enforced by model and local API
+- P2-2 FIXED: allowlisted clean staging; stale sentinels absent after rebuild
+- P2-3 FIXED: packaging/uv.lock -> clean packaging-venv; runtime manifest schema 2 records actual packages and resource hashes
+- P3 FIXED: maxItems clamps on mode and platform changes while preserving legal values
+
+VERIFICATION:
+- Product Python: 122 passed / 4 environment-gated skips
+- Frontend: 27 passed; production build PASS (existing bundle-size warning only)
+- Rust: fmt/check PASS; tests 3 passed
+- Sidecar: clean rebuild PASS; manifest/package/resource verification PASS
+- Portable: clean rebuild PASS; old dist/desktop sentinel absent
+- Upstream focused: 24 passed
+- Upstream full: 31 failed / 85 passed / 8 skipped; classified in docs/UPSTREAM_TEST_BASELINE.md
+
+UNCHANGED:
+- MediaCrawler-main source and four approved patch hashes
+- Phase 12.4/13 real acceptance evidence
+- NEXT: Phase AI-1 — Model Adapter
+
+NOT RUN:
+- real platform task, installer build/install, clean Windows requalification
+```
+
 ## 未决事项
 
 - Phase 12.4 clean Windows 与真实安装版 Result/export blocker 已关闭；Phase 13 七平台真实 Search blocker 也已关闭。签名与许可证仍限制公开分发/商业使用，但不改变两阶段 PASS。
@@ -1002,7 +1039,7 @@ NOT RUN:
 - 未来外部模型必须经用户明确选择，只通过 Model Adapter 发送明确范围的脱敏数据；模型凭据和派生分析的持久化/来源边界需在实施前单独审计。
 - upstream 许可证限制非商业学习/研究用途；安装包分发和任何商业用途须先获得书面授权/法律确认。
 - release launcher 已移除 `CARGO_MANIFEST_DIR` 与 `.venv`/uv/sibling engine 运行依赖；debug Tauri 仍有意使用动态发现的产品 `.venv` 与 sibling engine。
-- PyInstaller 6.22.2 允许从现有 upstream venv pathex 收集依赖但警告 PyInstaller 7 将拒绝；Phase 12.4 若升级构建器，先建立单一专用 packaging environment，不在两个仓库 venv 间复制包。
+- Release sidecar 已固定从 `packaging/uv.lock` 重建专用 `build/packaging-venv`，不再拼接产品或 upstream 开发 `.venv`；升级 Python、PyInstaller 或任一依赖时必须显式更新锁文件并复核 runtime manifest。
 - production immutable engine resource、AppLocalData crawler work/profile 与 result root 已分离；三个 JS 在 crawler 启动前复制到 writable work root，7 个 Kuaishou GraphQL 查询随 frozen module 打包。
 - 上游补丁无独立 Git，升级后必须按 `docs/UPSTREAM_PATCHES.md` 重新审计和重放 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001`，不得盲目覆盖。
 - 上游结果仍写入共享的 `data/xhs/<format>/`；Phase 8 以记录区间归属，若无关外部进程在同一任务窗口写同一文件，无法区分该外部增量。
@@ -1020,7 +1057,7 @@ NOT RUN:
 - `npm run tauri dev` 被 Ctrl+C 强制中断时可能绕过 Rust 正常退出清理；正常窗口关闭已通过。开发中强制中断后应检查 8765，打包阶段再验证 OS kill/崩溃恢复。
 - Windows Job Object 尚未引入；如果打包验证发现浏览器子进程会在树发现前脱离，再在打包阶段处理。
 - Vite 生产构建当前有约 1.14 MB 单包警告；等真实页面或启动性能需要时再按路由拆包。
-- SQLite schema v6 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
+- SQLite schema v7 已确定；后续升级继续使用 `PRAGMA user_version`，不引入 Alembic。
 - production 首次启动只幂等创建 AppLocalData，不覆盖/删除已有文件；source-tree 历史 data 不自动复制，Phase 12.4 installer 如需导入必须设计显式、可回滚且不覆盖的迁移。
 - 代理设置不保存凭据：manual 仅支持无用户名/密码的 HTTP(S) host:port，system 依赖浏览器/系统已有行为；只有明确需要代理认证时才选择并审计 Windows 安全存储。
 - Environment Doctor 在开发模式继续如实报告 `SIDECAR_PLACEHOLDER` warning；packaged executable 已验证报告 `PACKAGED`、`SIDECAR_READY`、`ENGINE_OK` 与 bundled runtime。

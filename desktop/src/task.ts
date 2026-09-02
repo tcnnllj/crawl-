@@ -14,7 +14,7 @@ export type TaskStatus = (typeof taskStatuses)[number];
 export type Platform = string;
 export type CrawlerType = "search" | "detail" | "creator";
 export type LoginType = "qrcode" | "phone" | "cookie";
-export type SaveOption = "csv" | "db" | "json" | "jsonl" | "sqlite" | "mongodb" | "excel" | "postgres";
+export type SaveOption = "csv" | "json" | "jsonl" | "excel";
 export type AccountStatus = "unknown" | "logged_out" | "verifying" | "waiting_login" | "logged_in" | "expired" | "error";
 
 export interface PlatformSession {

@@ -1,13 +1,15 @@
 import json
 import sqlite3
+import subprocess
 import time
 import tomllib
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.api import create_app
-from backend.settings import SettingsService
+from backend.settings import SettingsError, SettingsService
 from backend.task_repository import SQLiteTaskRepository
 from backend.task_service import TaskService
 from tests.test_tasks import FakeEngine
@@ -69,7 +71,7 @@ def test_settings_migrate_persist_and_apply_without_moving_history(tmp_path):
         }
         assert {key: persisted.configuration[key] for key in expected} == expected
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
         assert connection.execute("SELECT theme FROM application_settings WHERE id=1").fetchone()[0] == "dark"
 
     restarted = SettingsService(repository.path, service, client.app.state.account_service)
@@ -129,6 +131,26 @@ def test_settings_reject_invalid_directory_proxy_credentials_and_port(tmp_path):
         )
         assert root.status_code == 400
         assert root.json()["error"]["code"] == "DIRECTORY_INVALID"
+
+        home = client.put(
+            "/api/settings", headers=AUTH, json=update_payload(Path.home())
+        )
+        assert home.status_code == 400
+        assert home.json()["error"]["code"] == "DIRECTORY_INVALID"
+
+        traversal = client.put(
+            "/api/settings",
+            headers=AUTH,
+            json=update_payload(str(tmp_path / "data" / ".." / "data")),
+        )
+        assert traversal.status_code == 400
+        assert traversal.json()["error"]["code"] == "DIRECTORY_INVALID"
+
+        with pytest.raises(SettingsError):
+            SettingsService._validate_directory("\0malformed")
+        for unsafe_root in ("C:/", "D:/", r"\\server\share"):
+            with pytest.raises(SettingsError):
+                SettingsService._validate_directory(unsafe_root)
 
         credentials = update_payload(tmp_path / "data", proxy={"mode": "manual", "url": "http://user:password@proxy.example:8080"})
         assert client.put("/api/settings", headers=AUTH, json=credentials).json()["error"]["code"] == "INVALID_INPUT"
@@ -277,6 +299,24 @@ def test_clear_data_remembers_historical_roots_after_restart(tmp_path):
     restarted_service = TaskService(restarted_repository, FakeEngine(), tmp_path / "data")
     restarted = TestClient(create_app(restarted_service, TOKEN))
     with restarted:
+        blocked = restarted.post("/api/data/clear", headers=AUTH)
+        assert blocked.status_code == 500
+        assert blocked.json()["error"]["code"] == "DATA_CLEAR_UNSAFE"
+        assert Path(task["outputDirectory"]).exists() and raw.is_file()
+
+        with sqlite3.connect(repository.path) as connection:
+            inferred = set(connection.execute(
+                "SELECT kind, path, trusted FROM storage_roots WHERE trusted=0"
+            ))
+        assert ("data", str(old_tasks.resolve()), 0) in inferred
+        assert ("results", str(old_results.resolve()), 0) in inferred
+
+        assert restarted.put(
+            "/api/settings", headers=AUTH, json=update_payload(old_tasks, old_results)
+        ).status_code == 200
+        assert restarted.put(
+            "/api/settings", headers=AUTH, json=update_payload(current_tasks, current_results)
+        ).status_code == 200
         cleared = restarted.post("/api/data/clear", headers=AUTH)
         assert cleared.status_code == 200, cleared.json()
         unrelated = old_results / "xhs" / "unrelated.txt"
@@ -288,10 +328,81 @@ def test_clear_data_remembers_historical_roots_after_restart(tmp_path):
     assert not Path(task["outputDirectory"]).exists()
     assert not raw.parent.exists()
     with sqlite3.connect(repository.path) as connection:
-        assert set(connection.execute("SELECT kind, path FROM storage_roots")) == {
-            ("data", str(current_tasks.resolve())),
-            ("results", str(current_results.resolve())),
+        assert set(connection.execute("SELECT kind, path, trusted FROM storage_roots")) == {
+            ("data", str(current_tasks.resolve()), 1),
+            ("results", str(current_results.resolve()), 1),
         }
+
+
+def test_clear_data_rejects_result_symlink_escape(tmp_path):
+    client, _, _, _ = setup_settings(tmp_path)
+    task_root = tmp_path / "task-data"
+    results_root = tmp_path / "crawler-results"
+    outside = tmp_path / "outside"
+    for directory in (task_root, results_root, outside):
+        directory.mkdir()
+    sentinel = outside / "keep.txt"
+    sentinel.write_text("keep", encoding="utf-8")
+    try:
+        (results_root / "kuaishou").symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        completed = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(results_root / "kuaishou"), str(outside)],
+            capture_output=True,
+            text=True,
+        )
+        if completed.returncode:
+            pytest.skip(f"directory links are unavailable: {exc}; {completed.stderr}")
+
+    with client:
+        assert client.put(
+            "/api/settings", headers=AUTH, json=update_payload(task_root, results_root)
+        ).status_code == 200
+        response = client.post("/api/data/clear", headers=AUTH)
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "DATA_CLEAR_UNSAFE"
+    assert sentinel.is_file()
+
+
+@pytest.mark.skipif(not Path("C:/").is_absolute(), reason="Windows drive-root migration")
+def test_migrated_drive_root_is_untrusted_and_never_deleted(tmp_path):
+    client, _, repository, _ = setup_settings(tmp_path)
+    with client:
+        task = client.post(
+            "/api/tasks",
+            headers=AUTH,
+            json={"platform": "xhs", "crawlerType": "search", "input": "drive-root"},
+        ).json()
+    fake_result = r"C:\xhs\jsonl\search_contents.jsonl"
+    with sqlite3.connect(repository.path) as connection:
+        connection.execute(
+            "INSERT INTO task_results VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            ("drive-result", task["id"], "xhs", "search", "pending", "available", task["createdAt"], None),
+        )
+        connection.execute(
+            "INSERT INTO result_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "drive-file", "drive-result", task["id"], "contents", "jsonl",
+                fake_result, 1, task["createdAt"], 0, 1, 0,
+            ),
+        )
+        connection.execute("DROP TABLE storage_roots")
+        connection.execute("PRAGMA user_version = 5")
+
+    restarted_repository = SQLiteTaskRepository(repository.path)
+    with sqlite3.connect(repository.path) as connection:
+        inferred = set(connection.execute(
+            "SELECT kind, path, trusted FROM storage_roots WHERE trusted=0"
+        ))
+    assert ("results", str(Path("C:/").resolve()), 0) in inferred
+
+    restarted_service = TaskService(restarted_repository, FakeEngine(), tmp_path / "data")
+    restarted = TestClient(create_app(restarted_service, TOKEN))
+    with restarted:
+        response = restarted.post("/api/data/clear", headers=AUTH)
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "DATA_CLEAR_UNSAFE"
 
 
 def test_clear_data_rejects_busy_unsafe_and_failed_deletions(tmp_path, monkeypatch):

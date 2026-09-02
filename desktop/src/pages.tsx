@@ -87,17 +87,34 @@ export function NewTaskPage() {
     const next = platforms.find((item) => item.id === id);
     if (!next || !settings) return;
     const currentType = form.getFieldValue("crawlerType");
+    const nextType = next.crawlerTypes.includes(currentType) ? currentType : next.crawlerTypes[0];
     form.setFieldsValue({
       platform: id,
-      crawlerType: next.crawlerTypes.includes(currentType) ? currentType : next.crawlerTypes[0],
+      crawlerType: nextType,
       loginType: next.loginMethods[0],
-      maxItems: settingsMaxItems(next, next.crawlerTypes.includes(currentType) ? currentType : next.crawlerTypes[0], settings),
+      maxItems: clampMaxItems(
+        next,
+        nextType,
+        form.getFieldValue("maxItems") ?? settings.advanced.defaultMaxItems,
+      ),
       comments: settings.advanced.commentsDefault && next.capabilities.comments,
       subComments: next.defaults.subComments,
       headless: next.defaults.headless,
       browserMode: settings.browser.mode,
       saveOption: next.result.formats[0],
     });
+  };
+  const selectCrawlerType = (nextType: CrawlerType) => {
+    const currentPlatform = platforms.find((item) => item.id === form.getFieldValue("platform"));
+    if (!currentPlatform || !settings) return;
+    form.setFieldValue(
+      "maxItems",
+      clampMaxItems(
+        currentPlatform,
+        nextType,
+        form.getFieldValue("maxItems") ?? settings.advanced.defaultMaxItems,
+      ),
+    );
   };
   const submit = async (request: CreateTaskRequest) => {
     try {
@@ -131,7 +148,7 @@ export function NewTaskPage() {
         >
           <Row gutter={16}>
             <Col span={12}><Form.Item name="platform" label="平台" rules={[{ required: true }]}><Select onChange={selectPlatform} options={platforms.map((item) => ({ value: item.id, label: item.name }))} /></Form.Item></Col>
-            <Col span={12}><Form.Item name="crawlerType" label="采集模式" rules={[{ required: true }]}><Select options={crawlerOptions.filter((item) => platform?.crawlerTypes.includes(item.value))} /></Form.Item></Col>
+            <Col span={12}><Form.Item name="crawlerType" label="采集模式" rules={[{ required: true }]}><Select onSelect={selectCrawlerType} options={crawlerOptions.filter((item) => platform?.crawlerTypes.includes(item.value))} /></Form.Item></Col>
           </Row>
           <Form.Item name="input" label={label} rules={[{ required: true, whitespace: true, message: `请输入${label}` }]}>
             <Input placeholder={`请输入${label}`} allowClear />
@@ -657,8 +674,12 @@ function diagnosticStatusTag(status: "ok" | "warning" | "error") {
 }
 
 function settingsMaxItems(platform: PlatformDefinition, crawlerType: CrawlerType, settings: AppSettings): number {
+  return clampMaxItems(platform, crawlerType, settings.advanced.defaultMaxItems);
+}
+
+function clampMaxItems(platform: PlatformDefinition, crawlerType: CrawlerType, value: number): number {
   const minimum = crawlerType === "search" ? platform.limits.minItems : 1;
-  return Math.min(platform.limits.maxItems, Math.max(minimum, settings.advanced.defaultMaxItems));
+  return Math.min(platform.limits.maxItems, Math.max(minimum, value));
 }
 
 function settingsUpdate(settings: AppSettings): SettingsUpdate {

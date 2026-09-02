@@ -97,11 +97,28 @@ class SettingsService:
         ).resolve()
         self._data_roots = {self._initial_data_root}
         self._result_roots = {self._initial_results_root}
+        self._trusted_data_roots: set[Path] = set()
+        self._trusted_result_roots: set[Path] = set()
         self._lock = threading.Lock()
         with self._connect() as connection:
-            for row in connection.execute("SELECT kind, path FROM storage_roots"):
+            for row in connection.execute("SELECT kind, path, trusted FROM storage_roots"):
+                try:
+                    root = Path(row["path"]).resolve()
+                except (OSError, ValueError):
+                    continue
                 roots = self._data_roots if row["kind"] == "data" else self._result_roots
-                roots.add(Path(row["path"]).resolve())
+                roots.add(root)
+                if row["trusted"]:
+                    try:
+                        trusted = self._validate_directory(str(root))
+                    except SettingsError:
+                        continue
+                    trusted_roots = (
+                        self._trusted_data_roots
+                        if row["kind"] == "data"
+                        else self._trusted_result_roots
+                    )
+                    trusted_roots.add(trusted)
         try:
             self._apply(self.get())
         except SettingsError:
@@ -205,16 +222,6 @@ class SettingsService:
                     updated_at=excluded.updated_at""",
                     values,
                 )
-                for kind, path in (
-                    ("data", current.data.data_directory),
-                    ("results", current.data.results_directory),
-                    ("data", settings.data.data_directory),
-                    ("results", settings.data.results_directory),
-                ):
-                    connection.execute(
-                        "INSERT OR IGNORE INTO storage_roots VALUES (?, ?)",
-                        (kind, str(Path(path).resolve())),
-                    )
         except sqlite3.Error as exc:
             raise SettingsError("SETTINGS_SAVE_FAILED", "Settings could not be saved.", 500) from exc
         self._apply(settings)
@@ -222,11 +229,22 @@ class SettingsService:
 
     @staticmethod
     def _validate_directory(value: str) -> Path:
-        path = Path(value).expanduser()
+        try:
+            path = Path(value).expanduser()
+        except (OSError, ValueError) as exc:
+            raise SettingsError("DIRECTORY_INVALID", "Data directory is invalid.") from exc
+        if ".." in path.parts:
+            raise SettingsError("DIRECTORY_INVALID", "Data directory cannot contain path traversal.")
         if not path.is_absolute():
             raise SettingsError("DIRECTORY_INVALID", "Data directory must be an absolute path.")
-        path = path.resolve()
         if path.parent == path:
+            raise SettingsError("DIRECTORY_INVALID", "A filesystem root cannot be used as a data directory.")
+        try:
+            path = path.resolve()
+            home = Path.home().resolve()
+        except (OSError, ValueError) as exc:
+            raise SettingsError("DIRECTORY_INVALID", "Data directory is invalid.") from exc
+        if path.parent == path or path == home:
             raise SettingsError("DIRECTORY_INVALID", "A filesystem root cannot be used as a data directory.")
         if not path.is_dir():
             raise SettingsError("DIRECTORY_NOT_FOUND", "Data directory does not exist.")
@@ -246,6 +264,17 @@ class SettingsService:
         self.task_service.data_root = data_root
         self._data_roots.add(data_root)
         self._result_roots.add(results_root)
+        self._trusted_data_roots.add(data_root)
+        self._trusted_result_roots.add(results_root)
+        try:
+            with self._lock, self._connect() as connection:
+                connection.executemany(
+                    """INSERT INTO storage_roots (kind, path, trusted) VALUES (?, ?, 1)
+                    ON CONFLICT(kind, path) DO UPDATE SET trusted=1""",
+                    (("data", str(data_root)), ("results", str(results_root))),
+                )
+        except sqlite3.Error as exc:
+            raise SettingsError("SETTINGS_SAVE_FAILED", "Trusted data roots could not be saved.", 500) from exc
         if self.task_service.result_service:
             for known_root in self._data_roots:
                 self.task_service.result_service.add_data_root(known_root)
@@ -271,8 +300,18 @@ class SettingsService:
 
         targets: set[Path] = set()
         for row in tasks:
-            directory = Path(row["output_directory"]).resolve()
-            if not any(directory == root / "tasks" / row["id"] for root in self._data_roots):
+            directory: Path | None = None
+            try:
+                directory = Path(row["output_directory"]).resolve()
+                allowed = {
+                    (root / "tasks" / row["id"]).resolve()
+                    for root in self._trusted_data_roots
+                }
+            except (OSError, ValueError):
+                allowed = set()
+            if directory is None or directory not in allowed or not any(
+                directory.is_relative_to(root) for root in self._trusted_data_roots
+            ):
                 raise SettingsError("DATA_CLEAR_UNSAFE", "A task directory is outside the expected layout.", 500)
             targets.add(directory)
         result_directories = {
@@ -280,11 +319,22 @@ class SettingsService:
             for definition in list_platforms()
             for save_format in ("jsonl", "excel")
         }
-        allowed_result_directories = {
-            root / directory for root in self._result_roots for directory in result_directories
-        }
+        allowed_result_directories: set[Path] = set()
+        for root in self._trusted_result_roots:
+            for directory in result_directories:
+                candidate = (root / directory).resolve()
+                if not candidate.is_relative_to(root):
+                    raise SettingsError(
+                        "DATA_CLEAR_UNSAFE", "A result directory escapes its trusted root.", 500
+                    )
+                allowed_result_directories.add(candidate)
         for row in result_files:
-            path = Path(row["path"]).resolve()
+            try:
+                path = Path(row["path"]).resolve()
+            except (OSError, ValueError) as exc:
+                raise SettingsError(
+                    "DATA_CLEAR_UNSAFE", "A result file path is invalid.", 500
+                ) from exc
             directory = next(
                 (candidate for candidate in allowed_result_directories if path.is_relative_to(candidate)),
                 None,
@@ -312,11 +362,13 @@ class SettingsService:
             connection.execute("DELETE FROM crawler_tasks")
             connection.execute("DELETE FROM storage_roots")
             connection.executemany(
-                "INSERT INTO storage_roots VALUES (?, ?)",
+                "INSERT INTO storage_roots (kind, path, trusted) VALUES (?, ?, 1)",
                 (("data", str(current_data_root)), ("results", str(current_results_root))),
             )
         self._data_roots = {current_data_root}
         self._result_roots = {current_results_root}
+        self._trusted_data_roots = {current_data_root}
+        self._trusted_result_roots = {current_results_root}
         if self.task_service.result_service:
             self.task_service.result_service.data_root = current_data_root
             self.task_service.result_service.data_roots = {current_data_root}

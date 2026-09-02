@@ -48,7 +48,7 @@ HTTP errors use one envelope:
 
 The primary status mappings are `400 INVALID_INPUT`, `401 UNAUTHORIZED`, `404 TASK_NOT_FOUND`, `409 INVALID_TASK_STATE`, `500 TASK_START_FAILED`, `500 TASK_STOP_FAILED`, and `500 INTERNAL_ERROR`. Settings routes add stable directory/settings codes including `DIRECTORY_INVALID`, `DIRECTORY_NOT_FOUND`, `DIRECTORY_NOT_WRITABLE`, `SETTINGS_READ_FAILED`, and `SETTINGS_SAVE_FAILED`. Result routes additionally use `RESULT_NOT_FOUND`, `RESULT_FILE_MISSING`, `RESULT_PARSE_ERROR`, `RESULT_EXPORT_FAILED`, and `RESULT_DISCOVERY_FAILED`; the ownership and path-safety contract is in [RESULT_CENTER.md](RESULT_CENTER.md).
 
-Settings persist only non-sensitive values in SQLite schema v6; `storage_roots` retains only validated historical data/result paths. Manual proxy configuration rejects credentials. Diagnostics reports are built from an explicit allowlist and omit the API token, Cookie, proxy URL/password, session credentials, browser storage, and full sensitive URLs.
+Settings persist only non-sensitive values in SQLite schema v7. Historical `storage_roots` remain available for indexed reads, but recursive deletion requires `trusted=1` after current absolute/canonical/non-root/writable directory validation. Manual proxy configuration rejects credentials. Diagnostics reports are built from an explicit allowlist and omit the API token, Cookie, proxy URL/password, session credentials, browser storage, and full sensitive URLs.
 
 ## Events and consistency
 

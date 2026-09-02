@@ -135,6 +135,28 @@ def test_only_bounded_new_platform_creator_is_advertised():
         assert exc.value.errors()[0]["type"] == "unsupported_capability"
 
 
+@pytest.mark.parametrize("save_option", ["jsonl", "json", "csv", "excel"])
+def test_registry_supported_save_options_are_accepted(save_option):
+    request = CrawlerRequest(
+        platform="xhs", crawlerType="search", input="public query", saveOption=save_option
+    )
+
+    assert request.save_option == save_option
+
+
+@pytest.mark.parametrize(
+    ("platform", "save_option"),
+    [("xhs", "sqlite"), ("xhs", "mongodb"), ("xhs", "postgres"), ("bili", "db")],
+)
+def test_unadvertised_save_options_are_rejected(platform, save_option):
+    with pytest.raises(ValidationError) as exc:
+        CrawlerRequest(
+            platform=platform, crawlerType="search", input="public query", saveOption=save_option
+        )
+
+    assert exc.value.errors()[0]["type"] == "unsupported_capability"
+
+
 def test_xhs_url_token_is_passed_to_process_but_redacted_from_log():
     target = "https://www.xiaohongshu.com/explore/note?xsec_token=top-secret&xsec_source=pc_search"
     command = build_command(CrawlerRequest(platform="xhs", crawlerType="detail", input=target))
@@ -162,6 +184,23 @@ def test_xhs_url_token_is_passed_to_process_but_redacted_from_log():
 def test_sensitive_log_text_is_redacted(line):
     assert "secret_value" not in redact_text(line)
     assert "other_secret" not in redact_text(line)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "sessionid", "session_id", "cookies", "Cookie", "web_session",
+        "access_token", "refresh_token", "stoken", "ptoken", "authorization",
+        "password", "api_key",
+    ],
+)
+def test_sensitive_key_variants_are_redacted_in_plain_text_and_urls(key):
+    secret = "plaintext-hit-must-be-zero"
+
+    assert secret not in redact_text(f"{key}={secret}")
+    redacted_url = redact_text(f"https://example.test/path?public=kept&{key}={secret}")
+    assert secret not in redacted_url
+    assert "public=kept" in redacted_url
 
 
 def test_non_secret_sign_words_are_not_redacted():

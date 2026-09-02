@@ -88,6 +88,43 @@ describe("desktop app", () => {
     })));
   });
 
+  it("clamps max items when the crawler mode changes", async () => {
+    window.location.hash = "#/new";
+    render(<App client={new MockTaskApiClient([], false)} />);
+
+    fireEvent.mouseDown(await screen.findByLabelText("平台"));
+    fireEvent.click(await screen.findByText("哔哩哔哩"));
+    await waitFor(() => expect(screen.getByLabelText("最大采集数量")).toHaveValue("20"));
+    fireEvent.mouseDown(screen.getByLabelText("采集模式"));
+    fireEvent.click(await screen.findByText("指定内容"));
+    const maxItems = screen.getByLabelText("最大采集数量");
+    fireEvent.input(maxItems, { target: { value: "1" } });
+    fireEvent.blur(maxItems);
+    fireEvent.mouseDown(screen.getByLabelText("采集模式"));
+    fireEvent.click(await screen.findByRole("option", { name: "关键词搜索" }));
+
+    await waitFor(() => expect(screen.getByLabelText("最大采集数量")).toHaveValue("20"));
+  });
+
+  it("clamps platform limits while preserving a legal value", async () => {
+    window.location.hash = "#/new";
+    const client = new MockTaskApiClient([], false);
+    const platforms = await client.listPlatforms();
+    const douyin = platforms.find((item) => item.id === "dy");
+    if (!douyin) throw new Error("Douyin mock platform is missing");
+    douyin.limits.maxItems = 15;
+    vi.spyOn(client, "listPlatforms").mockResolvedValue(platforms);
+    render(<App client={client} />);
+
+    fireEvent.change(await screen.findByLabelText("最大采集数量"), { target: { value: "100" } });
+    fireEvent.mouseDown(screen.getByLabelText("平台"));
+    fireEvent.click(await screen.findByText("抖音"));
+    await waitFor(() => expect(screen.getByLabelText("最大采集数量")).toHaveValue("15"));
+    fireEvent.mouseDown(screen.getByLabelText("平台"));
+    fireEvent.click(await screen.findByText("小红书"));
+    await waitFor(() => expect(screen.getByLabelText("最大采集数量")).toHaveValue("15"));
+  });
+
   it("shows browser login instructions for an XHS waiting task", async () => {
     window.location.hash = "#/tasks/task_mock_login";
     render(<App client={new MockTaskApiClient()} />);
