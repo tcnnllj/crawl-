@@ -151,7 +151,7 @@ export function NewTaskPage() {
             <Col span={12}><Form.Item name="crawlerType" label="采集模式" rules={[{ required: true }]}><Select onSelect={selectCrawlerType} options={crawlerOptions.filter((item) => platform?.crawlerTypes.includes(item.value))} /></Form.Item></Col>
           </Row>
           <Form.Item name="input" label={label} rules={[{ required: true, whitespace: true, message: `请输入${label}` }]}>
-            <Input placeholder={`请输入${label}`} allowClear />
+            <Input placeholder={`请输入${label}`} maxLength={8192} allowClear />
           </Form.Item>
           <Form.Item name="loginType" label="登录方式"><Select options={platform?.loginMethods.map((value) => ({ value, label: loginTypeLabel(value) }))} /></Form.Item>
           <Form.Item name="browserMode" hidden><Input /></Form.Item>
@@ -220,11 +220,29 @@ export function TaskDetailPage() {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
+    let resultTimer: number | undefined;
+    let resultGeneration = 0;
+    const refreshResult = (retries = 0, generation = ++resultGeneration) => {
+      void api.getTaskResult(id).then(
+        (result) => active && generation === resultGeneration && setTaskResult(result),
+        () => {
+          if (active && generation === resultGeneration && retries > 0) {
+            resultTimer = window.setTimeout(() => refreshResult(retries - 1, generation), 250);
+          }
+        },
+      );
+    };
     Promise.all([api.getTask(id), api.getLogs(id)]).then(
-      ([nextTask, nextLogs]) => { if (active) { setTask(nextTask); setLogs(nextLogs); setLoading(false); } },
+      ([nextTask, nextLogs]) => {
+        if (active) {
+          setTask(nextTask);
+          setLogs(nextLogs);
+          setLoading(false);
+          refreshResult(["completed", "failed", "cancelled"].includes(nextTask.status) ? 60 : 0);
+        }
+      },
       (reason: Error) => { if (active) { setError(reason.message); setLoading(false); } },
     );
-    void api.getTaskResult(id).then((result) => active && setTaskResult(result), () => undefined);
     let unsubscribe = () => {};
     try {
       unsubscribe = api.subscribeTask(id, (event) => {
@@ -238,7 +256,8 @@ export function TaskDetailPage() {
         } else {
           void api.getTask(id).then((nextTask) => active && setTask(nextTask), (reason: Error) => active && setError(reason.message));
           if (["COMPLETED", "FAILED"].includes(event.type) || ["completed", "failed", "cancelled"].includes(String(event.data.status))) {
-            window.setTimeout(() => void api.getTaskResult(id).then((result) => active && setTaskResult(result), () => undefined), 100);
+            if (resultTimer !== undefined) window.clearTimeout(resultTimer);
+            refreshResult(60);
           }
         }
       });
@@ -246,7 +265,11 @@ export function TaskDetailPage() {
       setError(reason instanceof Error ? reason.message : "订阅任务失败");
       setLoading(false);
     }
-    return () => { active = false; unsubscribe(); };
+    return () => {
+      active = false;
+      if (resultTimer !== undefined) window.clearTimeout(resultTimer);
+      unsubscribe();
+    };
   }, [api, id]);
   const act = async (action: "start" | "stop") => {
     try {

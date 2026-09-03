@@ -246,6 +246,24 @@ class SettingsService:
             raise SettingsError("DIRECTORY_INVALID", "Data directory is invalid.") from exc
         if path.parent == path or path == home:
             raise SettingsError("DIRECTORY_INVALID", "A filesystem root cannot be used as a data directory.")
+        product_root = Path(__file__).resolve().parents[1]
+        exact_forbidden = {product_root, product_root.parent / "MediaCrawler-main"}
+        for name in ("APPDATA", "LOCALAPPDATA"):
+            if configured := os.environ.get(name):
+                exact_forbidden.add(Path(configured).resolve().parent)
+        if configured := os.environ.get("MEDIACRAWLER_ENGINE_ROOT"):
+            exact_forbidden.add(Path(configured).resolve())
+        if getattr(sys, "frozen", False):
+            exact_forbidden.add(Path(sys.executable).resolve().parent)
+        system_roots = {
+            Path(configured).resolve()
+            for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA", "SYSTEMROOT")
+            if (configured := os.environ.get(name))
+        }
+        if path in exact_forbidden or any(
+            path == root or path.is_relative_to(root) for root in system_roots
+        ):
+            raise SettingsError("DIRECTORY_INVALID", "A protected directory cannot be used as a data directory.")
         if not path.is_dir():
             raise SettingsError("DIRECTORY_NOT_FOUND", "Data directory does not exist.")
         try:
@@ -276,9 +294,11 @@ class SettingsService:
         except sqlite3.Error as exc:
             raise SettingsError("SETTINGS_SAVE_FAILED", "Trusted data roots could not be saved.", 500) from exc
         if self.task_service.result_service:
-            for known_root in self._data_roots:
+            for known_root in self._trusted_data_roots:
                 self.task_service.result_service.add_data_root(known_root)
             self.task_service.result_service.add_data_root(data_root)
+            for known_root in self._trusted_result_roots:
+                self.task_service.result_service.add_result_root(known_root)
             self.task_service.result_service.result_root = results_root
         self.resolver.set_result_root(results_root)
         logging.getLogger().setLevel(settings.advanced.debug_log_level.upper())
@@ -347,12 +367,25 @@ class SettingsService:
         removed = 0
         try:
             for target in sorted(targets, key=lambda path: len(path.parts), reverse=True):
+                resolved = target.resolve()
+                owned_roots = self._trusted_data_roots | self._trusted_result_roots
+                if (
+                    resolved != target
+                    or target.is_symlink()
+                    or not any(target != root and target.is_relative_to(root) for root in owned_roots)
+                ):
+                    raise SettingsError(
+                        "DATA_CLEAR_UNSAFE", "A data path changed outside its trusted root.", 500
+                    )
                 if target.is_dir():
                     shutil.rmtree(target)
                     removed += 1
-                elif target.is_file():
-                    target.unlink()
-                    removed += 1
+                elif target.exists():
+                    raise SettingsError(
+                        "DATA_CLEAR_UNSAFE", "An owned data directory has an unexpected type.", 500
+                    )
+        except SettingsError:
+            raise
         except OSError as exc:
             raise SettingsError("DATA_CLEAR_FAILED", "Application data could not be fully removed.", 500) from exc
 
@@ -372,6 +405,8 @@ class SettingsService:
         if self.task_service.result_service:
             self.task_service.result_service.data_root = current_data_root
             self.task_service.result_service.data_roots = {current_data_root}
+            self.task_service.result_service.result_root = current_results_root
+            self.task_service.result_service.result_roots = {current_results_root}
         return {"tasks": len(tasks), "paths": removed}
 
     def apply_task_defaults(self, request: CrawlerRequest) -> None:

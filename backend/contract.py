@@ -8,11 +8,11 @@ from .platforms import get_platform_adapter
 
 
 class CrawlerRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     platform: str
     crawler_type: Literal["search", "detail", "creator"] = Field(alias="crawlerType")
-    input: str
+    input: str = Field(min_length=1, max_length=8192)
     login_type: Literal["qrcode", "phone", "cookie"] = Field("qrcode", alias="loginType")
     max_items: int = Field(3, ge=1, le=10_000, alias="maxItems")
     comments: bool = False
@@ -24,13 +24,15 @@ class CrawlerRequest(BaseModel):
     browser_mode: Literal["managed", "existing"] = Field("managed", alias="browserMode")
     proxy_mode: Literal["none", "system", "manual"] = Field("none", alias="proxyMode")
     proxy_url: str = Field("", alias="proxyUrl", max_length=2048)
-    cookies: str = ""
+    cookies: str = Field("", max_length=16_384)
 
     @model_validator(mode="after")
     def validate_combination(self):
         self.input = self.input.strip()
         if not self.input:
             raise ValueError(f"{self.crawler_type} mode requires input")
+        if "\0" in self.input or "\0" in self.cookies:
+            raise ValueError("crawler input cannot contain NUL characters")
         adapter = get_platform_adapter(self.platform)
         if "max_items" not in self.model_fields_set:
             self.max_items = adapter.definition.default_max_items
@@ -83,6 +85,8 @@ def command_for_log(command: list[str]) -> list[str]:
 
 
 def validate_proxy_url(value: str) -> str:
+    if "\0" in value:
+        raise ValueError("manual proxy URL is invalid")
     try:
         parsed = urlsplit(value)
         port = parsed.port
@@ -108,18 +112,19 @@ _SENSITIVE_PARTS = {
     "secret", "session", "token",
 }
 _URL_PATTERN = re.compile(r"(?i)https?://[^\s\"'<>]+")
-_HEADER_PATTERN = re.compile(r"(?i)\b(cookie|cookies|authorization)\b(\s*:\s*)[^\r\n]+")
+_HEADER_PATTERN = re.compile(r"(?i)\b(cookie|cookies|authorization)(?:\[\])?(\s*:\s*)[^\r\n]+")
 _QUOTED_PAIR_PATTERN = re.compile(
-    r"(?P<key_quote>[\"'])(?P<key>[A-Za-z][\w-]*)(?P=key_quote)"
+    r"(?P<key_quote>[\"'])(?P<key>[A-Za-z][\w-]*(?:\[\])?)(?P=key_quote)"
     r"(?P<separator>\s*[:=]\s*)(?P<value_quote>[\"']).*?(?P=value_quote)"
 )
 _PLAIN_PAIR_PATTERN = re.compile(
-    r"(?i)\b(?P<key>[a-z][\w-]*)\b(?P<separator>\s*[:=]\s*)[^\s,&}\]]+"
+    r"(?i)(?<![\w-])(?P<key>[a-z][\w-]*(?:\[\])?)(?P<separator>\s*[:=]\s*)[^\s,&{}\[\]]+"
 )
 
 
 def _normalize_key(key: str) -> str:
-    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key).casefold().replace("-", "_")
+    value = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key).casefold()
+    return re.sub(r"[^a-z0-9]+", "_", value).strip("_")
 
 
 def is_sensitive_key(key: str) -> bool:
@@ -178,4 +183,6 @@ def sanitize_recursive(value: Any, key: str = "") -> Any:
         return {item_key: sanitize_recursive(item, item_key) for item_key, item in value.items()}
     if isinstance(value, list):
         return [sanitize_recursive(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(sanitize_recursive(item) for item in value)
     return redact_text(value) if isinstance(value, str) else value

@@ -52,12 +52,16 @@ class ResultService:
         self.data_root = Path(data_root).resolve()
         self.result_root = Path(result_root or self.engine_root / "data").resolve()
         self.data_roots = {self.data_root}
+        self.result_roots = {self.result_root}
         self._captures: dict[str, dict[Path, _FileState] | Exception] = {}
         self._folder_opener = folder_opener or self._default_folder_opener
 
     def add_data_root(self, path: Path) -> None:
         self.data_root = Path(path).resolve()
         self.data_roots.add(self.data_root)
+
+    def add_result_root(self, path: Path) -> None:
+        self.result_roots.add(Path(path).resolve())
 
     def begin_capture(self, task: CrawlerTask) -> None:
         try:
@@ -119,7 +123,10 @@ class ResultService:
         if save_format not in self.SUPPORTED_FORMATS:
             return {}
         adapter = get_platform_adapter(task.platform)
-        root = self.result_root / adapter.result_directory(save_format)
+        result_root = self.result_root.resolve()
+        root = (result_root / adapter.result_directory(save_format)).resolve()
+        if not root.is_relative_to(result_root):
+            raise ResultDiscoveryError("result directory escapes the configured root")
         if not root.is_dir():
             return {}
         pattern = (
@@ -127,16 +134,21 @@ class ResultService:
             if save_format == "excel"
             else f"{task.crawler_type}_*.{save_format}"
         )
-        search_root = root if save_format == "excel" else root / save_format
+        search_root = (root if save_format == "excel" else root / save_format).resolve()
+        if not search_root.is_relative_to(root):
+            raise ResultDiscoveryError("result format directory escapes the configured root")
         states: dict[Path, _FileState] = {}
         for path in search_root.glob(pattern) if search_root.is_dir() else ():
             if adapter.parse_result(path.stem, path.suffix.lower()) not in {
                 "contents", "comments", "creators", "workbook"
             }:
                 continue
-            stat = path.stat()
-            count, errors = self._count(path)
-            states[path.resolve()] = _FileState(stat.st_size, stat.st_mtime_ns, count, errors)
+            resolved = path.resolve()
+            if not resolved.is_relative_to(search_root):
+                raise ResultDiscoveryError("result file escapes the configured root")
+            stat = resolved.stat()
+            count, errors = self._count(resolved)
+            states[resolved] = _FileState(stat.st_size, stat.st_mtime_ns, count, errors)
         return states
 
     @staticmethod
@@ -205,7 +217,11 @@ class ResultService:
         return self._verify(self.repository.get_for_task(task_id))
 
     def _verify(self, result: TaskResult) -> TaskResult:
-        if result.files and not all(file.path.is_file() for file in result.files):
+        try:
+            valid = all(self._indexed_path(file).is_file() for file in result.files)
+        except ResultFileMissingError:
+            valid = False
+        if result.files and not valid:
             self.repository.mark_missing(result.task_id)
             result.status = ResultStatus.MISSING
         return result
@@ -214,9 +230,6 @@ class ResultService:
         self, task_id: str, dataset_id: str, offset: int = 0, limit: int = 50, query: str = ""
     ) -> tuple[list[ResultRecord], int]:
         file = self.repository.get_file(task_id, dataset_id)
-        if not file.path.is_file():
-            self.repository.mark_missing(task_id)
-            raise ResultFileMissingError(str(file.path))
         records: list[ResultRecord] = []
         total = 0
         wanted = query.casefold().strip()
@@ -236,9 +249,6 @@ class ResultService:
         if output_format not in {"json", "jsonl", "csv"}:
             raise ResultExportError("export format must be json, jsonl, or csv")
         file = self.repository.get_file(task_id, dataset_id)
-        if not file.path.is_file():
-            self.repository.mark_missing(task_id)
-            raise ResultFileMissingError(str(file.path))
         task = self.task_repository.get(task_id)
         temporary: Path | None = None
         try:
@@ -267,8 +277,9 @@ class ResultService:
                 temporary.unlink()
 
     def _task_records(self, file: ResultFile) -> Iterator[dict[str, Any]]:
+        path = self._indexed_path(file)
         end = file.start_record + file.record_count
-        for index, raw in enumerate(self._iter_records(file.path)):
+        for index, raw in enumerate(self._iter_records(path)):
             if index < file.start_record:
                 continue
             if index >= end:
@@ -313,12 +324,29 @@ class ResultService:
         result = self.get_task_result(task_id)
         if not result.files:
             raise ResultFileMissingError("task has no result files")
-        file = result.files[0].path
-        if not file.is_file():
-            raise ResultFileMissingError(str(file))
-        directory = file.parent.resolve()
+        file = self._indexed_path(result.files[0])
+        directory = file.parent
         self._folder_opener(directory)
         return directory
+
+    def _indexed_path(self, file: ResultFile) -> Path:
+        try:
+            path = file.path.resolve()
+            task = self.task_repository.get(file.task_id)
+            adapter = get_platform_adapter(task.platform)
+            allowed = []
+            for root in self.result_roots:
+                directory = (root / adapter.result_directory(file.format)).resolve()
+                if file.format != "excel":
+                    directory = (directory / file.format).resolve()
+                if directory.is_relative_to(root):
+                    allowed.append(directory)
+        except (OSError, ValueError) as exc:
+            raise ResultFileMissingError("Indexed result path is invalid.") from exc
+        if not path.is_file() or not any(path.is_relative_to(directory) for directory in allowed):
+            self.repository.mark_missing(file.task_id)
+            raise ResultFileMissingError("Indexed result file is outside a trusted result directory.")
+        return path
 
     @staticmethod
     def _default_folder_opener(path: Path) -> None:

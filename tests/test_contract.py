@@ -1,7 +1,13 @@
 import pytest
 from pydantic import ValidationError
 
-from backend.contract import CrawlerRequest, build_command, command_for_log, redact_text
+from backend.contract import (
+    CrawlerRequest,
+    build_command,
+    command_for_log,
+    redact_text,
+    sanitize_recursive,
+)
 from backend.platforms import get_platform_adapter
 
 
@@ -191,7 +197,8 @@ def test_sensitive_log_text_is_redacted(line):
     [
         "sessionid", "session_id", "cookies", "Cookie", "web_session",
         "access_token", "refresh_token", "stoken", "ptoken", "authorization",
-        "password", "api_key",
+        "password", "api_key", "SESSIONID", "Session_Id", "session-id",
+        "accessToken", "cookies[]",
     ],
 )
 def test_sensitive_key_variants_are_redacted_in_plain_text_and_urls(key):
@@ -205,3 +212,17 @@ def test_sensitive_key_variants_are_redacted_in_plain_text_and_urls(key):
 
 def test_non_secret_sign_words_are_not_redacted():
     assert redact_text("design=modern assignment=homework") == "design=modern assignment=homework"
+
+
+def test_adversarial_nested_and_encoded_credentials_are_redacted():
+    secret = "plaintext-hit-must-be-zero"
+    value = (
+        {"cookies[]": secret},
+        [{"Session_Id": secret}, f"Authorization: {secret}"],
+    )
+
+    assert secret not in repr(sanitize_recursive(value))
+    assert secret not in redact_text(f"ValueError('headers={{cookies[]={secret}}}')")
+    assert secret not in redact_text(
+        f"https://example.test/?cookies%5B%5D={secret}&accessToken={secret}%2Dencoded"
+    )

@@ -2,7 +2,7 @@
 
 > 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 当前是 upstream + 已批准 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001` 最小补丁；后续不得无明确理由继续修改。
 >
-> 最后更新：2026-09-02
+> 最后更新：2026-09-03
 
 ## 新对话快速接手
 
@@ -24,7 +24,9 @@ PHASE_12_4_IMPLEMENTATION_COMMIT: 27dcedb build: add Windows NSIS installer veri
 CURRENT_PHASE: Phase 13 — Multi Platform Completion COMPLETE
 PHASE_12_4_STATUS: PASS
 PHASE_13_STATUS: PASS
-CURRENT_HOTFIX: 2026-09-02 Security & Build Hardening reviewer findings fixed; product/build gates PASS
+CURRENT_HOTFIX: 2026-09-03 Final Pre-AI Review findings fixed; product/build gates PASS
+FINAL_PRE_AI_REVIEW: PASS
+AI_READY: YES
 NEXT_PHASE: Phase AI-1 — Model Adapter
 PHASE_9_STARTED: YES — COMPLETE
 PHASE_10_STARTED: YES — COMPLETE
@@ -1030,6 +1032,59 @@ UNCHANGED:
 
 NOT RUN:
 - real platform task, installer build/install, clean Windows requalification
+```
+
+## Final Pre-AI Review（2026-09-03）
+
+```text
+STATUS:
+PASS
+
+COMMIT:
+fix: resolve final pre-ai review findings (本次提交)
+
+FINDINGS / FIXES:
+- P0 CLOSED: cookies[]、大小写/camelCase 变体、tuple 与异常文本可绕过脱敏；统一 key normalization 与递归处理后 adversarial plaintext hit 为 0。
+- P1 CLOSED: Result Center 可经目录链接或历史索引读取/导出/打开可信结果根之外的文件；发现与每次使用均验证 canonical path 和 trusted result root。
+- P1 CLOSED: repo/upstream/AppData 父目录可被登记为 owned root，删除前缺少最后一次 canonical/link 复核；保护目录拒绝，历史根不提升权限，删除前重新验证并在 clear 后收缩内存 trusted roots。
+- P1 CLOSED: graceful exit 后按数字 PID 重新取进程存在误杀复用 PID 的窗口；终止/强杀只使用启动时捕获并由 psutil 校验身份的 Process 对象。
+- P2 CLOSED: localhost API 接受超长/NUL input 与未知字段；Backend 现在是最终校验 authority。
+- P2 CLOSED: schema v5 历史 NUL/畸形路径会中断迁移；无效历史 root 推导被安全跳过。
+- P2 CLOSED: XHS/Tieba 支持 Creator 但 Registry 漏报 creators 结果集；已按 Adapter 实际能力补齐。
+- P3 CLOSED: 任务完成事件可能早于结果归档，单次 100 ms 查询会永久空白；改为单链路、有限 15 秒重试并在卸载时清理 timer。
+- P3 CLOSED: README 把长期 AI 定位写成当前能力，Account 文档只列 XHS/Bilibili；已按当前七平台、AI 尚未实现的事实修正。
+
+SECURITY / DATA:
+- credential leak: PASS；plain text、URL/query、nested dict/list/tuple、exception、logs、preview/raw_sanitized 与 JSON/JSONL/CSV export 共用脱敏边界。
+- unsafe deletion: PASS；只允许 validated trusted owned roots 下的确定目录，historical roots 默认 untrusted，junction/symlink escape 拒绝。
+- cross-task/result leak: PASS；start_record/record_count 归属回归通过，索引文件还必须位于对应平台/格式的 trusted result root。
+
+ARCHITECTURE:
+- 七平台仍由 backend/platforms.py 的 PlatformDefinition/PlatformAdapter 统一管理。
+- TaskService、CrawlerGateway、ResultService 和 Desktop 未新增平台分支；无新依赖、抽象层或上游修改。
+- AI implementation: NOT_STARTED。
+
+VERIFICATION:
+- Product Python: 135 passed / 4 environment-gated skips；1 个既有 StarletteDeprecationWarning。
+- Frontend: 28 passed；production build PASS；仅既有 bundle-size warning。
+- Rust: cargo fmt --check / cargo check PASS；cargo test 3 passed；仅既有 MSVC linker message。
+- Sidecar / portable: clean builds PASS；runtime manifest deterministic；stale staging/resource/hash gates PASS。
+- Approved upstream focused tests: PASS。
+- Upstream full: 31 failed / 85 passed / 8 skipped；Redis external 6、Windows portability 2、upstream contract mismatch 23。
+- PRODUCT_INTRODUCED_REGRESSION=0；APPROVED_PATCH_REGRESSION=0。
+
+NOT RUN:
+- Real platforms：未改平台 command/runtime/session/result parser，仅修正 Registry 结果集声明；保留 Phase 13 七平台真实验收。
+- Installer / clean Windows：未改 installer、packaging runtime layout 或 Tauri release lifecycle；保留 Phase 12.4 安装基线。
+
+REMAINING LIMITATIONS:
+- upstream full suite 的 31 个已分类非产品回归仍保留，不能表述为 all upstream tests pass。
+- installer 未签名；公开分发/商业使用仍受签名与 upstream 非商业许可证约束。
+- shared upstream daily result file 的外部并发写入、Excel metadata-only、无 watcher、未验证 sub-comments 等既有边界保持不变。
+
+FINAL_PRE_AI_REVIEW: PASS
+AI_READY: YES
+NEXT_PHASE: Phase AI-1 — Model Adapter
 ```
 
 ## 未决事项

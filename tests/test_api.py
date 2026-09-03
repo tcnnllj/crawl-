@@ -70,6 +70,23 @@ def test_health_auth_validation_and_not_found(tmp_path):
         assert missing.json()["error"]["code"] == "TASK_NOT_FOUND"
 
 
+@pytest.mark.parametrize(
+    "invalid_payload",
+    [
+        payload("x" * 8193),
+        payload("bad\0input"),
+        payload() | {"command": "calc.exe"},
+    ],
+)
+def test_api_rejects_oversized_malformed_and_unknown_task_fields(tmp_path, invalid_payload):
+    client, _, _ = setup_api(tmp_path)
+    with client:
+        response = client.post("/api/tasks", headers=AUTH, json=invalid_payload)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "INVALID_INPUT"
+
+
 def test_platform_registry_is_authenticated_and_explicit(tmp_path):
     client, _, _ = setup_api(tmp_path)
     with client:
@@ -84,6 +101,10 @@ def test_platform_registry_is_authenticated_and_explicit(tmp_path):
     assert bili["loginMethods"] == ["qrcode"]
     assert bili["browserModes"] == ["managed", "existing"]
     assert bili["defaults"]["maxItems"] == bili["limits"]["minItems"] == 20
+    by_id = {platform["id"]: platform for platform in platforms}
+    assert "creators" in by_id["xhs"]["result"]["datasets"]
+    assert "creators" in by_id["tieba"]["result"]["datasets"]
+    assert "creators" not in by_id["dy"]["result"]["datasets"]
 
     unsupported = client.post(
         "/api/tasks",

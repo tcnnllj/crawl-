@@ -141,6 +141,24 @@ describe("desktop app", () => {
     expect(await screen.findByText("STDERR")).toBeInTheDocument();
   });
 
+  it("retries a terminal task result until archival completes", async () => {
+    window.location.hash = "#/tasks/task_mock_completed";
+    const client = new MockTaskApiClient();
+    const archivedResult = client.getTaskResult.bind(client);
+    let attempts = 0;
+    vi.spyOn(client, "getTaskResult").mockImplementation((id) => {
+      attempts += 1;
+      return attempts < 3
+        ? Promise.reject(new Error("result archival is still pending"))
+        : archivedResult(id);
+    });
+
+    render(<App client={client} />);
+
+    await waitFor(() => expect(attempts).toBeGreaterThanOrEqual(3), { timeout: 2_000 });
+    expect(await screen.findByRole("tab", { name: /结果 \(1\)/ })).toBeInTheDocument();
+  });
+
   it("browses a persisted result and opens its sanitized record", async () => {
     window.location.hash = "#/results?task=task_mock_completed";
     render(<App client={new MockTaskApiClient()} />);

@@ -1,15 +1,20 @@
 # Account Center
 
-Phase 10 为 XHS 与 Bilibili 提供本地平台会话管理，不是 MediaCrawler Desktop 用户账号系统。
+Phase 10 建立本地平台会话管理，Phase 13 将同一机制扩展到 XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieba、Zhihu；它不是 MediaCrawler Desktop 用户账号系统。
 
 ## 运行链路
 
 `Accounts UI → authenticated localhost API → AccountService → PlatformAdapter → managed browser profile → upstream login/session`
 
-账号探测复用上游真实 `pong()` 与 QR 登录流程。产品用无效的内部 creator 哨兵让 CLI 在 session 检查或登录完成后不采集内容；XHS 与 Bilibili Task 继续使用同一 managed profile：
+账号探测复用上游真实 `pong()` 与 QR 登录流程。产品用无效的内部 creator 哨兵让 CLI 在 session 检查或登录完成后不采集内容；每个平台的 Account 操作与 Task 使用同一个、平台间隔离的 managed profile：
 
 - XHS：`cdp_xhs_user_data_dir`
 - Bilibili：`cdp_bili_user_data_dir`
+- Douyin：`cdp_dy_user_data_dir`
+- Kuaishou：`cdp_ks_user_data_dir`
+- Weibo：`cdp_wb_user_data_dir`
+- Tieba：`cdp_tieba_user_data_dir`
+- Zhihu：`cdp_zhihu_user_data_dir`
 
 ## 状态
 
@@ -53,3 +58,5 @@ Phase 10 为 XHS 与 Bilibili 提供本地平台会话管理，不是 MediaCrawl
 - XHS Account verify 后最小 Search：`queued → running → completed`，未进入 `waiting_login`，结果 1 条。
 - 真实 Tauri Account Center 页面验证通过；关闭后 8765/1420/9222/9223 无监听，Desktop/backend/crawler/account probe 无残留。
 - 未新增依赖，未修改上游源码。
+
+Phase 13 后，七个平台均使用上述平台注册表 profile；真实七平台 Search/session 验证结果见 `HANDOFF.md` 的 Phase 13 交付摘要。Phase 10 条目保留为机制建立时的历史基线。

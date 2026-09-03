@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import subprocess
 import time
@@ -151,6 +152,15 @@ def test_settings_reject_invalid_directory_proxy_credentials_and_port(tmp_path):
         for unsafe_root in ("C:/", "D:/", r"\\server\share"):
             with pytest.raises(SettingsError):
                 SettingsService._validate_directory(unsafe_root)
+        protected = [
+            Path(__file__).resolve().parents[1],
+            Path(__file__).resolve().parents[2] / "MediaCrawler-main",
+            Path(os.environ["APPDATA"]).resolve().parent,
+            Path(os.environ["PROGRAMFILES"]).resolve(),
+        ]
+        for unsafe_root in protected:
+            with pytest.raises(SettingsError):
+                SettingsService._validate_directory(str(unsafe_root))
 
         credentials = update_payload(tmp_path / "data", proxy={"mode": "manual", "url": "http://user:password@proxy.example:8080"})
         assert client.put("/api/settings", headers=AUTH, json=credentials).json()["error"]["code"] == "INVALID_INPUT"
@@ -403,6 +413,27 @@ def test_migrated_drive_root_is_untrusted_and_never_deleted(tmp_path):
         response = restarted.post("/api/data/clear", headers=AUTH)
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "DATA_CLEAR_UNSAFE"
+
+
+def test_malformed_historical_paths_do_not_break_schema_migration(tmp_path):
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    now = "2026-09-03T00:00:00+00:00"
+    with sqlite3.connect(repository.path) as connection:
+        connection.execute(
+            """INSERT INTO crawler_tasks VALUES (
+            'malformed', 'xhs', 'search', 'x', '{}', 'pending', ?, NULL, NULL, ?,
+            ?, NULL, NULL, NULL, NULL, NULL
+            )""",
+            (now, now, "bad\0task-path"),
+        )
+        connection.execute("DROP TABLE storage_roots")
+        connection.execute("PRAGMA user_version = 5")
+
+    SQLiteTaskRepository(repository.path)
+
+    with sqlite3.connect(repository.path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert connection.execute("SELECT COUNT(*) FROM storage_roots").fetchone()[0] == 0
 
 
 def test_clear_data_rejects_busy_unsafe_and_failed_deletions(tmp_path, monkeypatch):

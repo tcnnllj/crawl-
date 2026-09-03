@@ -391,7 +391,11 @@ Phase 13 保持 `TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapte
 - P2-3 FIXED：release sidecar 每次从 `packaging/uv.lock` 创建干净 `build/packaging-venv`，不再拼接产品或上游开发 `.venv`；schema v2 runtime manifest 记录 Python/PyInstaller、两棵源码树、锁文件、实际包版本、批准补丁与资源 SHA256，锁或资源不匹配即失败。
 - P3 FIXED：crawler type 和 platform 切换都按 Registry 的当前 min/max clamp `maxItems`；合法旧值保留，过小/过大值自动收敛。
 
-验证基线：Product Python `122 passed / 4 skipped`；Frontend `27 passed` 且 production build PASS（仅既有 bundle-size warning）；Rust fmt/check PASS、tests `3 passed`；approved upstream focused tests `24 passed`；clean sidecar/portable staging、runtime manifest 与 packaged resource tests PASS。本轮未运行真实平台、installer 安装或 clean Windows 复验，不改变 Phase 12.4/13 已有真实验收，也未实现任何 AI 能力。
+验证基线：Final Pre-AI Review 的 Product Python `135 passed / 4 skipped`；Frontend `28 passed` 且 production build PASS（仅既有 bundle-size warning）；Rust fmt/check PASS、tests `3 passed`；approved upstream focused tests PASS；clean sidecar/portable staging、runtime manifest 确定性与 packaged resource tests PASS。上游完整套件仍保留并复核 `31 failed / 85 passed / 8 skipped` 分类，产品回归与批准补丁回归均为 0。本轮未运行真实平台、installer 安装或 clean Windows 复验，不改变 Phase 12.4/13 已有真实验收，也未实现任何 AI 能力。
+
+### Final Pre-AI Review（2026-09-03）
+
+进入 AI-1 前的最终审查已关闭可复现问题：统一脱敏覆盖数组式/camelCase 敏感键、tuple 与异常文本；Result Center 只发现和读取可信结果根内的 canonical 文件；设置拒绝 repo、上游、AppData 父目录和系统目录作为 owned root，删除前重新解析并拒绝 link escape；schema v5 历史脏路径不再阻断迁移；进程终止只使用启动时捕获的进程身份；直接 API 拒绝超长、NUL 与未知字段；XHS/Tieba Creator 结果声明与适配器一致；终态任务在结果归档短暂延迟时有限重试。未新增依赖、平台分支或 AI 实现。
 
 ## 13. Long Term AI Agent Architecture（仅设计）
 

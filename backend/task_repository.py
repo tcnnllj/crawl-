@@ -139,7 +139,10 @@ class SQLiteTaskRepository:
                 for row in connection.execute(
                     "SELECT id, output_directory FROM crawler_tasks"
                 ).fetchall():
-                    output = Path(row["output_directory"]).resolve()
+                    try:
+                        output = Path(row["output_directory"]).resolve()
+                    except (OSError, TypeError, ValueError):
+                        continue
                     if output.name == row["id"] and output.parent.name == "tasks":
                         connection.execute(
                             "INSERT OR IGNORE INTO storage_roots (kind, path, trusted) VALUES ('data', ?, 0)",
@@ -148,7 +151,10 @@ class SQLiteTaskRepository:
                 for row in connection.execute(
                     "SELECT format, path FROM result_files"
                 ).fetchall():
-                    result = Path(row["path"]).resolve()
+                    try:
+                        result = Path(row["path"]).resolve()
+                    except (OSError, TypeError, ValueError):
+                        continue
                     root = None
                     if row["format"] == "excel":
                         root = result.parent.parent

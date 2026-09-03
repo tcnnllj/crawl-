@@ -170,3 +170,12 @@ def test_start_failure_is_stable(tmp_path):
             await ProcessManager().start(ProcessSpec(["definitely-missing-executable"], tmp_path))
 
     asyncio.run(scenario())
+
+
+def test_signal_tree_never_reopens_a_numeric_pid(monkeypatch):
+    def reopen(_pid):
+        raise AssertionError("numeric PID was resolved after process start")
+
+    monkeypatch.setattr("backend.runtime.psutil.Process", reopen)
+
+    assert ProcessManager._signal_tree(424242, True, []) == ([], False)

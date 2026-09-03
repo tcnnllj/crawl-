@@ -196,6 +196,12 @@ class ProcessManager:
             asyncio.create_task(self._read(process.stdout, "stdout", stdout_buffer, logs, sequence, spec)),
             asyncio.create_task(self._read(process.stderr, "stderr", stderr_buffer, logs, sequence, spec)),
         )
+        try:
+            root_process = psutil.Process(process.pid)
+            root_process.create_time()
+            process_tree = [root_process]
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            process_tree = []
         return ProcessHandle(
             process,
             datetime.now(timezone.utc),
@@ -203,6 +209,7 @@ class ProcessManager:
             stderr_buffer,
             logs,
             tasks,
+            _tree=process_tree,
         )
 
     async def _read(self, stream, source, target, logs, sequence, spec: ProcessSpec) -> None:
@@ -280,11 +287,13 @@ class ProcessManager:
         pid: int, kill: bool, known: list[psutil.Process]
     ) -> tuple[list[psutil.Process], bool] | list[psutil.Process]:
         processes = list(known)
-        try:
-            root = psutil.Process(pid)
-            processes.extend(root.children(recursive=True) + [root])
-        except psutil.NoSuchProcess:
-            pass
+        root = next((process for process in processes if process.pid == pid), None)
+        if root is not None:
+            try:
+                if root.is_running():
+                    processes.extend(root.children(recursive=True))
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
         processes = list({process.pid: process for process in processes}.values())
         signaled = False
         for process in [process for process in processes if process.is_running()]:

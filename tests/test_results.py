@@ -1,7 +1,9 @@
 import asyncio
 import csv
 import json
+import os
 import sqlite3
+import subprocess
 from datetime import datetime, timezone
 
 import pytest
@@ -9,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from backend.api import create_app
 from backend.contract import CrawlerRequest
-from backend.result import ResultFileMissingError, ResultParseError, ResultStatus
+from backend.result import ResultFile, ResultFileMissingError, ResultParseError, ResultStatus, TaskResult
 from backend.result_repository import SQLiteResultRepository
 from backend.result_service import ResultService
 from backend.task import CrawlerTask, TaskStatus, utc_now
@@ -382,3 +384,58 @@ def test_result_api_is_authenticated_paginated_and_opens_only_indexed_folder(tmp
             json={"format": "jsonl"},
         ).json()
         assert exported["recordCount"] == 3
+
+
+def test_result_discovery_rejects_directory_link_escape(tmp_path):
+    service, repository, engine_root = make_result_service(tmp_path)
+    task = make_task(repository, tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    search_root = engine_root / "data" / "xhs" / "jsonl"
+    search_root.parent.mkdir(parents=True)
+    try:
+        search_root.symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        if os.name != "nt":
+            pytest.skip(f"directory links are unavailable: {exc}")
+        completed = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(search_root), str(outside)],
+            capture_output=True,
+            text=True,
+        )
+        if completed.returncode:
+            pytest.skip(f"directory links are unavailable: {exc}; {completed.stderr}")
+    (outside / "search_contents_2026-09-02.jsonl").write_text(
+        json.dumps({"note_id": "outside"}) + "\n", encoding="utf-8"
+    )
+
+    service.begin_capture(task)
+    result = service.finish_capture(task)
+
+    assert result.status == ResultStatus.DISCOVERY_FAILED
+    assert result.files == []
+
+
+def test_indexed_result_operations_reject_paths_outside_trusted_roots(tmp_path):
+    opened = []
+    service, repository, _ = make_result_service(tmp_path, opened.append)
+    task = make_task(repository, tmp_path)
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text(json.dumps({"note_id": "outside"}) + "\n", encoding="utf-8")
+    now = datetime.now(timezone.utc)
+    file = ResultFile(
+        "dataset-outside", "result-outside", task.id, "contents", "jsonl",
+        outside, outside.stat().st_size, now, record_count=1,
+    )
+    service.repository.save(TaskResult(
+        "result-outside", task.id, task.platform, task.crawler_type, task.status.value,
+        ResultStatus.AVAILABLE, now, files=[file],
+    ))
+
+    with pytest.raises(ResultFileMissingError):
+        service.get_records(task.id, file.id)
+    with pytest.raises(ResultFileMissingError):
+        service.export(task.id, file.id, "json")
+    with pytest.raises(ResultFileMissingError):
+        service.open_result_folder(task.id)
+    assert opened == []
