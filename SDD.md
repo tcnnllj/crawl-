@@ -2,9 +2,9 @@
 
 > 状态：产品设计基线
 >
-> 实现进度：Phase 13 Multi Platform Completion PASS；七个平台真实 Search、Result Center preview/export、session 复用与清理均已验证，下一步进入 Phase AI-1 Model Adapter
+> 实现进度：Phase AI-1 Model Adapter PASS；七平台采集链路保持不变，下一步为 Phase AI-2 Tool Registry
 >
-> 更新日期：2026-08-28
+> 更新日期：2026-09-07
 >
 > 长期架构状态：Architecture Updated（2026-08-25）
 >
@@ -200,7 +200,7 @@ Phase 9 将平台差异集中到 `PlatformDefinition` / `PlatformAdapter` 注册
 11. 提供本地 Settings 与脱敏 Environment Doctor（已完成）。
 12. 完成 Backend sidecar、上游运行时和 Windows installer 的生产打包（12.1–12.4 已完成，Installer Verification PASS）。
 13. 完成七平台 Platform Registry、Adapter、Task、Account、Result Center 与真实 Search 验证（已完成）。
-14. 进入既定 AI Agent 路线，从 Phase AI-1 Model Adapter 开始；不另拆 V1/V2，不把传统 Release Gate 作为当前下一阶段。
+14. 进入既定 AI Agent 路线；Phase AI-1 Model Adapter 已完成，下一步为 AI-2 Tool Registry；不另拆 V1/V2，不把传统 Release Gate 作为当前下一阶段。
 
 Phase 8 已完成：任务增量归属、SQLite v2、格式适配、脱敏预览/导出、结果 API 与 Desktop Result Center 均通过自动化和真实 XHS Search + Comments 验收。
 
@@ -379,7 +379,7 @@ Desktop → API → TaskService → Scheduler → CrawlerGateway → PlatformAda
 - 上游平台页面/API/风控变化仍可能要求重新登录或导致采集失败；产品不绕过验证码、风控或访问控制。
 - 当前仍只允许一个 crawler 进程；Excel 仍只做结果文件元数据，不提供 workbook record preview。
 
-Phase 13 保持 `TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapter`、`Result Center` 与 `Account Center` 原有边界。下一步进入 Phase AI-1 Model Adapter，不提前实现 AI-2 至 AI-4。
+Phase 13 保持 `TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapter`、`Result Center` 与 `Account Center` 原有边界。Phase AI-1 Model Adapter 已在这些边界之外独立完成；下一步只进入 AI-2 Tool Registry，不提前实现 AI-3 或 AI-4。
 
 ### Security & Build Hardening Review Fix（2026-09-02）
 
@@ -397,13 +397,13 @@ Phase 13 保持 `TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapte
 
 进入 AI-1 前的最终审查已关闭可复现问题：统一脱敏覆盖数组式/camelCase 敏感键、tuple 与异常文本；Result Center 只发现和读取可信结果根内的 canonical 文件；设置拒绝 repo、上游、AppData 父目录和系统目录作为 owned root，删除前重新解析并拒绝 link escape；schema v5 历史脏路径不再阻断迁移；进程终止只使用启动时捕获的进程身份；直接 API 拒绝超长、NUL 与未知字段；XHS/Tieba Creator 结果声明与适配器一致；终态任务在结果归档短暂延迟时有限重试。未新增依赖、平台分支或 AI 实现。
 
-## 13. Long Term AI Agent Architecture（仅设计）
+## 13. Long Term AI Agent Architecture（AI-1 已实现，其余仅设计）
 
 ### Goal
 
 AI Agent 是数据采集与分析任务的大脑，而不是单独的数据分析 API。最终用户只需提交自然语言需求，例如“分析最近三个月新能源汽车市场舆情”，Agent 负责理解需求、分解目标、选择平台、生成采集计划、调用受控采集工具、等待结果、分析数据并生成可追溯报告。
 
-Phase 13 已 PASS；七个平台均已进入当前产品支持范围。下一步按本章既定边界进入 Phase AI-1，现有采集行为保持不变。
+Phase 13 已 PASS；七个平台均已进入当前产品支持范围。Phase AI-1 已 PASS，下一步按本章既定边界进入 AI-2 Tool Registry，现有采集行为保持不变。
 
 ### Architecture
 
@@ -450,11 +450,14 @@ Model Adapter 是 Agent Runtime 连接外部模型服务的唯一边界，统一
 
 - OpenAI Compatible API；
 - Qwen API；
+- DeepSeek API；
 - Claude API；
 - Gemini API；
 - Custom Endpoint。
 
 本产品不部署或管理模型运行时；Custom Endpoint 只表示用户配置的兼容服务端点，不扩大本产品的本地运行职责。
+
+Phase AI-1 已在 `backend/model_adapter.py` 实现文本模型边界：OpenAI、Qwen、DeepSeek 与 Custom Endpoint 使用 OpenAI-compatible Chat Completions，Claude 使用 Messages API，Gemini 使用 Generate Content API；统一普通/流式响应、总超时、取消传播、token usage 与稳定错误码。API key 只保存在调用方内存并通过对应认证 header 发送，配置 repr、校验错误与模型错误不回显输入、凭据、底层异常或远端响应体；携带 key 的 HTTP endpoint 仅允许 loopback。流式连接在正常结束、`[DONE]`、错误、超时和取消时关闭。当前没有 Model API 路由、设置持久化或 UI，也不支持 tools、embeddings、multimodal、重试或供应商 SDK。
 
 #### Agent Runtime
 
@@ -528,12 +531,12 @@ Platform Registry 当前支持 XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieb
 
 ### Future Phases
 
-1. Phase AI-1 — Model Adapter：仅通过 API 支持 OpenAI Compatible API、Qwen API、Claude API、Gemini API 与 Custom Endpoint；不管理权重、不训练模型、不部署 GPU、不保存模型文件。
+1. Phase AI-1 — Model Adapter（已完成）：仅通过 API 支持 OpenAI Compatible API、Qwen API、DeepSeek API、Claude API、Gemini API 与 Custom Endpoint；不管理权重、不训练模型、不部署 GPU、不保存模型文件。
 2. Phase AI-2 — Tool Registry：只开放 `platform_search()`、`platform_detail()`、`platform_comments()`、`query_results()`、`analyze_dataset()`、`generate_report()`；禁止 AI 直接调用 crawler、修改数据库、执行 shell 或访问任意文件。
 3. Phase AI-3 — Agent Task：把自然语言需求转换为分析目标、平台选择、采集计划与参数，再调用现有 TaskService。
 4. Phase AI-4 — Report Generator：基于 Result Center 数据生成数据摘要、趋势分析、情绪分析、来源引用与报告文件。
 
-各阶段继续保持 TaskService、CrawlerGateway、PlatformAdapter 和 Result Center 不可被 AI 绕过。当前只进入 AI-1，不提前创建 AI-2 至 AI-4 的占位代码。
+各阶段继续保持 TaskService、CrawlerGateway、PlatformAdapter 和 Result Center 不可被 AI 绕过。AI-1 没有创建 AI-2 至 AI-4 的占位代码；下一步只进入 AI-2 Tool Registry。
 
 ## 14. 设计变更规则
 

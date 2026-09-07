@@ -2,7 +2,7 @@
 
 > 给新对话：先读本文件，再读 `SDD.md`；不要把目标设计误认为已经实现。`../MediaCrawler-main/` 当前是 upstream + 已批准 `XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001` 最小补丁；后续不得无明确理由继续修改。
 >
-> 最后更新：2026-09-03
+> 最后更新：2026-09-07
 
 ## 新对话快速接手
 
@@ -21,22 +21,23 @@ PHASE_11_PRODUCT_COMMIT: bde0a0d feat: add local settings and diagnostics
 PHASE_12_2_PRODUCT_COMMIT: bf8e664 feat: add backend sidecar prototype
 PHASE_12_3_IMPLEMENTATION_COMMIT: 68304d6 feat: integrate packaged backend runtime
 PHASE_12_4_IMPLEMENTATION_COMMIT: 27dcedb build: add Windows NSIS installer verification
-CURRENT_PHASE: Phase 13 — Multi Platform Completion COMPLETE
+CURRENT_PHASE: Phase AI-1 — Model Adapter COMPLETE
 PHASE_12_4_STATUS: PASS
 PHASE_13_STATUS: PASS
-CURRENT_HOTFIX: 2026-09-03 Final Pre-AI Review findings fixed; product/build gates PASS
+CURRENT_HOTFIX: 2026-09-07 Phase AI-1 Final Review findings fixed; product regression PASS
 FINAL_PRE_AI_REVIEW: PASS
 AI_READY: YES
-NEXT_PHASE: Phase AI-1 — Model Adapter
+AI_1_STATUS: PASS
+NEXT_PHASE: Phase AI-2 — Tool Registry
 PHASE_9_STARTED: YES — COMPLETE
 PHASE_10_STARTED: YES — COMPLETE
 PHASE_11_STARTED: YES — COMPLETE
-ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype COMPLETE → Phase 12.3 Resource/Data COMPLETE → Phase 12.4 Installer Verification PASS → Phase 13 Multi Platform Completion PASS → Phase AI-1 NEXT
+ROADMAP: Phase 12.1 Audit COMPLETE → Phase 12.2 Sidecar Prototype COMPLETE → Phase 12.3 Resource/Data COMPLETE → Phase 12.4 Installer Verification PASS → Phase 13 Multi Platform Completion PASS → Phase AI-1 PASS → Phase AI-2 NEXT
 NO_CLOUD_DEPLOYMENT_REQUIRED: YES
 LONG_TERM_POSITIONING: Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform
 ARCHITECTURE_STATUS: Architecture Updated
-AI_AGENT_ARCHITECTURE: APPROVED FOR PHASED IMPLEMENTATION — AI-1 NEXT
-MODEL_ADAPTER_TARGETS: OpenAI Compatible API, Qwen API, Claude API, Gemini API, Custom Endpoint
+AI_AGENT_ARCHITECTURE: APPROVED FOR PHASED IMPLEMENTATION — AI-1 PASS / AI-2 NEXT
+MODEL_ADAPTER_TARGETS: OpenAI Compatible API, Qwen API, DeepSeek API, Claude API, Gemini API, Custom Endpoint
 PLATFORM_TARGETS: xhs, bili, dy, ks, wb, tieba, zhihu
 REAL_VERIFIED_PLATFORMS: xhs, bili, dy, ks, wb, tieba, zhihu
 REAL_VERIFIED: Phase 12.4 clean install/result PASS; Phase 13 all seven real Search/task/result/preview/JSONL export/session/redaction/cleanup PASS
@@ -50,7 +51,7 @@ UPSTREAM: E:\crawl\MediaCrawler-main（XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIH
 1. 完整读取本文件和 `SDD.md`；结果实现细节再读 `docs/RESULT_CENTER.md`；
 2. 执行 `git status`、`git branch --show-current`、`git log -5 --oneline`，保护已有修改；
 3. 不重做 Phase 0–13 已通过项，不把上游运行输出误判为产品源码；
-4. Phase 13 已 PASS；下一步只做 Phase AI-1 Model Adapter，不进入传统 Release Gate 讨论，不提前实现 AI-2 至 AI-4；
+4. Phase AI-1 已 PASS；下一步只做 Phase AI-2 Tool Registry，不提前实现 Agent Task、Planner 或 Report Generator；
 5. 合适的阶段节点更新本文件；每次交付前运行与改动匹配的测试，并记录真实结果；
 6. 不在代码、文档、日志或回复中暴露 Cookie、token、真实采集内容或浏览器 Profile 数据。
 
@@ -58,7 +59,7 @@ Phase 12.4 安装基线保持 PASS。Phase 13 在现有 Platform Registry、Task
 
 ## 当前目标
 
-长期定位为 Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform。AI Agent 的长期角色是数据采集与分析任务的大脑，通过受控工具规划采集、等待结果并生成报告。现有 `TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapter`、`Result Center` 黑箱边界保持不变。Phase 13 Multi Platform Completion 已 PASS，下一步进入 Phase AI-1 Model Adapter；不拆分 V1/V2。
+长期定位为 Local AI Agent-powered Multi-platform Data Acquisition and Analysis Platform。AI Agent 的长期角色是数据采集与分析任务的大脑，通过受控工具规划采集、等待结果并生成报告。现有 `TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapter`、`Result Center` 黑箱边界保持不变。Phase AI-1 Model Adapter 已 PASS，下一步进入 Phase AI-2 Tool Registry；不拆分 V1/V2。
 
 ## 当前真实状态
 
@@ -77,7 +78,7 @@ Phase 12.4 安装基线保持 PASS。Phase 13 在现有 Platform Registry、Task
 - Phase 13 已将注册表扩展为 `xhs/bili/dy/ks/wb/tieba/zhihu`，Adapter 统一提供 capabilities/validation/task/command/result parsing/normalization，未在 TaskService、CrawlerGateway、Result Center 或 UI 增加平台分支；
 - Phase 10 已实现 `AccountStatus`、`PlatformSession`、`AccountService`、SQLite v3、认证 account API、真实 Accounts 页面和安全 managed profile 清理；
 - Phase 11 已实现 `SettingsService`、认证 settings/diagnostics API、General/Browser/Data/Proxy/Advanced 页面、Environment Doctor 与 allowlisted report；当前 schema v7 明确区分历史读取根与可信删除根；
-- Long Term AI Agent Architecture 已在 SDD 定义 AgentService、Planner、受控 Tool Registry、Multi Platform Orchestrator、Model Adapter 和报告链路；下一步为 AI-1，当前仍没有 AI API、Model Adapter 代码、模型依赖、数据表或 UI；
+- Long Term AI Agent Architecture 已在 SDD 定义 AgentService、Planner、受控 Tool Registry、Multi Platform Orchestrator、Model Adapter 和报告链路；AI-1 已实现 `backend/model_adapter.py`，当前仍没有 Agent API、Tool Registry、Agent Task、数据表或 AI UI；
 - 上游只保留四组已记录最小补丁：`XHS_BROWSER_001`（browser ownership/count）、`TIEBA_SEARCH_001`（Search 签名开关）、`ZHIHU_LOG_001`（大型响应改为计数日志）、`KUAISHOU_GRAPHQL_001`（模块相对 GraphQL 资源）；未新增依赖；
 - 产品接口：平台能力、账号 session、任务控制/事件、`/api/results`、任务结果/记录/导出/打开目录，以及宿主专用的认证 `shutdown`；
 - 上游本体自带的 `/api/crawler/*` 仅是只读参考，不属于产品调用链；
@@ -91,7 +92,7 @@ Phase 12.4 安装基线保持 PASS。Phase 13 在现有 Platform Registry、Task
 - 同时只运行一个采集进程；
 - UI 不接触 CLI 参数；平台 core 仅允许已批准并记录的最小兼容补丁；
 - 新平台必须通过 `PlatformAdapter` 扩展；替换爬虫引擎必须在 `CrawlerGateway` 后通过 Crawler Engine Adapter 完成；
-- Agent Runtime 的模型调用未来必须经过 `Model Adapter`，支持 OpenAI Compatible API、Qwen API、Claude API、Gemini API 与 Custom Endpoint；
+- Agent Runtime 的模型调用未来必须经过 `Model Adapter`，支持 OpenAI Compatible API、Qwen API、DeepSeek API、Claude API、Gemini API 与 Custom Endpoint；
 - AI 业务动作未来必须经过 Tool Registry，不能直接调用 crawler、修改数据库或执行 shell；
 - 不管理本地模型权重、GPU、模型训练、模型文件导入或模型部署；Phase AI-1 只调用外部 API；
 - 相同请求生成确定的参数数组；
@@ -105,7 +106,7 @@ Phase 12.4 安装基线保持 PASS。Phase 13 在现有 Platform Registry、Task
 
 ## 下一步（只做这一项）
 
-Phase AI-1 — Model Adapter：实现只通过 API 调用的最小模型适配边界，支持 OpenAI Compatible API、Qwen API、Claude API、Gemini API 与 Custom Endpoint。不管理模型权重、不训练模型、不部署 GPU、不保存模型文件；不提前实现 Tool Registry、Agent Task 或 Report Generator。
+Phase AI-2 — Tool Registry：只实现 SDD 已批准的 allowlisted 业务工具边界；所有采集动作继续进入现有 TaskService，结果查询继续进入 Result Center。不得提前实现 Agent Task、自然语言 Planner 或 Report Generator。
 
 ## 已批准路线
 
@@ -121,7 +122,7 @@ Phase AI-1 — Model Adapter：实现只通过 API 调用的最小模型适配�
 
 ### Goal
 
-用户提交自然语言需求后，AI Agent 负责理解需求、分解分析目标、选择平台、生成采集计划、调用受控采集工具、等待结果、分析数据并生成带来源的报告。Phase 13 已 PASS，下一步从 Model Adapter 开始实现，不改变现有七平台采集行为。
+用户提交自然语言需求后，AI Agent 负责理解需求、分解分析目标、选择平台、生成采集计划、调用受控采集工具、等待结果、分析数据并生成带来源的报告。Phase 13 与 Phase AI-1 已 PASS，下一步为 AI-2 Tool Registry，不改变现有七平台采集行为。
 
 ### Architecture
 
@@ -149,7 +150,7 @@ AI Analysis / Report Generator
 
 ### Components
 
-- Model Adapter：连接 OpenAI Compatible API、Qwen API、Claude API、Gemini API 或 Custom Endpoint；不负责模型部署；
+- Model Adapter：连接 OpenAI Compatible API、Qwen API、DeepSeek API、Claude API、Gemini API 或 Custom Endpoint；不负责模型部署；
 - Agent Runtime：让模型执行 reasoning、planning 和 tool calling，但不授予操作系统能力；
 - Tool Registry：唯一允许的工具为 `platform_search()`、`platform_detail()`、`platform_comments()`、`query_results()`、`analyze_dataset()`、`generate_report()`；
 - Task Planner / Multi Platform Orchestrator：把计划转换为现有 TaskService 任务，不建立第二套任务系统；
@@ -176,14 +177,14 @@ AI 只能通过六个 allowlisted 工具行动，不能直接调用 crawler、�
 
 ### Future Phases
 
-按既定顺序推进：AI-1 Model Adapter → AI-2 Tool Registry → AI-3 Agent Task → AI-4 Report Generator。下一步只实现 AI-1；其余阶段不得提前创建占位代码。AI 必须通过现有七平台注册表与 TaskService 调用采集能力。
+按既定顺序推进：AI-1 Model Adapter（PASS）→ AI-2 Tool Registry → AI-3 Agent Task → AI-4 Report Generator。下一步只实现 AI-2；其余阶段不得提前创建占位代码。AI 必须通过现有七平台注册表与 TaskService 调用采集能力。
 
 ```text
 STATUS:
-Phase 13 PASS
+Phase AI-1 PASS
 
 NEXT:
-Phase AI-1 — Model Adapter
+Phase AI-2 — Tool Registry
 ```
 
 ## 关键文件
@@ -192,6 +193,7 @@ Phase AI-1 — Model Adapter
 SDD.md                                                设计基线
 HANDOFF.md                                            当前接手状态
 backend/contract.py                                   产品请求校验、CLI 构建与日志脱敏
+backend/model_adapter.py                              AI-1 外部模型 API、流式、超时与错误边界
 backend/platforms.py                                  平台能力注册表、适配器、runtime/error 与结果归一化
 backend/runtime.py                                    异步进程、日志、退出结果与进程树清理
 backend/engine.py                                     Gateway 与单实例 CLI Engine
@@ -214,6 +216,7 @@ scripts/smoke_tauri_installed.ps1                     安装版 Desktop health/A
 scripts/smoke_installed_backend_functional.ps1        安装版 Account/FIFO start-stop/Doctor/进程 smoke
 scripts/smoke_tauri_uninstall.ps1                     静默卸载、快捷方式清理与 AppLocalData 整树保留 smoke
 tests/test_contract.py                                Phase 1 测试
+tests/test_model_adapter.py                           Phase AI-1 mocked provider/stream/security 测试
 tests/test_runtime.py                                 Phase 2 生命周期测试
 tests/test_smoke.py                                   真实 CLI help Gateway smoke
 tests/test_tasks.py                                   Phase 3 持久化与生命周期测试
@@ -332,6 +335,11 @@ uv run uvicorn api.main:app --port 8080
 
 ## 最近验证
 
+- 2026-09-07：Phase AI-1 Final Review PASS。P1 关闭配置/请求校验错误可能通过结构化错误回显敏感输入，现统一为无异常链的 `MODEL_INVALID_CONFIG` / `MODEL_REQUEST_INVALID`；P2 关闭畸形 provider payload 漏出 `AttributeError`，统一为稳定 `MODEL_RESPONSE_INVALID`。API key 额外拒绝非 header-safe 字符；没有增加 provider SDK、架构层或 AI-2 占位代码。
+- 2026-09-07：AI-1 mocked provider/security/lifecycle 测试 `45 passed`；Product Python `180 passed / 4 skipped`，仅 1 个既有 StarletteDeprecationWarning；compileall、root/packaging lock check、dedicated packaging environment import 与 `git diff --check` PASS。
+- 2026-09-07：未运行真实模型、真实平台、installer、packaging build 或 clean Windows。`TaskService`、`Scheduler`、`CrawlerGateway`、`PlatformAdapter`、`Result Center`、SQLite/API/UI 和 `../MediaCrawler-main/` 均未修改；Phase 12.4/13 既有真实验收证据保持。
+- 2026-09-04：Phase AI-1 Model Adapter 完成。OpenAI/Qwen/DeepSeek/Custom 统一走 OpenAI-compatible Chat Completions，Claude 走 Messages，Gemini 走 Generate Content；普通/流式响应、总超时、取消传播、usage 和稳定错误映射均由一个只出站边界处理。API key 仅以内存 SecretStr 和认证 header 使用，错误不回显远端 body；未新增供应商 SDK、API/UI、数据库或 Agent/Tool/Planner 占位代码。
+- 2026-09-04：AI-1 mocked provider/security 测试 `12 passed`；Product Python `147 passed / 4 skipped`，仅 1 个既有 StarletteDeprecationWarning；compileall、root/packaging lock 同步 PASS。未运行真实模型、真实平台、installer、packaging build 或 clean Windows；既有七平台链路相关模块零修改。
 - 2026-09-02：Security & Build Hardening reviewer findings 全部关闭。统一敏感键/URL/递归脱敏覆盖普通文本、嵌套 dict/list、Result preview、`raw_sanitized`、JSON/JSONL/CSV export 与 task log，测试明文命中 0；Platform Registry 拒绝未声明 saveOption；Desktop crawler type/platform 切换会按 Registry min/max clamp。
 - 2026-09-02：SQLite schema v7 将迁移推导的 historical roots 设为 `trusted=0`，只有通过当前 Settings 安全校验的根可递归删除；filesystem/drive/UNC/Home 根、`..`、畸形路径、历史 drive-root 推导及 symlink/junction 逃逸均返回拒绝。Backend/portable build 只清理 repo 内显式 allowlisted staging，旧哨兵复验为 0。
 - 2026-09-02：Product Python `122 passed / 4 skipped`；Frontend `27 passed` + production build PASS（既有 bundle warning）；Rust fmt/check PASS + tests `3 passed`；dedicated locked packaging environment、sidecar、schema v2 runtime manifest、packaged resource tests 与 portable build PASS。未运行 installer 安装、clean Windows 或真实平台。
@@ -1087,11 +1095,57 @@ AI_READY: YES
 NEXT_PHASE: Phase AI-1 — Model Adapter
 ```
 
+## Phase AI-1 交付摘要
+
+```text
+PHASE:
+Phase AI-1 — Model Adapter
+
+STATUS:
+PASS — FINAL REVIEW PASS
+
+IMPLEMENTED:
+- backend/model_adapter.py：ModelConfig / ModelRequest / ModelResponse / ModelChunk / ModelAdapterError / ModelAdapter
+- OpenAI Compatible、Qwen、DeepSeek、Custom Endpoint：OpenAI-compatible Chat Completions
+- Claude：Messages API
+- Gemini：Generate Content / Stream Generate Content API
+- 非流式 + SSE 流式、总超时、取消传播、token usage、稳定错误码
+- SecretStr 配置、header-only credential、endpoint 校验、校验错误隐藏输入、无远端错误体或底层异常回显
+
+FINAL REVIEW FINDINGS:
+- P0: none
+- P1 CLOSED: Pydantic validation details could retain sensitive config/request input; public construction errors now use stable MODEL_INVALID_CONFIG / MODEL_REQUEST_INVALID without raw exception chaining
+- P2 CLOSED: malformed provider payloads could escape as AttributeError; all malformed response/event shapes now map to MODEL_RESPONSE_INVALID without raw exception chaining
+- P3 CLOSED: current-status documentation still contained AI-1 NEXT / AI not implemented wording
+
+NOT IMPLEMENTED:
+- AgentService / Agent Runtime / Tool Registry / Planner / Agent Task / Report Generator
+- Model API route / Desktop AI UI / settings or credential persistence / SQLite migration
+- tools / embeddings / multimodal / automatic retry / provider SDK
+
+VERIFICATION:
+- focused AI-1: 45 passed
+- Product Python: 180 passed / 4 skipped / 1 existing StarletteDeprecationWarning
+- compileall: PASS
+- root + packaging lock check: PASS
+- dedicated packaging environment import: PASS (httpx 0.28.1 / ModelAdapter / DeepSeek)
+- git diff --check: PASS
+- real model/platform/installer/clean Windows: NOT_RUN
+
+UNCHANGED:
+- TaskService / Scheduler / CrawlerGateway / PlatformAdapter / Result Center
+- MediaCrawler-main
+- Phase 12.4 / Phase 13 acceptance evidence
+
+NEXT:
+Phase AI-2 — Tool Registry
+```
+
 ## 未决事项
 
 - Phase 12.4 clean Windows 与真实安装版 Result/export blocker 已关闭；Phase 13 七平台真实 Search blocker 也已关闭。签名与许可证仍限制公开分发/商业使用，但不改变两阶段 PASS。
-- Phase AI-1 只实现最小 Model Adapter；不得提前创建空 Agent、Tool、Planner 或 AI-2 至 AI-4 占位代码。
-- 未来外部模型必须经用户明确选择，只通过 Model Adapter 发送明确范围的脱敏数据；模型凭据和派生分析的持久化/来源边界需在实施前单独审计。
+- Phase AI-1 已完成最小 Model Adapter；没有创建空 Agent、Tool、Planner 或 AI-2 至 AI-4 占位代码。
+- 外部模型必须经用户明确选择，只通过 Model Adapter 发送明确范围的脱敏数据；AI-1 不持久化模型凭据。未来若增加凭据持久化或派生分析，需在实施前单独审计安全与来源边界。
 - upstream 许可证限制非商业学习/研究用途；安装包分发和任何商业用途须先获得书面授权/法律确认。
 - release launcher 已移除 `CARGO_MANIFEST_DIR` 与 `.venv`/uv/sibling engine 运行依赖；debug Tauri 仍有意使用动态发现的产品 `.venv` 与 sibling engine。
 - Release sidecar 已固定从 `packaging/uv.lock` 重建专用 `build/packaging-venv`，不再拼接产品或 upstream 开发 `.venv`；升级 Python、PyInstaller 或任一依赖时必须显式更新锁文件并复核 runtime manifest。

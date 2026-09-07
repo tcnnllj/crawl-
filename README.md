@@ -2,9 +2,9 @@
 
 当前发布版本：**V1.0.0**。源码仓库：[tcnnllj/crawl-](https://github.com/tcnnllj/crawl-)。
 
-Local-first Multi-platform Data Acquisition Platform。当前已验证 Windows 安装版，以及小红书、哔哩哔哩、抖音、快手、微博、百度贴吧、知乎七平台真实采集闭环；AI Agent 是后续路线，当前版本尚未实现 AI。上游爬虫本体位于相邻的 `../MediaCrawler-main/`，只包含经批准并记录哈希的最小兼容补丁，详见 [docs/UPSTREAM_PATCHES.md](docs/UPSTREAM_PATCHES.md)。
+Local-first Multi-platform Data Acquisition Platform。当前已验证 Windows 安装版，以及小红书、哔哩哔哩、抖音、快手、微博、百度贴吧、知乎七平台真实采集闭环；Phase AI-1 只实现了模型 API 适配边界，完整 AI Agent 仍是后续路线。上游爬虫本体位于相邻的 `../MediaCrawler-main/`，只包含经批准并记录哈希的最小兼容补丁，详见 [docs/UPSTREAM_PATCHES.md](docs/UPSTREAM_PATCHES.md)。
 
-Phase 12.4 Installer Verification 已 PASS：NSIS current-user installer 在无开发工具链的 Windows Sandbox 中完成安装、首次启动、sidecar readiness、AppLocalData 与 Environment Doctor 验证，安装版真实 XHS Result Center 也已通过。Phase 13 Multi Platform Completion 进一步完成七平台统一 Registry/Adapter、真实 Search、session 复用、Result Center preview、JSONL export、脱敏与清理；当前还支持分别配置任务目录和采集结果目录，以及保留设置、账号与 profiles 的安全数据清理。下一步为 Phase AI-1 Model Adapter；当前没有实现 AI。账号设计见 [docs/ACCOUNT_CENTER.md](docs/ACCOUNT_CENTER.md)，平台矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)，结果设计见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
+Phase 12.4 Installer Verification 已 PASS：NSIS current-user installer 在无开发工具链的 Windows Sandbox 中完成安装、首次启动、sidecar readiness、AppLocalData 与 Environment Doctor 验证，安装版真实 XHS Result Center 也已通过。Phase 13 Multi Platform Completion 进一步完成七平台统一 Registry/Adapter、真实 Search、session 复用、Result Center preview、JSONL export、脱敏与清理；当前还支持分别配置任务目录和采集结果目录，以及保留设置、账号与 profiles 的安全数据清理。Phase AI-1 已实现只出站的 Model Adapter，支持 OpenAI Compatible、Qwen、DeepSeek、Claude、Gemini 与 Custom Endpoint；Agent、Tool Registry、自然语言规划和报告尚未实现。账号设计见 [docs/ACCOUNT_CENTER.md](docs/ACCOUNT_CENTER.md)，平台矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)，结果设计见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)；接手进度见 [HANDOFF.md](HANDOFF.md)。
 
 ```powershell
 uv run pytest

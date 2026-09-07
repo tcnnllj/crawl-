@@ -1,0 +1,455 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from enum import Enum
+from ipaddress import ip_address
+from typing import AsyncIterator, Literal
+from urllib.parse import quote, urlsplit
+
+import httpx
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+
+class ModelAdapterError(RuntimeError):
+    def __init__(self, code: str, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+
+
+class ModelProvider(str, Enum):
+    OPENAI = "openai"
+    QWEN = "qwen"
+    DEEPSEEK = "deepseek"
+    CLAUDE = "claude"
+    GEMINI = "gemini"
+    CUSTOM = "custom"
+
+
+class ModelConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    provider: ModelProvider
+    model: str = Field(min_length=1, max_length=256)
+    api_key: SecretStr | None = Field(default=None, repr=False)
+    endpoint: str | None = Field(default=None, max_length=2048)
+    timeout_seconds: float = Field(60, gt=0, le=600)
+
+    def __init__(self, **data):
+        try:
+            super().__init__(**data)
+        except ValidationError:
+            raise ModelAdapterError(
+                "MODEL_INVALID_CONFIG", "Model configuration is invalid."
+            ) from None
+
+    @field_validator("model")
+    @classmethod
+    def validate_model(cls, value: str) -> str:
+        value = value.strip()
+        if not value or any(ord(character) < 32 for character in value):
+            raise ValueError("model is invalid")
+        return value
+
+    @field_validator("api_key")
+    @classmethod
+    def validate_api_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        secret = value.get_secret_value().strip()
+        if not secret:
+            return None
+        if len(secret) > 16_384 or any(
+            ord(character) < 33 or ord(character) > 126 for character in secret
+        ):
+            raise ValueError("API key is invalid")
+        return SecretStr(secret)
+
+    @field_validator("endpoint")
+    @classmethod
+    def validate_endpoint(cls, value: str | None) -> str | None:
+        return _validate_endpoint(value, False) if value is not None else None
+
+    @model_validator(mode="after")
+    def validate_configuration(self):
+        if self.provider is ModelProvider.CUSTOM and not self.endpoint:
+            raise ValueError("custom provider requires an endpoint")
+        if self.provider is not ModelProvider.CUSTOM and not self.api_key:
+            raise ValueError("provider requires an API key")
+        if self.endpoint:
+            _validate_endpoint(self.endpoint, bool(self.api_key))
+        return self
+
+
+class ModelMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    role: Literal["system", "user", "assistant"]
+    content: str = Field(min_length=1, max_length=1_000_000)
+
+    def __init__(self, **data):
+        try:
+            super().__init__(**data)
+        except ValidationError:
+            raise ModelAdapterError(
+                "MODEL_REQUEST_INVALID", "Model request is invalid."
+            ) from None
+
+
+class ModelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    messages: list[ModelMessage] = Field(min_length=1, max_length=1000)
+    max_tokens: int = Field(1024, ge=1, le=1_000_000)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+
+    def __init__(self, **data):
+        try:
+            super().__init__(**data)
+        except ValidationError:
+            raise ModelAdapterError(
+                "MODEL_REQUEST_INVALID", "Model request is invalid."
+            ) from None
+
+    @model_validator(mode="after")
+    def require_conversation_turn(self):
+        if not any(message.role != "system" for message in self.messages):
+            raise ValueError("model request requires a user or assistant message")
+        return self
+
+
+class ModelUsage(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+
+
+class ModelResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    provider: ModelProvider
+    model: str
+    text: str
+    finish_reason: str | None = None
+    usage: ModelUsage = Field(default_factory=ModelUsage)
+
+
+class ModelChunk(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    text: str = ""
+    finish_reason: str | None = None
+
+
+class ModelAdapter:
+    """Text-only outbound model API boundary for Phase AI-1."""
+
+    def __init__(self, config: ModelConfig, transport: httpx.AsyncBaseTransport | None = None):
+        self.config = config
+        self._transport = transport
+
+    async def complete(self, request: ModelRequest) -> ModelResponse:
+        try:
+            async with asyncio.timeout(self.config.timeout_seconds):
+                async with self._client() as client:
+                    response = await client.post(
+                        self._endpoint(stream=False),
+                        headers=self._headers(),
+                        json=self._payload(request, stream=False),
+                    )
+            self._raise_for_status(response)
+            return self._parse_response(self._json(response))
+        except ModelAdapterError:
+            raise
+        except (TimeoutError, httpx.TimeoutException):
+            raise ModelAdapterError("MODEL_TIMEOUT", "Model request timed out.") from None
+        except httpx.RequestError:
+            raise ModelAdapterError(
+                "MODEL_NETWORK_ERROR", "Model service is unreachable."
+            ) from None
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelChunk]:
+        try:
+            async with asyncio.timeout(self.config.timeout_seconds):
+                async with self._client() as client:
+                    async with client.stream(
+                        "POST",
+                        self._endpoint(stream=True),
+                        headers=self._headers(),
+                        json=self._payload(request, stream=True),
+                    ) as response:
+                        self._raise_for_status(response)
+                        async for line in response.aiter_lines():
+                            if not line.startswith("data:"):
+                                continue
+                            data = line[5:].strip()
+                            if not data:
+                                continue
+                            if data == "[DONE]":
+                                break
+                            try:
+                                event = json.loads(data)
+                            except json.JSONDecodeError:
+                                raise ModelAdapterError(
+                                    "MODEL_RESPONSE_INVALID", "Model stream returned invalid JSON."
+                                ) from None
+                            if not isinstance(event, dict):
+                                raise ModelAdapterError(
+                                    "MODEL_RESPONSE_INVALID", "Model stream returned an invalid event."
+                                )
+                            chunk = self._parse_stream_event(event)
+                            if chunk and (chunk.text or chunk.finish_reason):
+                                yield chunk
+        except ModelAdapterError:
+            raise
+        except (TimeoutError, httpx.TimeoutException):
+            raise ModelAdapterError("MODEL_TIMEOUT", "Model request timed out.") from None
+        except httpx.RequestError:
+            raise ModelAdapterError(
+                "MODEL_NETWORK_ERROR", "Model service is unreachable."
+            ) from None
+
+    def _client(self) -> httpx.AsyncClient:
+        # ponytail: one client per call; add pooling only if measured agent throughput needs it.
+        return httpx.AsyncClient(
+            timeout=self.config.timeout_seconds,
+            transport=self._transport,
+            follow_redirects=False,
+        )
+
+    def _endpoint(self, stream: bool) -> str:
+        if self.config.endpoint:
+            endpoint = self.config.endpoint
+            if self.config.provider is ModelProvider.GEMINI and stream:
+                endpoint = endpoint.replace(":generateContent", ":streamGenerateContent")
+                return f"{endpoint}{'&' if '?' in endpoint else '?'}alt=sse"
+            return endpoint
+        if self.config.provider is ModelProvider.OPENAI:
+            return "https://api.openai.com/v1/chat/completions"
+        if self.config.provider is ModelProvider.QWEN:
+            return "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+        if self.config.provider is ModelProvider.DEEPSEEK:
+            return "https://api.deepseek.com/chat/completions"
+        if self.config.provider is ModelProvider.CLAUDE:
+            return "https://api.anthropic.com/v1/messages"
+        model = quote(self.config.model.removeprefix("models/"), safe="")
+        method = "streamGenerateContent" if stream else "generateContent"
+        suffix = "?alt=sse" if stream else ""
+        return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:{method}{suffix}"
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        key = self.config.api_key.get_secret_value() if self.config.api_key else None
+        if self.config.provider is ModelProvider.CLAUDE:
+            headers.update({"x-api-key": key or "", "anthropic-version": "2023-06-01"})
+        elif self.config.provider is ModelProvider.GEMINI:
+            headers["x-goog-api-key"] = key or ""
+        elif key:
+            headers["Authorization"] = f"Bearer {key}"
+        return headers
+
+    def _payload(self, request: ModelRequest, stream: bool) -> dict:
+        if self.config.provider is ModelProvider.CLAUDE:
+            payload = {
+                "model": self.config.model,
+                "messages": [
+                    message.model_dump()
+                    for message in request.messages
+                    if message.role != "system"
+                ],
+                "max_tokens": request.max_tokens,
+                "stream": stream,
+            }
+            system = "\n\n".join(
+                message.content for message in request.messages if message.role == "system"
+            )
+            if system:
+                payload["system"] = system
+        elif self.config.provider is ModelProvider.GEMINI:
+            payload = {
+                "contents": [
+                    {
+                        "role": "model" if message.role == "assistant" else "user",
+                        "parts": [{"text": message.content}],
+                    }
+                    for message in request.messages
+                    if message.role != "system"
+                ],
+                "generationConfig": {"maxOutputTokens": request.max_tokens},
+            }
+            system = "\n\n".join(
+                message.content for message in request.messages if message.role == "system"
+            )
+            if system:
+                payload["systemInstruction"] = {"parts": [{"text": system}]}
+        else:
+            payload = {
+                "model": self.config.model,
+                "messages": [message.model_dump() for message in request.messages],
+                "max_tokens": request.max_tokens,
+                "stream": stream,
+            }
+        if request.temperature is not None:
+            if self.config.provider is ModelProvider.GEMINI:
+                payload["generationConfig"]["temperature"] = request.temperature
+            else:
+                payload["temperature"] = request.temperature
+        return payload
+
+    def _parse_response(self, data: dict) -> ModelResponse:
+        try:
+            if self.config.provider is ModelProvider.CLAUDE:
+                text = _content_text(data["content"])
+                reason = data.get("stop_reason")
+                usage = _usage(
+                    data.get("usage", {}), "input_tokens", "output_tokens", None
+                )
+            elif self.config.provider is ModelProvider.GEMINI:
+                candidate = data["candidates"][0]
+                text = _content_text(candidate["content"]["parts"])
+                reason = candidate.get("finishReason")
+                usage = _usage(
+                    data.get("usageMetadata", {}),
+                    "promptTokenCount", "candidatesTokenCount", "totalTokenCount",
+                )
+            else:
+                choice = data["choices"][0]
+                text = _content_text(choice["message"]["content"])
+                reason = choice.get("finish_reason")
+                usage = _usage(
+                    data.get("usage", {}), "prompt_tokens", "completion_tokens", "total_tokens"
+                )
+        except (AttributeError, IndexError, KeyError, TypeError, ValidationError, ValueError):
+            raise ModelAdapterError(
+                "MODEL_RESPONSE_INVALID", "Model service returned an invalid response."
+            ) from None
+        if not text:
+            raise ModelAdapterError(
+                "MODEL_RESPONSE_INVALID", "Model service returned no text content."
+            )
+        return ModelResponse(
+            provider=self.config.provider,
+            model=str(data.get("model") or data.get("modelVersion") or self.config.model),
+            text=text,
+            finish_reason=reason,
+            usage=usage,
+        )
+
+    def _parse_stream_event(self, event: dict) -> ModelChunk | None:
+        try:
+            if self.config.provider is ModelProvider.CLAUDE:
+                if event.get("type") == "content_block_delta":
+                    return ModelChunk(text=event.get("delta", {}).get("text", ""))
+                if event.get("type") == "message_delta":
+                    return ModelChunk(finish_reason=event.get("delta", {}).get("stop_reason"))
+                return None
+            if self.config.provider is ModelProvider.GEMINI:
+                candidate = event.get("candidates", [{}])[0]
+                return ModelChunk(
+                    text=_content_text(candidate.get("content", {}).get("parts", [])),
+                    finish_reason=candidate.get("finishReason"),
+                )
+            choice = event.get("choices", [{}])[0]
+            return ModelChunk(
+                text=_content_text(choice.get("delta", {}).get("content")),
+                finish_reason=choice.get("finish_reason"),
+            )
+        except (AttributeError, IndexError, TypeError, ValidationError, ValueError):
+            raise ModelAdapterError(
+                "MODEL_RESPONSE_INVALID", "Model stream returned an invalid event."
+            ) from None
+
+    @staticmethod
+    def _json(response: httpx.Response) -> dict:
+        try:
+            data = response.json()
+        except ValueError:
+            raise ModelAdapterError(
+                "MODEL_RESPONSE_INVALID", "Model service returned invalid JSON."
+            ) from None
+        if not isinstance(data, dict):
+            raise ModelAdapterError(
+                "MODEL_RESPONSE_INVALID", "Model service returned an invalid response."
+            )
+        return data
+
+    @staticmethod
+    def _raise_for_status(response: httpx.Response) -> None:
+        if 200 <= response.status_code < 300:
+            return
+        if response.status_code in {401, 403}:
+            code, message = "MODEL_AUTH_FAILED", "Model authentication failed."
+        elif response.status_code == 429:
+            code, message = "MODEL_RATE_LIMITED", "Model service rate limit reached."
+        elif response.status_code in {408, 504}:
+            code, message = "MODEL_TIMEOUT", "Model request timed out."
+        elif response.status_code >= 500:
+            code, message = "MODEL_SERVICE_ERROR", "Model service is unavailable."
+        else:
+            code, message = "MODEL_REQUEST_REJECTED", "Model service rejected the request."
+        raise ModelAdapterError(code, message, response.status_code)
+
+
+def _validate_endpoint(value: str, has_api_key: bool) -> str:
+    value = value.strip()
+    if any(ord(character) < 32 or ord(character) == 127 for character in value):
+        raise ValueError("model endpoint is invalid")
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("model endpoint is invalid") from exc
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("model endpoint must be HTTP(S)")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("model endpoint cannot contain credentials, a query, or a fragment")
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("model endpoint port is invalid")
+    if parsed.scheme == "http" and has_api_key and not _is_loopback(parsed.hostname):
+        raise ValueError("API keys require HTTPS except on loopback endpoints")
+    return value.rstrip("/")
+
+
+def _is_loopback(host: str) -> bool:
+    if host.casefold() == "localhost":
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _content_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    return "".join(
+        part.get("text", "")
+        for part in content
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+    )
+
+
+def _usage(data: dict, input_key: str, output_key: str, total_key: str | None) -> ModelUsage:
+    input_tokens = data.get(input_key)
+    output_tokens = data.get(output_key)
+    total_tokens = data.get(total_key) if total_key else None
+    if total_tokens is None and isinstance(input_tokens, int) and isinstance(output_tokens, int):
+        total_tokens = input_tokens + output_tokens
+    return ModelUsage(
+        input_tokens=input_tokens if isinstance(input_tokens, int) else None,
+        output_tokens=output_tokens if isinstance(output_tokens, int) else None,
+        total_tokens=total_tokens if isinstance(total_tokens, int) else None,
+    )
