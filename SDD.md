@@ -4,11 +4,11 @@
 >
 > 更新日期：2026-09-07
 >
-> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS。下一步只做 Phase AI-2 Tool Registry。
+> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS，Phase AI-2 PASS。下一步从 Phase AI-3 Agent Runtime 设计开始。
 
 ## 1. 产品定位
 
-MediaCrawler Desktop 是本地优先的多平台数据采集与分析平台。当前产品已完成 Windows 桌面打包、七平台采集闭环、Result Center、Account Center、Settings 和 Model Adapter。
+MediaCrawler Desktop 是本地优先的多平台数据采集与分析平台。当前产品已完成 Windows 桌面打包、七平台采集闭环、Result Center、Account Center、Settings、Model Adapter 和 Tool Registry。
 
 长期 AI 目标是：用户用自然语言提出研究需求，AI Agent 规划采集、调用受控工具、等待结果、分析 Result Center 数据并生成带来源的报告。
 
@@ -133,6 +133,7 @@ SQLite 当前 schema v7，保存任务、结果索引、非敏感账号状态、
 - Security & Build Hardening：脱敏、路径、清理、release runtime 和 upstream baseline 分类。
 - Final Pre-AI Review：进入 AI 前的安全与架构边界复核。
 - Phase AI-1：Model Adapter。
+- Phase AI-2：Tool Registry。
 
 ## 7. Phase AI-1 Model Adapter
 
@@ -147,7 +148,9 @@ SQLite 当前 schema v7，保存任务、结果索引、非敏感账号状态、
 
 已实现普通响应、SSE 流式、总超时、取消传播、usage 归一化和稳定错误码。API key 使用 `SecretStr`，只进认证 header；配置 repr、校验错误、模型错误不回显输入、凭据、远端响应体或底层异常。
 
-AI-1 没有实现 Model API 路由、设置持久化、UI、tools、embeddings、multimodal、retry、provider SDK、AgentService 或 Planner。
+Model Adapter 只做协议翻译：`ToolDefinition` 映射到 provider tool schema，provider tool call 响应归一化为 `ToolCall`。它不执行工具、不调用 TaskService、不查 Result Center。
+
+当前没有实现 Model API 路由、设置持久化、UI、embeddings、multimodal、retry、provider SDK、AgentService 或 Planner。
 
 ## 8. Long Term AI Agent Architecture
 
@@ -183,7 +186,15 @@ analysis_reports: id, agent_task_id, model, content, sources, created_at
 
 ## 9. Phase AI-2 Tool Registry
 
-下一阶段只实现以下 allowlisted 工具：
+`backend/tool_registry.py` 是 AI 工具定义和执行的唯一边界，统一内部契约：
+
+```text
+ToolDefinition: name, description, input_schema
+ToolCall: id, name, arguments
+ToolResult: call_id, tool_name, success, data, error_code, error_message
+```
+
+当前只实现以下 allowlisted 工具：
 
 ```text
 platform_search()
@@ -198,9 +209,20 @@ generate_report()
 
 - `platform_*` 只能通过 `TaskService` 创建/启动任务。
 - `query_results()` 只能通过 `ResultService` 查询任务归属数据。
-- `analyze_dataset()` 和 `generate_report()` 只能处理调用方显式传入的脱敏数据或 Result Center 返回数据。
-- 工具输入必须校验平台能力、crawler type、数量范围和任务归属。
+- `analyze_dataset()` 和 `generate_report()` 在 AI-2 中注册但返回 unavailable，不实现分析或报告引擎。
+- 工具输入必须校验 allowlist、平台能力、crawler type、数量范围和任务归属。
 - 不创建 Agent Task 表、不接自然语言 Planner、不接 Desktop AI UI、不改七平台采集链路。
+
+稳定工具错误：
+
+```text
+TOOL_NOT_FOUND
+TOOL_INVALID_ARGUMENTS
+TOOL_UNAVAILABLE
+TOOL_EXECUTION_FAILED
+TOOL_FORBIDDEN
+TOOL_BUSY
+```
 
 ## 10. Non-goals
 

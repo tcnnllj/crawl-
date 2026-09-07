@@ -18,6 +18,8 @@ from pydantic import (
     model_validator,
 )
 
+from .tool_registry import ToolCall, ToolDefinition
+
 
 class ModelAdapterError(RuntimeError):
     def __init__(self, code: str, message: str, status_code: int | None = None):
@@ -111,6 +113,7 @@ class ModelRequest(BaseModel):
     messages: list[ModelMessage] = Field(min_length=1, max_length=1000)
     max_tokens: int = Field(1024, ge=1, le=1_000_000)
     temperature: float | None = Field(default=None, ge=0, le=2)
+    tools: list[ToolDefinition] = Field(default_factory=list, max_length=64)
 
     def __init__(self, **data):
         try:
@@ -143,6 +146,7 @@ class ModelResponse(BaseModel):
     text: str
     finish_reason: str | None = None
     usage: ModelUsage = Field(default_factory=ModelUsage)
+    tool_calls: list[ToolCall] = Field(default_factory=list)
 
 
 class ModelChunk(BaseModel):
@@ -153,7 +157,7 @@ class ModelChunk(BaseModel):
 
 
 class ModelAdapter:
-    """Text-only outbound model API boundary for Phase AI-1."""
+    """Outbound model API boundary; tools are translated, never executed here."""
 
     def __init__(self, config: ModelConfig, transport: httpx.AsyncBaseTransport | None = None):
         self.config = config
@@ -276,6 +280,8 @@ class ModelAdapter:
             )
             if system:
                 payload["system"] = system
+            if request.tools:
+                payload["tools"] = [_claude_tool(tool) for tool in request.tools]
         elif self.config.provider is ModelProvider.GEMINI:
             payload = {
                 "contents": [
@@ -293,6 +299,8 @@ class ModelAdapter:
             )
             if system:
                 payload["systemInstruction"] = {"parts": [{"text": system}]}
+            if request.tools:
+                payload["tools"] = [{"functionDeclarations": [_gemini_tool(tool) for tool in request.tools]}]
         else:
             payload = {
                 "model": self.config.model,
@@ -300,6 +308,8 @@ class ModelAdapter:
                 "max_tokens": request.max_tokens,
                 "stream": stream,
             }
+            if request.tools:
+                payload["tools"] = [_openai_tool(tool) for tool in request.tools]
         if request.temperature is not None:
             if self.config.provider is ModelProvider.GEMINI:
                 payload["generationConfig"]["temperature"] = request.temperature
@@ -311,6 +321,7 @@ class ModelAdapter:
         try:
             if self.config.provider is ModelProvider.CLAUDE:
                 text = _content_text(data["content"])
+                tool_calls = _claude_tool_calls(data["content"])
                 reason = data.get("stop_reason")
                 usage = _usage(
                     data.get("usage", {}), "input_tokens", "output_tokens", None
@@ -318,6 +329,7 @@ class ModelAdapter:
             elif self.config.provider is ModelProvider.GEMINI:
                 candidate = data["candidates"][0]
                 text = _content_text(candidate["content"]["parts"])
+                tool_calls = _gemini_tool_calls(candidate["content"]["parts"])
                 reason = candidate.get("finishReason")
                 usage = _usage(
                     data.get("usageMetadata", {}),
@@ -325,7 +337,9 @@ class ModelAdapter:
                 )
             else:
                 choice = data["choices"][0]
-                text = _content_text(choice["message"]["content"])
+                message = choice["message"]
+                text = _content_text(message.get("content"))
+                tool_calls = _openai_tool_calls(message.get("tool_calls", []))
                 reason = choice.get("finish_reason")
                 usage = _usage(
                     data.get("usage", {}), "prompt_tokens", "completion_tokens", "total_tokens"
@@ -334,7 +348,7 @@ class ModelAdapter:
             raise ModelAdapterError(
                 "MODEL_RESPONSE_INVALID", "Model service returned an invalid response."
             ) from None
-        if not text:
+        if not text and not tool_calls:
             raise ModelAdapterError(
                 "MODEL_RESPONSE_INVALID", "Model service returned no text content."
             )
@@ -344,6 +358,7 @@ class ModelAdapter:
             text=text,
             finish_reason=reason,
             usage=usage,
+            tool_calls=tool_calls,
         )
 
     def _parse_stream_event(self, event: dict) -> ModelChunk | None:
@@ -443,6 +458,8 @@ def _content_text(content) -> str:
 
 
 def _usage(data: dict, input_key: str, output_key: str, total_key: str | None) -> ModelUsage:
+    if not isinstance(data, dict):
+        raise ValueError("usage is invalid")
     input_tokens = data.get(input_key)
     output_tokens = data.get(output_key)
     total_tokens = data.get(total_key) if total_key else None
@@ -453,3 +470,89 @@ def _usage(data: dict, input_key: str, output_key: str, total_key: str | None) -
         output_tokens=output_tokens if isinstance(output_tokens, int) else None,
         total_tokens=total_tokens if isinstance(total_tokens, int) else None,
     )
+
+
+def _openai_tool(tool: ToolDefinition) -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": tool.input_schema,
+        },
+    }
+
+
+def _claude_tool(tool: ToolDefinition) -> dict:
+    return {
+        "name": tool.name,
+        "description": tool.description,
+        "input_schema": tool.input_schema,
+    }
+
+
+def _gemini_tool(tool: ToolDefinition) -> dict:
+    return {
+        "name": tool.name,
+        "description": tool.description,
+        "parameters": tool.input_schema,
+    }
+
+
+def _openai_tool_calls(value) -> list[ToolCall]:
+    if value in (None, []):
+        return []
+    if not isinstance(value, list):
+        raise ValueError("tool_calls are invalid")
+    calls = []
+    for item in value:
+        if not isinstance(item, dict) or item.get("type", "function") != "function":
+            raise ValueError("tool call is invalid")
+        function = item.get("function")
+        if not isinstance(function, dict):
+            raise ValueError("tool function is invalid")
+        calls.append(ToolCall(
+            id=str(item["id"]),
+            name=str(function["name"]),
+            arguments=_tool_arguments(function.get("arguments", {})),
+        ))
+    return calls
+
+
+def _claude_tool_calls(content) -> list[ToolCall]:
+    if not isinstance(content, list):
+        raise ValueError("content is invalid")
+    return [
+        ToolCall(id=str(part["id"]), name=str(part["name"]), arguments=_tool_arguments(part.get("input", {})))
+        for part in content
+        if isinstance(part, dict) and part.get("type") == "tool_use"
+    ]
+
+
+def _gemini_tool_calls(parts) -> list[ToolCall]:
+    if not isinstance(parts, list):
+        raise ValueError("parts are invalid")
+    calls = []
+    for index, part in enumerate(parts):
+        if not isinstance(part, dict) or "functionCall" not in part:
+            continue
+        function = part["functionCall"]
+        if not isinstance(function, dict):
+            raise ValueError("function call is invalid")
+        calls.append(ToolCall(
+            id=str(function.get("id") or f"gemini-tool-{index}"),
+            name=str(function["name"]),
+            arguments=_tool_arguments(function.get("args", {})),
+        ))
+    return calls
+
+
+def _tool_arguments(value) -> dict:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value or "{}")
+        except json.JSONDecodeError:
+            raise ValueError("tool arguments are invalid") from None
+    if not isinstance(value, dict):
+        raise ValueError("tool arguments are invalid")
+    return value

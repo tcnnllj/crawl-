@@ -20,8 +20,9 @@ AI_READY: YES
 PHASE_12_4_STATUS: PASS
 PHASE_13_STATUS: PASS
 AI_1_STATUS: PASS
-CURRENT_PHASE: Phase AI-2 — Tool Registry
-NEXT_ALLOWED_WORK: Tool Registry only
+AI_2_STATUS: PASS
+CURRENT_PHASE: Phase AI-3 — Agent Runtime
+NEXT_ALLOWED_WORK: Agent Runtime design only; do not skip Tool Registry boundaries
 PLATFORM_TARGETS: xhs, bili, dy, ks, wb, tieba, zhihu
 MODEL_ADAPTER_TARGETS: OpenAI Compatible, Qwen, DeepSeek, Claude, Gemini, Custom Endpoint
 UPSTREAM: E:\crawl\MediaCrawler-main
@@ -32,7 +33,7 @@ UPSTREAM: E:\crawl\MediaCrawler-main
 1. 运行 `git status --short --branch`、`git branch --show-current`、`git log -5 --oneline`，确认没有用户未提交改动。
 2. 读取 `SDD.md` 的架构边界和当前阶段说明。
 3. 不重做 Phase 12.4 installer、Phase 13 七平台、packaging review 或 Final Pre-AI Review，除非用户明确要求。
-4. 当前只推进 Phase AI-2；不得提前实现 AgentService、Agent Task、Planner、自然语言入口、数据库迁移、AI UI 或 Report Generator。
+4. Phase AI-2 已完成；下一步从 Phase AI-3 设计开始，不得绕过 Tool Registry 边界实现 AgentService、Agent Task、Planner、自然语言入口、数据库迁移、AI UI 或 Report Generator。
 5. 每次交付前运行与改动匹配的最小测试，并在本文件和 `SDD.md` 记录状态变化。
 
 ## 当前状态
@@ -41,7 +42,8 @@ UPSTREAM: E:\crawl\MediaCrawler-main
 - 七平台真实 Search 闭环已 PASS：XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieba、Zhihu。
 - 七平台继续通过 `PlatformRegistry / PlatformAdapter → TaskService → Scheduler → CrawlerGateway → Result Center` 执行。
 - Phase AI-1 已完成 `backend/model_adapter.py`，支持 OpenAI-compatible、Qwen、DeepSeek、Claude、Gemini 与 Custom Endpoint。
-- 当前没有 Agent API、Tool Registry、Agent Task、AI UI、AI 数据表或报告生成器。
+- Phase AI-2 已完成 `backend/tool_registry.py`，提供统一 `ToolDefinition`、`ToolCall`、`ToolResult` 和 6 个 allowlisted 工具定义。
+- 当前没有 Agent API、Agent Task、AI UI、AI 数据表、分析引擎或报告生成器。
 - 相邻 `../MediaCrawler-main/` 只包含四组已批准最小补丁：`XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001`。无新理由不得修改。
 
 ## 当前目标
@@ -63,7 +65,7 @@ User natural language request
 → report
 ```
 
-当前阶段只做：
+当前已完成：
 
 ```text
 Phase AI-2 — Tool Registry
@@ -78,7 +80,7 @@ AI-2 的边界是实现 allowlisted 业务工具定义和调用入口：
 - `analyze_dataset()`
 - `generate_report()`
 
-采集类工具必须继续调用现有 `TaskService`；结果查询必须继续调用 `Result Center / ResultService`。AI 不允许直接控制 crawler、shell、SQLite、文件系统或上游平台对象。
+采集类工具继续调用现有 `TaskService`；结果查询继续调用 `Result Center / ResultService`。`analyze_dataset()` 和 `generate_report()` 在 AI-2 中只注册为 unavailable future capability。AI 不允许直接控制 crawler、shell、SQLite、文件系统或上游平台对象。
 
 ## 已确定决策
 
@@ -99,6 +101,7 @@ SDD.md                                      设计基线
 HANDOFF.md                                  当前接手状态
 README.md                                   快速说明
 backend/model_adapter.py                    AI-1 Model Adapter
+backend/tool_registry.py                    AI-2 Tool Registry 与 Tool Contract
 backend/platforms.py                        七平台注册表与适配器
 backend/contract.py                         任务请求校验、CLI 参数构建、脱敏
 backend/task_service.py                     TaskService、Scheduler、任务状态
@@ -111,6 +114,7 @@ docs/PLATFORMS.md                           平台矩阵与扩展规则
 docs/RESULT_CENTER.md                       结果契约
 docs/UPSTREAM_PATCHES.md                    上游补丁哈希和重放说明
 tests/test_model_adapter.py                 AI-1 测试
+tests/test_tool_registry.py                 AI-2 Tool Registry 测试
 tests/test_contract.py                      CLI contract 测试
 tests/test_tasks.py                         TaskService 测试
 tests/test_results.py                       Result Center 测试
@@ -150,6 +154,14 @@ Phase AI-1:
 - compileall: PASS
 - root + packaging lock check: PASS
 - dedicated packaging environment import: PASS
+- git diff --check: PASS
+- real model/platform/installer/clean Windows: NOT_RUN
+
+Phase AI-2:
+- focused Model Adapter tests: 51 passed
+- focused Tool Registry tests: 13 passed / 1 existing StarletteDeprecationWarning
+- Product Python: 199 passed / 4 skipped / 1 existing StarletteDeprecationWarning
+- compileall: PASS
 - git diff --check: PASS
 - real model/platform/installer/clean Windows: NOT_RUN
 

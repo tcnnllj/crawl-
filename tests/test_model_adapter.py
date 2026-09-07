@@ -13,6 +13,7 @@ from backend.model_adapter import (
     ModelProvider,
     ModelRequest,
 )
+from backend.tool_registry import ToolDefinition
 
 
 def request():
@@ -20,6 +21,19 @@ def request():
         ModelMessage(role="system", content="Be concise."),
         ModelMessage(role="user", content="Hello"),
     ])
+
+
+def tool_definition():
+    return ToolDefinition(
+        name="platform_search",
+        description="Search a platform.",
+        input_schema={
+            "type": "object",
+            "properties": {"platform": {"type": "string"}},
+            "required": ["platform"],
+            "additionalProperties": False,
+        },
+    )
 
 
 class TrackingStream(httpx.AsyncByteStream):
@@ -203,6 +217,56 @@ def test_openai_compatible_completion(provider, expected_host):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("provider", [ModelProvider.OPENAI, ModelProvider.QWEN, ModelProvider.DEEPSEEK, ModelProvider.CUSTOM])
+def test_openai_compatible_tool_definition_mapping_and_call_parsing(provider):
+    async def scenario():
+        async def handler(http_request):
+            body = json.loads(http_request.content)
+            assert body["tools"] == [{
+                "type": "function",
+                "function": {
+                    "name": "platform_search",
+                    "description": "Search a platform.",
+                    "parameters": tool_definition().input_schema,
+                },
+            }]
+            return httpx.Response(200, json={
+                "choices": [{
+                    "message": {
+                        "content": "",
+                        "tool_calls": [{
+                            "id": "call-1",
+                            "type": "function",
+                            "function": {
+                                "name": "platform_search",
+                                "arguments": "{\"platform\":\"xhs\"}",
+                            },
+                        }],
+                    },
+                    "finish_reason": "tool_calls",
+                }]
+            })
+
+        config = (
+            ModelConfig(
+                provider=provider,
+                model="test",
+                endpoint="http://localhost:8080/chat/completions",
+            )
+            if provider is ModelProvider.CUSTOM
+            else ModelConfig(provider=provider, model="test", api_key="synthetic-secret")
+        )
+        response = await ModelAdapter(config, httpx.MockTransport(handler)).complete(
+            ModelRequest(messages=[ModelMessage(role="user", content="Search")], tools=[tool_definition()])
+        )
+        assert response.text == ""
+        assert response.tool_calls[0].id == "call-1"
+        assert response.tool_calls[0].name == "platform_search"
+        assert response.tool_calls[0].arguments == {"platform": "xhs"}
+
+    asyncio.run(scenario())
+
+
 def test_custom_endpoint_uses_openai_protocol_without_required_key():
     async def scenario():
         async def handler(http_request):
@@ -255,6 +319,44 @@ def test_claude_completion_maps_system_message_and_usage():
     asyncio.run(scenario())
 
 
+def test_claude_tool_definition_mapping_and_tool_use_parsing():
+    async def scenario():
+        async def handler(http_request):
+            body = json.loads(http_request.content)
+            assert body["tools"] == [{
+                "name": "platform_search",
+                "description": "Search a platform.",
+                "input_schema": tool_definition().input_schema,
+            }]
+            return httpx.Response(200, json={
+                "model": "claude-resolved",
+                "content": [
+                    {"type": "text", "text": "Use this."},
+                    {
+                        "type": "tool_use",
+                        "id": "call-claude",
+                        "name": "platform_search",
+                        "input": {"platform": "xhs"},
+                    },
+                ],
+                "stop_reason": "tool_use",
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            })
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="claude", model="claude-test", api_key="synthetic-secret"),
+            httpx.MockTransport(handler),
+        )
+        response = await adapter.complete(
+            ModelRequest(messages=[ModelMessage(role="user", content="Search")], tools=[tool_definition()])
+        )
+        assert response.text == "Use this."
+        assert response.tool_calls[0].id == "call-claude"
+        assert response.tool_calls[0].arguments == {"platform": "xhs"}
+
+    asyncio.run(scenario())
+
+
 def test_gemini_completion_maps_roles_endpoint_and_usage():
     async def scenario():
         async def handler(http_request):
@@ -284,6 +386,45 @@ def test_gemini_completion_maps_roles_endpoint_and_usage():
         assert response.text == "Hi"
         assert response.model == "gemini-resolved"
         assert response.usage.total_tokens == 3
+
+    asyncio.run(scenario())
+
+
+def test_gemini_tool_definition_mapping_and_function_call_parsing():
+    async def scenario():
+        async def handler(http_request):
+            body = json.loads(http_request.content)
+            assert body["tools"] == [{
+                "functionDeclarations": [{
+                    "name": "platform_search",
+                    "description": "Search a platform.",
+                    "parameters": tool_definition().input_schema,
+                }]
+            }]
+            return httpx.Response(200, json={
+                "modelVersion": "gemini-resolved",
+                "candidates": [{
+                    "content": {"parts": [{
+                        "functionCall": {
+                            "name": "platform_search",
+                            "args": {"platform": "xhs"},
+                        }
+                    }]},
+                    "finishReason": "STOP",
+                }],
+                "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1},
+            })
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="gemini", model="gemini-test", api_key="synthetic-secret"),
+            httpx.MockTransport(handler),
+        )
+        response = await adapter.complete(
+            ModelRequest(messages=[ModelMessage(role="user", content="Search")], tools=[tool_definition()])
+        )
+        assert response.text == ""
+        assert response.tool_calls[0].id == "gemini-tool-0"
+        assert response.tool_calls[0].name == "platform_search"
 
     asyncio.run(scenario())
 
@@ -439,7 +580,7 @@ def test_redirect_is_not_followed():
 
 @pytest.mark.parametrize(
     "response_kind",
-    ["invalid-json", "non-object", "missing-fields", "bad-usage", "bad-choice", "tool-only"],
+    ["invalid-json", "non-object", "missing-fields", "bad-usage", "bad-choice"],
 )
 def test_malformed_completion_responses_are_stable(response_kind):
     async def scenario():
@@ -460,18 +601,7 @@ def test_malformed_completion_responses_are_stable(response_kind):
                 )
             if response_kind == "bad-choice":
                 return httpx.Response(200, json={"choices": ["private-remote-value"]})
-            return httpx.Response(
-                200,
-                json={
-                    "choices": [
-                        {
-                            "message": {
-                                "tool_calls": [{"function": {"name": "not-executed"}}]
-                            }
-                        }
-                    ]
-                },
-            )
+            raise AssertionError(response_kind)
 
         adapter = ModelAdapter(
             ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
@@ -484,6 +614,57 @@ def test_malformed_completion_responses_are_stable(response_kind):
         assert error.value.__cause__ is None
 
     asyncio.run(scenario())
+
+
+def test_tool_only_response_is_valid_and_malformed_arguments_are_rejected():
+    async def valid_tool_only():
+        async def handler(_request):
+            return httpx.Response(200, json={
+                "choices": [{
+                    "message": {
+                        "tool_calls": [{
+                            "id": "call-1",
+                            "function": {
+                                "name": "platform_search",
+                                "arguments": "{\"platform\":\"xhs\"}",
+                            },
+                        }]
+                    }
+                }]
+            })
+
+        response = await ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(handler),
+        ).complete(request())
+        assert response.text == ""
+        assert response.tool_calls[0].name == "platform_search"
+
+    async def malformed_arguments():
+        async def handler(_request):
+            return httpx.Response(200, json={
+                "choices": [{
+                    "message": {
+                        "tool_calls": [{
+                            "id": "call-1",
+                            "function": {
+                                "name": "platform_search",
+                                "arguments": "{not-json}",
+                            },
+                        }]
+                    }
+                }]
+            })
+
+        with pytest.raises(ModelAdapterError) as error:
+            await ModelAdapter(
+                ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+                httpx.MockTransport(handler),
+            ).complete(request())
+        assert error.value.code == "MODEL_RESPONSE_INVALID"
+
+    asyncio.run(valid_tool_only())
+    asyncio.run(malformed_arguments())
 
 
 def test_stream_ignores_keepalive_and_stops_at_done_with_resource_closed():
