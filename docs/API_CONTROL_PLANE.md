@@ -21,6 +21,7 @@ POST   /api/accounts/{platform}/relogin
 POST   /api/accounts/{platform}/logout
 GET    /api/settings
 PUT    /api/settings
+POST   /api/data/clear
 GET    /api/diagnostics
 POST   /api/diagnostics/report
 POST   /api/tasks

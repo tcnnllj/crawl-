@@ -59,4 +59,4 @@ Phase 10 建立本地平台会话管理，Phase 13 将同一机制扩展到 XHS�
 - 真实 Tauri Account Center 页面验证通过；关闭后 8765/1420/9222/9223 无监听，Desktop/backend/crawler/account probe 无残留。
 - 未新增依赖，未修改上游源码。
 
-Phase 13 后，七个平台均使用上述平台注册表 profile；真实七平台 Search/session 验证结果见 `HANDOFF.md` 的 Phase 13 交付摘要。Phase 10 条目保留为机制建立时的历史基线。
+Phase 13 后，七个平台均使用上述平台注册表 profile；当前七平台支持状态见 `HANDOFF.md` 和 `docs/PLATFORMS.md`。本节验证基线保留为 Phase 10 机制建立时的历史证据。

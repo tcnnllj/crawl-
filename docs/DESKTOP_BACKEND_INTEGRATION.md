@@ -1,10 +1,14 @@
 # Desktop ↔ Local Backend Integration
 
-## Startup and ownership
+## Development startup
 
-In Tauri mode the Rust host generates a 256-bit session token, starts the product `.venv` Python with `-m backend.api` and an explicit product working directory, and passes the loopback host, fixed port, and token only through child environment variables. Rust owns that Backend process tree; it never invokes MediaCrawler CLI and never kills processes by name or port.
+In development Tauri mode the Rust host generates a 256-bit session token, starts the product `.venv` Python with `-m backend.api` and an explicit product working directory, and passes the loopback host, fixed port, and token only through child environment variables. Rust owns that Backend process tree; it never invokes MediaCrawler CLI and never kills processes by name or port.
 
 The React runtime initially shows a local-service startup screen. Rust polls `GET /api/health` every 200 ms for at most 10 seconds and accepts only `service=mediacrawler-desktop`. Port 8765 being occupied, process exit, spawn failure, or readiness timeout becomes an error screen with bounded redacted diagnostics and a restart action. Browser-only Vite defaults to the in-memory mock client; Tauri defaults to the real client.
+
+## Production startup
+
+Phase 12.4 has passed. Production starts the bundled sidecar and audited engine resources from the Tauri release bundle, with SQLite, tasks, logs, exports, browser profiles, and results under AppLocalData. Rust still owns backend lifecycle, readiness, diagnostics, authenticated shutdown, and owned process-tree cleanup. The installed lifecycle has been verified.
 
 ## HTTP and WebSocket client
 
@@ -25,4 +29,4 @@ Closing the Tauri window is intercepted. Rust sends authenticated `POST /api/shu
 - Tauri capabilities: still `core:default`; the WebView receives no shell, filesystem, or process permission.
 - Integration tests use real Uvicorn, a temporary SQLite database, and `FakeEngine`; they never start MediaCrawler.
 
-Phase 6 remains a development runtime and therefore requires the repository `.venv` Python environment. Phase 12 replaces the centralized launcher command with a packaged sidecar. Dynamic ports, installer lifecycle, real platform login, result APIs, and account storage are intentionally deferred.
+Development mode still requires the repository Python/uv environment. Production mode uses the packaged sidecar/runtime and the fixed local backend lifecycle described above. Dynamic ports remain unsupported by design.

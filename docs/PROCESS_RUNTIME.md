@@ -17,6 +17,6 @@ stdout and stderr have distinct buffers and are consumed concurrently. A combine
 
 ## Limitations
 
-- Descendants that detach before tree discovery may escape cleanup; Windows Job Objects are deferred until packaging proves they are needed.
+- Descendants that detach before tree discovery may escape cleanup; Windows Job Objects are still not used and should only be added if a verified cleanup failure needs them.
 - Process runs remain memory-only; TaskService owns persisted task state and logs.
-- A process that starts and immediately exits nonzero is represented by `ProcessResult.success == False`; higher-level error classification is deferred to TaskService.
+- A process that starts and immediately exits nonzero is represented by `ProcessResult.success == False`; higher-level error classification belongs to TaskService.

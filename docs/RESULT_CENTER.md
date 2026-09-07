@@ -1,6 +1,6 @@
 # Result Center
 
-Phase 8 indexes each crawler run's output without moving or rewriting upstream files. SQLite owns task/result attribution; the files under `../MediaCrawler-main/data/<platform>/` remain the record authority.
+Result Center indexes each crawler run's output without moving or rewriting upstream files. SQLite owns task/result attribution; the matched result files remain the record authority. Development normally reads `../MediaCrawler-main/data/<platform>/`; production reads the AppLocalData result root.
 
 ## Attribution
 
@@ -10,12 +10,12 @@ Only files matching the task platform, crawler type, and requested format are ca
 
 ## Storage
 
-SQLite schema v2 adds:
+Result Center was introduced in SQLite schema v2; the current product schema is v7. Its result tables are:
 
 - `task_results`: one summary per task, including task/result status and discovery error;
 - `result_files`: indexed file, dataset type, format, metadata, record range, and parse-error count.
 
-The v1-to-v2 migration is transactional and leaves `crawler_tasks` unchanged. Exports are new sanitized files under `data/tasks/<task-id>/exports/`; raw upstream files are never copied, moved, deleted, or modified.
+Exports are new sanitized files under `data/tasks/<task-id>/exports/`; raw crawler result files are never copied, moved, deleted, or modified.
 
 ## Formats
 
@@ -42,7 +42,7 @@ The Desktop Result Center provides task summaries, content/comment tabs, server-
 
 ## Security and limits
 
-Dataset IDs are repository lookups, never paths. Folder opening accepts only indexed directories below the engine data root; exports accept only a repository-known task directory below product `data/tasks`. API preview and export recursively redact exact credential fields and separated sign/signature suffixes, URL tokens, and proxy credentials without treating ordinary words such as `design` or `assignment` as secrets.
+Dataset IDs are repository lookups, never paths. Folder opening accepts only indexed directories below trusted result roots; exports accept only a repository-known task directory below product `data/tasks`. API preview and export recursively redact exact credential fields and separated sign/signature suffixes, URL tokens, and proxy credentials without treating ordinary words such as `design` or `assignment` as secrets.
 
 The product scheduler prevents concurrent crawler tasks, but an unrelated external process writing the same upstream file during a run cannot be distinguished by a before/after range. There is no file watcher or historical import. JSON preview is document-sized; add a streaming JSON parser only if measured result sizes require it. No dependency was added.
 

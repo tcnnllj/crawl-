@@ -1,5 +1,9 @@
 # XHS Vertical Slice
 
+> HISTORICAL SNAPSHOT
+>
+> This document records the Phase 7 XHS vertical slice state on 2026-08-23. Later phases added Result Center indexing, seven-platform support, production packaging, and Model Adapter. Current status is authoritative in `HANDOFF.md` and `SDD.md`.
+
 Phase 7 connects the existing Desktop task flow to the XHS engine. The product integration and the approved `XHS_BROWSER_001` upstream compatibility patch passed automated and real-platform validation. Phase 7 is complete; result ownership and indexing remain Phase 8 work.
 
 ## Capabilities audited from the current upstream

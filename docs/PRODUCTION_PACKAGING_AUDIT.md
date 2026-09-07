@@ -1,5 +1,9 @@
 # MediaCrawler Desktop — Production Packaging Audit
 
+> HISTORICAL SNAPSHOT
+>
+> This document records the Phase 12.1 audit state on 2026-08-23. Its NO-GO/blocker statements describe that historical point in time. Phase 12.4 has since passed. Current release/runtime status is authoritative in `HANDOFF.md` and `SDD.md`.
+
 > Phase：12.1 — Production Packaging Audit
 > 状态：PASS（审计完成；不代表当前仓库已经可发布）
 > 日期：2026-08-23

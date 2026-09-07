@@ -44,4 +44,6 @@ The frontend only knows projected product-domain data. It has no crawler argv, C
 
 ## Runtime integration
 
-`DesktopRuntime` selects Mock in a normal browser and real local API in Tauri. It withholds the application routes until the Rust host reports Backend readiness, then provides `HttpTaskApiClient` through the existing provider. Backend exit replaces the task UI with a diagnostic/retry screen; a successful restart remounts pages so they reload SQLite state. App settings are loaded through the same client before applying theme/start behavior; saving refreshes the live theme without direct storage access. Production sidecar/installer behavior remains deferred to Phase 12.
+`DesktopRuntime` selects Mock in a normal browser and real local API in Tauri. It withholds the application routes until the Rust host reports Backend readiness, then provides `HttpTaskApiClient` through the existing provider. Backend exit replaces the task UI with a diagnostic/retry screen; a successful restart remounts pages so they reload SQLite state. App settings are loaded through the same client before applying theme/start behavior; saving refreshes the live theme without direct storage access.
+
+Phase 12.4 has passed. Production uses the bundled sidecar/runtime, stores writable data in AppLocalData, and runs the real local Backend under Rust lifecycle ownership. Normal browser development and unit tests still use Mock by default.
