@@ -85,8 +85,21 @@ class _QueryResultsInput(BaseModel):
     query: str = Field("", max_length=200)
 
 
-class _UnavailableInput(BaseModel):
+class _AnalyzeDatasetInput(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    task_id: str = Field(alias="taskId", min_length=1, max_length=128)
+    dataset_id: str = Field(alias="datasetId", min_length=1, max_length=128)
+    analysis_goal: str = Field(alias="analysisGoal", min_length=1, max_length=2_000)
+    max_records: int = Field(200, alias="maxRecords", ge=1, le=200)
+    timeout_seconds: float = Field(120, alias="timeoutSeconds", gt=0, le=600)
+
+
+class _GenerateReportInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    analysis: dict[str, Any]
+    timeout_seconds: float = Field(120, alias="timeoutSeconds", gt=0, le=600)
 
 
 class _RegisteredTool:
@@ -104,9 +117,10 @@ class _RegisteredTool:
 class ToolRegistry:
     MAX_DATA_CHARS = 50_000
 
-    def __init__(self, task_service: TaskService, result_service=None):
+    def __init__(self, task_service: TaskService, result_service=None, analysis_service=None):
         self.task_service = task_service
         self.result_service = result_service or task_service.result_service
+        self.analysis_service = analysis_service
         self._tools: dict[str, _RegisteredTool] = {}
         self.register(
             _definition("platform_search", "Create and queue a platform search task.", _PlatformSearchInput),
@@ -129,13 +143,21 @@ class ToolRegistry:
             self._query_results,
         )
         self.register(
-            _definition("analyze_dataset", "Future analysis capability; unavailable in AI-2.", _UnavailableInput),
-            _UnavailableInput,
+            _definition("analyze_dataset", "Analyze one bounded, sanitized Result Center dataset.", _AnalyzeDatasetInput),
+            _AnalyzeDatasetInput,
+            self._analyze_dataset,
         )
         self.register(
-            _definition("generate_report", "Future report capability; unavailable in AI-2.", _UnavailableInput),
-            _UnavailableInput,
+            _definition("generate_report", "Generate a sourced Markdown report from a prior analysis.", _GenerateReportInput),
+            _GenerateReportInput,
+            self._generate_report,
         )
+
+    def bind_model(self, model) -> None:
+        """Lazily bind AI-4 to the Runtime model without adding a second Agent loop."""
+        if self.analysis_service is None and self.result_service is not None:
+            from .analysis_service import AnalysisService
+            self.analysis_service = AnalysisService(model, self.result_service)
 
     def register(
         self,
@@ -199,7 +221,16 @@ class ToolRegistry:
                 errorCode="TOOL_EXECUTION_FAILED",
                 errorMessage="Tool execution failed.",
             )
-        except Exception:
+        except Exception as exc:
+            if getattr(exc, "code", None) in {
+                "ANALYSIS_INVALID_INPUT", "ANALYSIS_DATA_TOO_LARGE", "ANALYSIS_MODEL_ERROR",
+                "ANALYSIS_RESPONSE_INVALID", "REPORT_INVALID_INPUT", "REPORT_MODEL_ERROR",
+                "REPORT_RESPONSE_INVALID", "REPORT_SOURCE_INVALID",
+            }:
+                return ToolResult(
+                    callId=call.id, toolName=call.name, success=False,
+                    errorCode=exc.code, errorMessage="Analysis or report processing failed.",
+                )
             return ToolResult(
                 callId=call.id,
                 toolName=call.name,
@@ -272,6 +303,25 @@ class ToolRegistry:
                 for record in records
             ],
         }
+
+    async def _analyze_dataset(self, value: _AnalyzeDatasetInput) -> dict:
+        if self.analysis_service is None:
+            raise ToolRegistryError("TOOL_UNAVAILABLE", "Analysis service is unavailable.")
+        from .analysis_service import AnalysisRequest
+        result = await self.analysis_service.analyze(AnalysisRequest(**value.model_dump(by_alias=True)))
+        return result.model_dump(by_alias=True, exclude_none=True)
+
+    async def _generate_report(self, value: _GenerateReportInput) -> dict:
+        if self.analysis_service is None:
+            raise ToolRegistryError("TOOL_UNAVAILABLE", "Analysis service is unavailable.")
+        from .analysis_service import AnalysisResult
+        try:
+            analysis = AnalysisResult.model_validate(value.analysis)
+        except ValidationError:
+            from .analysis_service import AnalysisServiceError
+            raise AnalysisServiceError("REPORT_INVALID_INPUT") from None
+        result = await self.analysis_service.generate_report(analysis, value.timeout_seconds)
+        return result.model_dump(by_alias=True, exclude_none=True)
 
 
 def _definition(name: str, description: str, model: type[BaseModel]) -> ToolDefinition:

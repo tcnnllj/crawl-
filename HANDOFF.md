@@ -22,8 +22,9 @@ PHASE_13_STATUS: PASS
 AI_1_STATUS: PASS
 AI_2_STATUS: PASS
 AI_3_STATUS: PASS
-CURRENT_PHASE: Phase AI-3 — Agent Runtime PASS
-NEXT_ALLOWED_WORK: Phase AI-4 — Analysis / Report Generator, only when separately started
+AI_4_STATUS: PASS
+CURRENT_PHASE: Phase AI-4 — Analysis / Report Generator PASS
+NEXT_ALLOWED_WORK: AI product integration only when separately started
 PLATFORM_TARGETS: xhs, bili, dy, ks, wb, tieba, zhihu
 MODEL_ADAPTER_TARGETS: OpenAI Compatible, Qwen, DeepSeek, Claude, Gemini, Custom Endpoint
 UPSTREAM: E:\crawl\MediaCrawler-main
@@ -34,7 +35,7 @@ UPSTREAM: E:\crawl\MediaCrawler-main
 1. 运行 `git status --short --branch`、`git branch --show-current`、`git log -5 --oneline`，确认没有用户未提交改动。
 2. 读取 `SDD.md` 的架构边界和当前阶段说明。
 3. 不重做 Phase 12.4 installer、Phase 13 七平台、packaging review 或 Final Pre-AI Review，除非用户明确要求。
-4. Phase AI-3 Agent Runtime 已 PASS；下一步为 Phase AI-4 — Analysis / Report Generator，等待另行开始。不得跳过 Tool Registry/Result Center 边界，也不提前实现 AgentService、durable Agent Task、Planner、自然语言入口、数据库迁移或 AI UI。
+4. Phase AI-4 Analysis / Report Generator 已 PASS。后续不得跳过 Tool Registry/Result Center 边界，也不提前实现 AgentService、durable Agent Task、Planner、自然语言入口、数据库迁移或 AI UI。
 5. 每次交付前运行与改动匹配的最小测试，并在本文件和 `SDD.md` 记录状态变化。
 
 ## 当前状态
@@ -45,7 +46,8 @@ UPSTREAM: E:\crawl\MediaCrawler-main
 - Phase AI-1 已完成 `backend/model_adapter.py`，支持 OpenAI-compatible、Qwen、DeepSeek、Claude、Gemini 与 Custom Endpoint。
 - Phase AI-2 已完成 `backend/tool_registry.py`，提供统一 `ToolDefinition`、`ToolCall`、`ToolResult` 和 6 个 allowlisted 工具定义。
 - AI-3 的 `backend/agent_runtime.py` 是单次运行的内存 Agent Loop，仅调用 Model Adapter 和 Tool Registry，模型引用绑定 Runtime，响应仅包含最终安全文本、状态、调用计数和安全错误码。
-- 当前没有 Agent API、durable Agent Task、conversation persistence、AI UI、AI 数据表、分析引擎、报告生成器或完整自然语言产品入口。
+- AI-4 的 `backend/analysis_service.py` 通过 ResultService 分页读取 task/dataset 明确归属的脱敏数据，分块调用 Model Adapter，返回内存 AnalysisResult 和带来源 Markdown ReportResult。
+- 当前没有 Agent API、durable Agent Task、conversation persistence、AI UI、AI 数据表、报告持久化、文件输出或完整自然语言产品入口。
 - 相邻 `../MediaCrawler-main/` 只包含四组已批准最小补丁：`XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001`。无新理由不得修改。
 
 ## 当前目标
@@ -70,10 +72,10 @@ User natural language request
 当前已完成：
 
 ```text
-Phase AI-3 — Agent Runtime PASS
+Phase AI-4 — Analysis / Report Generator PASS
 ```
 
-AI-3 在已有 allowlisted 工具边界上实现受控 Agent Loop。现有业务工具保持：
+AI-4 保持 AI-3 的受控 Agent Loop 和原有 allowlist：
 
 - `platform_search()`
 - `platform_detail()`
@@ -82,7 +84,7 @@ AI-3 在已有 allowlisted 工具边界上实现受控 Agent Loop。现有业务
 - `analyze_dataset()`
 - `generate_report()`
 
-采集类工具继续调用现有 `TaskService`；结果查询继续调用 `Result Center / ResultService`。`analyze_dataset()` 和 `generate_report()` 仍只注册为 unavailable future capability。AI 不允许直接控制 crawler、shell、SQLite、文件系统或上游平台对象。下一步是 Phase AI-4 — Analysis / Report Generator；本次交付在 AI-3 停止。
+采集类工具继续调用现有 `TaskService`；结果查询和 AI-4 数据读取均通过 `Result Center / ResultService`。`analyze_dataset()` 与 `generate_report()` 已可用，但只有绑定 Model Adapter 和 ResultService 的内存 Runtime 可以执行。它们没有文件、SQLite、crawler、browser 或 shell 能力。下一步必须单独设计产品集成，不得顺手开始 UI。
 
 ## 已确定决策
 
@@ -105,6 +107,7 @@ README.md                                   快速说明
 backend/model_adapter.py                    AI-1 Model Adapter
 backend/tool_registry.py                    AI-2 Tool Registry 与 Tool Contract
 backend/agent_runtime.py                    AI-3 受控内存 Agent Loop
+backend/analysis_service.py                 AI-4 bounded analysis / sourced report
 backend/platforms.py                        七平台注册表与适配器
 backend/contract.py                         任务请求校验、CLI 参数构建、脱敏
 backend/task_service.py                     TaskService、Scheduler、任务状态
@@ -119,6 +122,7 @@ docs/UPSTREAM_PATCHES.md                    上游补丁哈希和重放说明
 tests/test_model_adapter.py                 AI-1 测试
 tests/test_tool_registry.py                 AI-2 Tool Registry 测试
 tests/test_agent_runtime.py                 AI-3 Agent Runtime 测试
+tests/test_analysis_service.py              AI-4 Analysis / Report 测试
 tests/test_contract.py                      CLI contract 测试
 tests/test_tasks.py                         TaskService 测试
 tests/test_results.py                       Result Center 测试
@@ -152,6 +156,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke_tauri_uninst
 ## 最近验证
 
 ```text
+Phase AI-4 — Analysis / Report Generator PASS (2026-09-08):
+- focused Model Adapter tests: 80 passed
+- focused Tool Registry tests: 13 passed / 1 existing StarletteDeprecationWarning
+- focused Agent Runtime tests: 54 passed
+- focused Analysis / Report tests: 11 passed / 1 existing StarletteDeprecationWarning
+- Product Python: 293 passed / 4 skipped / 1 existing StarletteDeprecationWarning
+- no new dependencies, persistence, API/UI, file output, or crawler changes
+- real model/platform: NOT_RUN; all AI-4 tests use fakes
+- Desktop/Rust/packaging/installer/clean Windows: NOT_RUN; these areas were not changed
+
 Phase AI-3 — Agent Runtime PASS (2026-09-08):
 - focused Model Adapter tests: 80 passed
 - focused Tool Registry tests: 13 passed / 1 existing StarletteDeprecationWarning

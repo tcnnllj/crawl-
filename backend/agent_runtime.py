@@ -71,6 +71,7 @@ class AgentRuntime:
     def __init__(self, model: ModelAdapter, registry: ToolRegistry):
         self.model = model
         self.registry = registry
+        self.registry.bind_model(model)
 
     def _check_context(self, messages, tools) -> None:
         # ponytail: JSON character budget, not a token estimate; no tokenizer needed in AI-3.

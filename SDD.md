@@ -4,7 +4,7 @@
 >
 > 更新日期：2026-09-08
 >
-> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS，Phase AI-2 PASS，Phase AI-3 Agent Runtime PASS。下一步为 Phase AI-4 — Analysis / Report Generator，等待另行开始。
+> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS，Phase AI-2 PASS，Phase AI-3 Agent Runtime PASS，Phase AI-4 Analysis / Report Generator PASS。
 
 ## 1. 产品定位
 
@@ -135,6 +135,7 @@ SQLite 当前 schema v7，保存任务、结果索引、非敏感账号状态、
 - Phase AI-1：Model Adapter。
 - Phase AI-2：Tool Registry。
 - Phase AI-3：Agent Runtime（独立内存服务与 mocked 测试，无产品 API/UI 入口）。
+- Phase AI-4：受限 Result Center 分析和带来源 Markdown 报告（内存结果、mocked 测试，无产品 API/UI 入口）。
 
 ## 7. Phase AI-1 Model Adapter
 
@@ -212,7 +213,7 @@ generate_report()
 
 - `platform_*` 只能通过 `TaskService` 创建/启动任务。
 - `query_results()` 只能通过 `ResultService` 查询任务归属数据。
-- `analyze_dataset()` 和 `generate_report()` 在 AI-2 中注册但返回 unavailable，不实现分析或报告引擎。
+- `analyze_dataset()` 和 `generate_report()` 由 AI-4 实现；它们只经 `AnalysisService → ResultService` 处理 task/dataset 明确归属的脱敏数据。
 - 工具输入必须校验 allowlist、平台能力、crawler type、数量范围和任务归属。
 - 不创建 Agent Task 表、不接自然语言 Planner、不接 Desktop AI UI、不改七平台采集链路。
 
@@ -247,7 +248,7 @@ AgentResponse: text, status, steps, tool_calls_count, error_code?, model_error_c
 - 工具严格串行，仅经 `ToolRegistry.execute()` 做 allowlist/schema/handler 校验；每次模型调用只发送 Registry 的 `ToolDefinition`。
 - `platform_search/detail/comments` 仍然只创建并排队现有任务，返回 `taskId/status`，不意味着采集完成。已排队任务的生命周期继续由 TaskService 管理。
 - `query_results` 仍要求已有 `taskId/datasetId`，默认 20 条、最多 50 条，继续使用 ResultService 归属校验和 Registry 50,000 字符结果上限；本阶段不新增等待任务或发现 dataset 的工具。
-- `analyze_dataset` 和 `generate_report` 仍返回 `TOOL_UNAVAILABLE`。
+- Runtime 在有 ResultService 时将其 Model Adapter 绑定到 Registry 的内存 `AnalysisService`；`analyze_dataset` 和 `generate_report` 不改变现有 loop、也不创建第二个 Agent loop。
 - 整次运行使用同一个单调时钟 deadline，默认 300 秒、可配置范围 `(0, 600]`；等待模型/工具时传播取消。现有同步 handler 不能被 asyncio 抢占，返回后立即检查 deadline，不继续执行后续调用；Runtime 不创建线程或管理 crawler 进程。
 - `CancelledError` 直接向上传播到调用方/现有工具取消路径。取消 Agent 不自动撤回此前已排队任务，不引入第二套任务所有权或 stop 语义。
 - 上下文上限为 200,000 个 JSON 字符（`ensure_ascii=False`、紧凑分隔符，计入工具定义和消息的统一契约序列化）；每次追加后和模型调用前检查。最终文本另限 200,000 字符。这是字符预算，不估算 token，不引入 tokenizer。
@@ -256,9 +257,31 @@ AgentResponse: text, status, steps, tool_calls_count, error_code?, model_error_c
 
 稳定 Runtime 错误：`AGENT_REQUEST_INVALID`（请求构造异常）、`AGENT_MODEL_ERROR`、`AGENT_STEP_LIMIT`、`AGENT_TOOL_CALL_LIMIT`、`AGENT_CONTEXT_LIMIT`、`AGENT_TIMEOUT`、`AGENT_ERROR`。运行错误返回 `status=error`、空文本和已开始的调用计数；成功返回 `status=completed`。
 
-没有公开 HTTP Agent API、AI UI、durable Agent Task、conversation persistence、数据库迁移、Report Generator 或完整自然语言产品入口。下一步为 Phase AI-4 — Analysis / Report Generator，需要另行开始；本阶段不提前实现。
+没有公开 HTTP Agent API、AI UI、durable Agent Task、conversation persistence、数据库迁移或完整自然语言产品入口。
 
-## 11. Non-goals
+## 11. Phase AI-4 Analysis / Report Generator
+
+状态：**PASS**。`backend/analysis_service.py` 通过 Model Adapter 对 Result Center 的 task/dataset 数据做受限分析，并把结构化报告能力接回现有 Tool Registry。没有新增依赖、表、迁移、文件输出或 API/UI。
+
+```text
+analyze_dataset(taskId, datasetId, analysisGoal, maxRecords?, timeoutSeconds?)
+→ AnalysisService
+→ ResultService.get_records()（每页最多 50）
+→ bounded chunks → ModelAdapter → AnalysisResult
+
+generate_report(AnalysisResult, timeoutSeconds?)
+→ in-memory allowlisted AnalysisResult
+→ ModelAdapter → ReportResult + Markdown
+```
+
+- `AnalysisRequest` 只接受 `taskId/datasetId`、目标和受限参数；`AnalysisResult` 返回摘要、observations/inferences、`SourceRef`、已分析条数、warnings 和真实模型 usage（若有）。`SourceRef` 只包含 task/dataset/record/platform/已脱敏 URL，不含路径或 SQLite 信息。
+- `ReportResult` 返回 title、executive summary、sections、findings、limitations、sources 和受限 Markdown。报告的 sources 来自本次 AnalysisResult；内存 `analysisId` 与完整结构必须匹配，模型伪造/篡改 record ID、task ID 或数据集会返回 `REPORT_SOURCE_INVALID`。
+- 分析上限：最多 200 records、每次 ResultService 读取最多 50、单 record 2,000 JSON chars、单 chunk 12,000 chars、最多 8 chunks、汇总输入 50,000 chars。超过安全上限返回 `ANALYSIS_DATA_TOO_LARGE`；不使用 provider context 最大值或 tokenizer。
+- 模型输出是普通 JSON，经 Pydantic 校验；不使用 provider JSON mode。malformed 输出分别映射 `ANALYSIS_RESPONSE_INVALID` / `REPORT_RESPONSE_INVALID`；ModelAdapter/总 deadline 失败映射 `ANALYSIS_MODEL_ERROR` / `REPORT_MODEL_ERROR`；取消继续向上传播。
+- Dataset 和 analysis/report 文本持续经 `sanitize_recursive/redact_text`。system prompt 明确将采集记录和已分析内容视为不可信 DATA，不能改变工具或系统权限。
+- 没有 `analysis_reports` 表。AnalysisResult allowlist 仅限进程内最近 64 个结果，重启后失效；没有任意文件、SQL、数据库直连、crawler、browser 或 shell 能力。
+
+## 12. Non-goals
 
 - 云部署、Docker server、远程 worker 或远程数据库。
 - 本地模型权重管理、GPU 管理、训练、模型文件导入或模型部署。
@@ -266,6 +289,6 @@ AgentResponse: text, status, steps, tool_calls_count, error_code?, model_error_c
 - 绕过现有 TaskService、Scheduler、CrawlerGateway、PlatformAdapter 或 Result Center。
 - 为未来阶段创建空目录、空类或占位 API。
 
-## 12. 设计变更规则
+## 13. 设计变更规则
 
 实现与本文不一致时，必须在同一变更中更新 `SDD.md` 和 `HANDOFF.md`。未进入当前阶段的目录、表和抽象不提前创建。

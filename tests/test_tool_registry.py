@@ -58,10 +58,10 @@ def test_unknown_tool_and_unavailable_capability_are_stable(tmp_path):
     registry = ToolRegistry(service)
 
     unknown = asyncio.run(registry.execute(call("shell_exec")))
-    unavailable = asyncio.run(registry.execute(call("analyze_dataset")))
+    invalid = asyncio.run(registry.execute(call("analyze_dataset")))
 
     assert unknown.error_code == "TOOL_NOT_FOUND"
-    assert unavailable.error_code == "TOOL_UNAVAILABLE"
+    assert invalid.error_code == "TOOL_INVALID_ARGUMENTS"
 
 
 def test_platform_search_success_uses_task_service_and_scheduler(tmp_path):
