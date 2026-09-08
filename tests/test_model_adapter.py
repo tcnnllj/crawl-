@@ -13,7 +13,7 @@ from backend.model_adapter import (
     ModelProvider,
     ModelRequest,
 )
-from backend.tool_registry import ToolDefinition
+from backend.tool_registry import ToolCall, ToolDefinition, ToolResult
 
 
 def request():
@@ -818,5 +818,222 @@ def test_cancellation_propagates_without_becoming_a_model_error():
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("provider", list(ModelProvider))
+@pytest.mark.parametrize("assistant_text", ["", "Checking."])
+def test_tool_conversation_round_trip_maps_calls_and_success_and_failure_results(provider, assistant_text):
+    async def scenario():
+        calls = [
+            ToolCall(id="call-1", name="platform_search", arguments={"platform": "xhs"}),
+            ToolCall(id="call-2", name="platform_search", arguments={"platform": "dy"}),
+        ]
+        results = [
+            ToolResult(callId="call-1", toolName="platform_search", success=True, data={"taskId": "task-1"}),
+            ToolResult(
+                callId="call-2", toolName="platform_search", success=False,
+                errorCode="TOOL_EXECUTION_FAILED", errorMessage="Tool execution failed.",
+            ),
+        ]
+        requests = []
+
+        async def handler(http_request):
+            body = json.loads(http_request.content)
+            requests.append(body)
+            first = len(requests) == 1
+            if provider is ModelProvider.CLAUDE:
+                content = [
+                    {"type": "thinking", "thinking": "private-reasoning", "signature": "private-signature"},
+                    *([{"type": "text", "text": assistant_text}] if assistant_text else []),
+                    *[{"type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments} for call in calls],
+                ] if first else [{"type": "text", "text": "Finished."}]
+                return httpx.Response(200, json={"content": content})
+            if provider is ModelProvider.GEMINI:
+                parts = [
+                    {"thought": True, "text": "private-reasoning"},
+                    *([{"text": assistant_text}] if assistant_text else []),
+                    *[{"functionCall": {"id": call.id, "name": call.name, "args": call.arguments}} for call in calls],
+                ] if first else [{"text": "Finished."}]
+                return httpx.Response(200, json={"candidates": [{"content": {"parts": parts}}]})
+            message = {
+                "content": assistant_text or None,
+                "reasoning_content": "private-reasoning",
+                "tool_calls": [{
+                    "id": call.id, "type": "function",
+                    "function": {"name": call.name, "arguments": json.dumps(call.arguments)},
+                } for call in calls],
+            } if first else {"content": "Finished."}
+            return httpx.Response(200, json={"choices": [{"message": message}]})
+
+        config = {"provider": provider, "model": "test", "api_key": "synthetic-secret"}
+        if provider is ModelProvider.CUSTOM:
+            config["endpoint"] = "https://example.com/v1/chat/completions"
+        adapter = ModelAdapter(ModelConfig(**config), httpx.MockTransport(handler))
+        messages = request().messages
+        response = await adapter.complete(ModelRequest(messages=messages, tools=[tool_definition()]))
+        assert response.text == assistant_text
+        assert response.tool_calls == calls
+        assert "private-" not in response.model_dump_json()
+        messages = [
+            *messages,
+            ModelMessage(role="assistant", content=response.text, tool_calls=response.tool_calls),
+            *[ModelMessage(role="tool", tool_result=result) for result in results],
+        ]
+        final = await adapter.complete(ModelRequest(messages=messages, tools=[tool_definition()]))
+        assert final.text == "Finished."
+        body = requests[-1]
+        assert "private-" not in json.dumps(body)
+        if provider is ModelProvider.CLAUDE:
+            assert len(body["messages"]) == 3
+            assistant, tool = body["messages"][-2:]
+            assert assistant["role"] == "assistant"
+            if assistant_text:
+                assert assistant["content"][0] == {"type": "text", "text": assistant_text}
+            assert assistant["content"][bool(assistant_text):] == [
+                {"type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments}
+                for call in calls
+            ]
+            assert tool["role"] == "user"
+            for block, result in zip(tool["content"], results, strict=True):
+                assert block["type"] == "tool_result"
+                assert block["tool_use_id"] == result.call_id
+                assert block["is_error"] is not result.success
+                assert json.loads(block["content"]) == result.model_dump(by_alias=True, exclude_none=True)
+        elif provider is ModelProvider.GEMINI:
+            assert len(body["contents"]) == 3
+            assistant, tool = body["contents"][-2:]
+            assert assistant["role"] == "model"
+            if assistant_text:
+                assert assistant["parts"][0] == {"text": assistant_text}
+            assert assistant["parts"][bool(assistant_text):] == [
+                {"functionCall": {"id": call.id, "name": call.name, "args": call.arguments}}
+                for call in calls
+            ]
+            assert tool["role"] == "user"
+            assert tool["parts"] == [{"functionResponse": {
+                "id": result.call_id, "name": result.tool_name,
+                "response": result.model_dump(by_alias=True, exclude_none=True),
+            }} for result in results]
+        else:
+            assert len(body["messages"]) == 5
+            assistant = body["messages"][2]
+            assert assistant["role"] == "assistant"
+            assert assistant["content"] == assistant_text
+            for item, call in zip(assistant["tool_calls"], calls, strict=True):
+                assert item["id"] == call.id
+                assert item["type"] == "function"
+                assert item["function"]["name"] == call.name
+                assert json.loads(item["function"]["arguments"]) == call.arguments
+            for item, result in zip(body["messages"][3:], results, strict=True):
+                assert item["role"] == "tool"
+                assert item["tool_call_id"] == result.call_id
+                assert json.loads(item["content"]) == result.model_dump(by_alias=True, exclude_none=True)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("role", ["system", "user", "assistant", "tool"])
+def test_message_rejects_empty_or_misplaced_tool_content(role):
+    call = ToolCall(id="call-1", name="platform_search")
+    result = ToolResult(callId=call.id, toolName=call.name, success=True)
+    invalid = [{"role": role}]
+    if role != "assistant":
+        invalid.append({"role": role, "content": "Hello", "tool_calls": [call]})
+    invalid.append({"role": role, "content": "Hello", "tool_result": result})
+    for data in invalid:
+        with pytest.raises(ModelAdapterError) as error:
+            ModelMessage(**data)
+        assert error.value.code == "MODEL_REQUEST_INVALID"
+
+
+@pytest.mark.parametrize("flow", [
+    "orphan", "missing", "interrupted", "duplicate-call", "duplicate-result",
+    "wrong-id", "wrong-name", "partial", "second-call-before-results",
+])
+def test_request_rejects_malformed_tool_flow(flow):
+    call = ToolCall(id="call-1", name="platform_search")
+    assistant = ModelMessage(role="assistant", tool_calls=[call])
+    result = ModelMessage(role="tool", tool_result=ToolResult(
+        callId=call.id, toolName=call.name, success=True,
+    ))
+    user = ModelMessage(role="user", content="Hello")
+    flows = {
+        "orphan": [user, result],
+        "missing": [user, assistant],
+        "interrupted": [user, assistant, user, result],
+        "duplicate-call": [user, ModelMessage(role="assistant", tool_calls=[call, call]), result],
+        "duplicate-result": [user, assistant, result, result],
+        "wrong-id": [user, assistant, ModelMessage(role="tool", tool_result=ToolResult(
+            callId="other", toolName=call.name, success=True,
+        ))],
+        "wrong-name": [user, assistant, ModelMessage(role="tool", tool_result=ToolResult(
+            callId=call.id, toolName="other", success=True,
+        ))],
+        "partial": [user, ModelMessage(role="assistant", tool_calls=[
+            call, ToolCall(id="call-2", name=call.name),
+        ]), result],
+        "second-call-before-results": [user, assistant, assistant, result],
+    }
+    with pytest.raises(ModelAdapterError) as error:
+        ModelRequest(messages=flows[flow])
+    assert error.value.code == "MODEL_REQUEST_INVALID"
+    assert error.value.__cause__ is None
+
+
+def test_request_accepts_reused_call_ids_after_complete_tool_rounds():
+    calls = [ToolCall(id=f"gemini-tool-{index}", name="platform_search") for index in range(2)]
+    assistant = ModelMessage(role="assistant", tool_calls=calls)
+    results = [ModelMessage(role="tool", tool_result=ToolResult(
+        callId=call.id, toolName=call.name, success=True,
+    )) for call in reversed(calls)]
+    value = ModelRequest(messages=[
+        ModelMessage(role="user", content="Hello"),
+        assistant, *results, assistant, *results,
+    ])
+    assert len(value.messages) == 7
+
+
+@pytest.mark.parametrize("signature_on_call", [True, False])
+def test_gemini_signed_tool_response_is_rejected_before_returning_calls(signature_on_call):
+    async def scenario():
+        parts = [
+            {"thought": True, "text": "private-reasoning"},
+            {"functionCall": {"name": "platform_search", "args": {}}},
+        ]
+        parts[1 if signature_on_call else 0]["thoughtSignature"] = "private-signature"
+
+        async def handler(_request):
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": parts}}]})
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="gemini", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(handler),
+        )
+        with pytest.raises(ModelAdapterError) as error:
+            await adapter.complete(request())
+        assert error.value.code == "MODEL_RESPONSE_INVALID"
+        assert "private-" not in str(error.value)
+        assert error.value.__cause__ is None
+
+    asyncio.run(scenario())
+
+
+def test_gemini_stream_discards_thought_text():
+    async def scenario():
+        async def handler(_request):
+            event = {"candidates": [{"content": {"parts": [
+                {"thought": True, "text": "private-reasoning", "thoughtSignature": "private-signature"},
+                {"text": "Answer."},
+            ]}}]}
+            return httpx.Response(200, text=f"data: {json.dumps(event)}\n\n")
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="gemini", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(handler),
+        )
+        chunks = [chunk.text async for chunk in adapter.stream(request())]
+        assert chunks == ["Answer."]
 
     asyncio.run(scenario())

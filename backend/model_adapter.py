@@ -18,7 +18,7 @@ from pydantic import (
     model_validator,
 )
 
-from .tool_registry import ToolCall, ToolDefinition
+from .tool_registry import ToolCall, ToolDefinition, ToolResult
 
 
 class ModelAdapterError(RuntimeError):
@@ -95,8 +95,10 @@ class ModelConfig(BaseModel):
 class ModelMessage(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
-    role: Literal["system", "user", "assistant"]
-    content: str = Field(min_length=1, max_length=1_000_000)
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str = Field(default="", max_length=1_000_000)
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    tool_result: ToolResult | None = None
 
     def __init__(self, **data):
         try:
@@ -105,6 +107,17 @@ class ModelMessage(BaseModel):
             raise ModelAdapterError(
                 "MODEL_REQUEST_INVALID", "Model request is invalid."
             ) from None
+
+    @model_validator(mode="after")
+    def validate_message(self):
+        if self.tool_calls and self.role != "assistant":
+            raise ValueError("only assistant messages can contain tool calls")
+        if self.role == "tool":
+            if self.tool_result is None or self.content:
+                raise ValueError("tool messages require only a tool result")
+        elif self.tool_result is not None or not (self.content or self.tool_calls):
+            raise ValueError("message content is invalid")
+        return self
 
 
 class ModelRequest(BaseModel):
@@ -127,6 +140,20 @@ class ModelRequest(BaseModel):
     def require_conversation_turn(self):
         if not any(message.role != "system" for message in self.messages):
             raise ValueError("model request requires a user or assistant message")
+        pending: dict[str, str] = {}
+        for message in self.messages:
+            if message.role == "tool":
+                result = message.tool_result
+                if pending.pop(result.call_id, None) != result.tool_name:
+                    raise ValueError("tool result does not match a pending call")
+            else:
+                if pending:
+                    raise ValueError("tool results must immediately follow their calls")
+                pending = {call.id: call.name for call in message.tool_calls}
+                if len(pending) != len(message.tool_calls):
+                    raise ValueError("tool call ids must be unique within a turn")
+        if pending:
+            raise ValueError("tool calls require results before the next model request")
         return self
 
 
@@ -267,11 +294,7 @@ class ModelAdapter:
         if self.config.provider is ModelProvider.CLAUDE:
             payload = {
                 "model": self.config.model,
-                "messages": [
-                    message.model_dump()
-                    for message in request.messages
-                    if message.role != "system"
-                ],
+                "messages": _claude_messages(request.messages),
                 "max_tokens": request.max_tokens,
                 "stream": stream,
             }
@@ -284,14 +307,7 @@ class ModelAdapter:
                 payload["tools"] = [_claude_tool(tool) for tool in request.tools]
         elif self.config.provider is ModelProvider.GEMINI:
             payload = {
-                "contents": [
-                    {
-                        "role": "model" if message.role == "assistant" else "user",
-                        "parts": [{"text": message.content}],
-                    }
-                    for message in request.messages
-                    if message.role != "system"
-                ],
+                "contents": _gemini_messages(request.messages),
                 "generationConfig": {"maxOutputTokens": request.max_tokens},
             }
             system = "\n\n".join(
@@ -304,7 +320,7 @@ class ModelAdapter:
         else:
             payload = {
                 "model": self.config.model,
-                "messages": [message.model_dump() for message in request.messages],
+                "messages": [_openai_message(message) for message in request.messages],
                 "max_tokens": request.max_tokens,
                 "stream": stream,
             }
@@ -453,8 +469,89 @@ def _content_text(content) -> str:
     return "".join(
         part.get("text", "")
         for part in content
-        if isinstance(part, dict) and isinstance(part.get("text"), str)
+        if isinstance(part, dict)
+        and isinstance(part.get("text"), str)
+        and not part.get("thought")
+        and part.get("type", "text") == "text"
     )
+
+
+def _openai_message(message: ModelMessage) -> dict:
+    if message.role == "tool":
+        return {
+            "role": "tool",
+            "tool_call_id": message.tool_result.call_id,
+            "content": message.tool_result.model_dump_json(by_alias=True, exclude_none=True),
+        }
+    value = {"role": message.role, "content": message.content}
+    if message.tool_calls:
+        value["tool_calls"] = [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": json.dumps(call.arguments)},
+            }
+            for call in message.tool_calls
+        ]
+    return value
+
+
+def _claude_messages(messages: list[ModelMessage]) -> list[dict]:
+    values = []
+    for index, message in enumerate(messages):
+        if message.role == "system":
+            continue
+        if message.role == "tool":
+            result = message.tool_result
+            block = {
+                "type": "tool_result",
+                "tool_use_id": result.call_id,
+                "content": result.model_dump_json(by_alias=True, exclude_none=True),
+                "is_error": not result.success,
+            }
+            if index and messages[index - 1].role == "tool":
+                values[-1]["content"].append(block)
+            else:
+                values.append({"role": "user", "content": [block]})
+        elif message.tool_calls:
+            content = [{"type": "text", "text": message.content}] if message.content else []
+            content.extend(
+                {"type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments}
+                for call in message.tool_calls
+            )
+            values.append({"role": "assistant", "content": content})
+        else:
+            values.append({"role": message.role, "content": message.content})
+    return values
+
+
+def _gemini_messages(messages: list[ModelMessage]) -> list[dict]:
+    # ponytail: plain tool rounds only; signed thinking rounds need opaque signature replay.
+    values = []
+    for index, message in enumerate(messages):
+        if message.role == "system":
+            continue
+        if message.role == "tool":
+            result = message.tool_result
+            part = {"functionResponse": {
+                "id": result.call_id,
+                "name": result.tool_name,
+                "response": result.model_dump(mode="json", by_alias=True, exclude_none=True),
+            }}
+            if index and messages[index - 1].role == "tool":
+                values[-1]["parts"].append(part)
+            else:
+                values.append({"role": "user", "parts": [part]})
+        else:
+            parts = [{"text": message.content}] if message.content else []
+            parts.extend(
+                {"functionCall": {"id": call.id, "name": call.name, "args": call.arguments}}
+                for call in message.tool_calls
+            )
+            values.append({
+                "role": "model" if message.role == "assistant" else "user", "parts": parts,
+            })
+    return values
 
 
 def _usage(data: dict, input_key: str, output_key: str, total_key: str | None) -> ModelUsage:
@@ -532,9 +629,13 @@ def _claude_tool_calls(content) -> list[ToolCall]:
 def _gemini_tool_calls(parts) -> list[ToolCall]:
     if not isinstance(parts, list):
         raise ValueError("parts are invalid")
+    if any(isinstance(part, dict) and "functionCall" in part for part in parts) and any(
+        isinstance(part, dict) and "thoughtSignature" in part for part in parts
+    ):
+        raise ValueError("signed tool rounds are unsupported")
     calls = []
     for index, part in enumerate(parts):
-        if not isinstance(part, dict) or "functionCall" not in part:
+        if not isinstance(part, dict) or part.get("thought") or "functionCall" not in part:
             continue
         function = part["functionCall"]
         if not isinstance(function, dict):

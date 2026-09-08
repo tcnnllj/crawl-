@@ -2,13 +2,13 @@
 
 > 状态：产品设计基线
 >
-> 更新日期：2026-09-07
+> 更新日期：2026-09-08
 >
-> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS，Phase AI-2 PASS。下一步从 Phase AI-3 Agent Runtime 设计开始。
+> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS，Phase AI-2 PASS，Phase AI-3 Agent Runtime PASS。下一步为 Phase AI-4 — Analysis / Report Generator，等待另行开始。
 
 ## 1. 产品定位
 
-MediaCrawler Desktop 是本地优先的多平台数据采集与分析平台。当前产品已完成 Windows 桌面打包、七平台采集闭环、Result Center、Account Center、Settings、Model Adapter 和 Tool Registry。
+MediaCrawler Desktop 是本地优先的多平台数据采集与分析平台。当前产品已完成 Windows 桌面打包、七平台采集闭环、Result Center、Account Center、Settings、Model Adapter、Tool Registry 和内存 Agent Runtime。
 
 长期 AI 目标是：用户用自然语言提出研究需求，AI Agent 规划采集、调用受控工具、等待结果、分析 Result Center 数据并生成带来源的报告。
 
@@ -134,6 +134,7 @@ SQLite 当前 schema v7，保存任务、结果索引、非敏感账号状态、
 - Final Pre-AI Review：进入 AI 前的安全与架构边界复核。
 - Phase AI-1：Model Adapter。
 - Phase AI-2：Tool Registry。
+- Phase AI-3：Agent Runtime（独立内存服务与 mocked 测试，无产品 API/UI 入口）。
 
 ## 7. Phase AI-1 Model Adapter
 
@@ -149,6 +150,8 @@ SQLite 当前 schema v7，保存任务、结果索引、非敏感账号状态、
 已实现普通响应、SSE 流式、总超时、取消传播、usage 归一化和稳定错误码。API key 使用 `SecretStr`，只进认证 header；配置 repr、校验错误、模型错误不回显输入、凭据、远端响应体或底层异常。
 
 Model Adapter 只做协议翻译：`ToolDefinition` 映射到 provider tool schema，provider tool call 响应归一化为 `ToolCall`。它不执行工具、不调用 TaskService、不查 Result Center。
+
+AI-3 补齐了统一 `ModelMessage.tool_calls/tool_result` 对话往返及调用/结果配对校验，供应商格式继续只由 Model Adapter 翻译。只读普通文本和工具调用，忽略 reasoning/thought；带 `thoughtSignature` 的 Gemini 工具响应在执行前返回 `MODEL_RESPONSE_INVALID`，本阶段不保留此元数据，因此不支持需要签名续轮的 Gemini 模型。
 
 当前没有实现 Model API 路由、设置持久化、UI、embeddings、multimodal、retry、provider SDK、AgentService 或 Planner。
 
@@ -224,7 +227,38 @@ TOOL_FORBIDDEN
 TOOL_BUSY
 ```
 
-## 10. Non-goals
+## 10. Phase AI-3 Agent Runtime
+
+状态：**PASS**。Model Adapter 80、Tool Registry 13、Agent Runtime 54 项通过；完整 Python 282 passed / 4 skipped，保留 1 个已有 StarletteDeprecationWarning。compileall、diff check、focused review 均 PASS（P0/P1/重要 P2 open = 0）；没有新增依赖，没有运行真实模型或平台。
+
+`backend/agent_runtime.py` 提供独立、单次运行的内存服务：
+
+```text
+AgentRuntime(model: ModelAdapter, registry: ToolRegistry)
+  .run(AgentRequest) -> AgentResponse
+
+AgentRequest: prompt, max_steps=8, system_instruction?, timeout_seconds=300
+AgentResponse: text, status, steps, tool_calls_count, error_code?, model_error_code?
+```
+
+模型引用绑定到 Runtime，不在每个请求中重复配置。`steps` 是已开始的模型调用数，`tool_calls_count` 是已开始的 Registry 调用数。没有 AgentStep 历史、日志、完整 prompt/参数/结果记录或内部推理存储；运行结束后上下文释放。
+
+- `max_steps` 只接受整数 1..20，每轮最多 8 个 ToolCall；整批数量和重复调用 ID 在任何工具执行前检查。
+- 工具严格串行，仅经 `ToolRegistry.execute()` 做 allowlist/schema/handler 校验；每次模型调用只发送 Registry 的 `ToolDefinition`。
+- `platform_search/detail/comments` 仍然只创建并排队现有任务，返回 `taskId/status`，不意味着采集完成。已排队任务的生命周期继续由 TaskService 管理。
+- `query_results` 仍要求已有 `taskId/datasetId`，默认 20 条、最多 50 条，继续使用 ResultService 归属校验和 Registry 50,000 字符结果上限；本阶段不新增等待任务或发现 dataset 的工具。
+- `analyze_dataset` 和 `generate_report` 仍返回 `TOOL_UNAVAILABLE`。
+- 整次运行使用同一个单调时钟 deadline，默认 300 秒、可配置范围 `(0, 600]`；等待模型/工具时传播取消。现有同步 handler 不能被 asyncio 抢占，返回后立即检查 deadline，不继续执行后续调用；Runtime 不创建线程或管理 crawler 进程。
+- `CancelledError` 直接向上传播到调用方/现有工具取消路径。取消 Agent 不自动撤回此前已排队任务，不引入第二套任务所有权或 stop 语义。
+- 上下文上限为 200,000 个 JSON 字符（`ensure_ascii=False`、紧凑分隔符，计入工具定义和消息的统一契约序列化）；每次追加后和模型调用前检查。最终文本另限 200,000 字符。这是字符预算，不估算 token，不引入 tokenizer。
+- prompt、普通 assistant text、工具回传复用 `redact_text/sanitize_recursive`；工具失败只回传安全错误码和静态消息，不回显异常、traceback 或 provider body。
+- 未知/无效/unavailable/handler 失败作为 ToolResult 交回模型，允许下一轮纠正；模型错误终止运行，仅保留 allowlisted 子码。
+
+稳定 Runtime 错误：`AGENT_REQUEST_INVALID`（请求构造异常）、`AGENT_MODEL_ERROR`、`AGENT_STEP_LIMIT`、`AGENT_TOOL_CALL_LIMIT`、`AGENT_CONTEXT_LIMIT`、`AGENT_TIMEOUT`、`AGENT_ERROR`。运行错误返回 `status=error`、空文本和已开始的调用计数；成功返回 `status=completed`。
+
+没有公开 HTTP Agent API、AI UI、durable Agent Task、conversation persistence、数据库迁移、Report Generator 或完整自然语言产品入口。下一步为 Phase AI-4 — Analysis / Report Generator，需要另行开始；本阶段不提前实现。
+
+## 11. Non-goals
 
 - 云部署、Docker server、远程 worker 或远程数据库。
 - 本地模型权重管理、GPU 管理、训练、模型文件导入或模型部署。
@@ -232,6 +266,6 @@ TOOL_BUSY
 - 绕过现有 TaskService、Scheduler、CrawlerGateway、PlatformAdapter 或 Result Center。
 - 为未来阶段创建空目录、空类或占位 API。
 
-## 11. 设计变更规则
+## 12. 设计变更规则
 
 实现与本文不一致时，必须在同一变更中更新 `SDD.md` 和 `HANDOFF.md`。未进入当前阶段的目录、表和抽象不提前创建。

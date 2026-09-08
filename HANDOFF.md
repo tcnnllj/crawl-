@@ -1,6 +1,6 @@
 # MediaCrawler Desktop 接手文档
 
-> 最后更新：2026-09-07
+> 最后更新：2026-09-08
 >
 > 新对话请先读本文件，再读 `SDD.md`。这里记录当前可执行基线，不再保存逐阶段流水账；删减说明见 `docs/DOCUMENT_TRIM_REPORT.md`。
 
@@ -9,7 +9,7 @@
 ```text
 WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
-BASELINE_COMMIT: dffcc69 feat: add model adapter with deepseek support
+BASELINE_COMMIT: 7d05f03 chore: reconcile GitHub history (AI-3 starting baseline)
 PRE_AI_BASELINE: 1908674 fix: resolve final pre-ai review findings
 RELEASE_VERSION: 1.0.0
 RELEASE_ARTIFACT: MediaCrawler Desktop_1.0.0_x64-setup.exe
@@ -21,8 +21,9 @@ PHASE_12_4_STATUS: PASS
 PHASE_13_STATUS: PASS
 AI_1_STATUS: PASS
 AI_2_STATUS: PASS
-CURRENT_PHASE: Phase AI-3 — Agent Runtime
-NEXT_ALLOWED_WORK: Agent Runtime design only; do not skip Tool Registry boundaries
+AI_3_STATUS: PASS
+CURRENT_PHASE: Phase AI-3 — Agent Runtime PASS
+NEXT_ALLOWED_WORK: Phase AI-4 — Analysis / Report Generator, only when separately started
 PLATFORM_TARGETS: xhs, bili, dy, ks, wb, tieba, zhihu
 MODEL_ADAPTER_TARGETS: OpenAI Compatible, Qwen, DeepSeek, Claude, Gemini, Custom Endpoint
 UPSTREAM: E:\crawl\MediaCrawler-main
@@ -33,7 +34,7 @@ UPSTREAM: E:\crawl\MediaCrawler-main
 1. 运行 `git status --short --branch`、`git branch --show-current`、`git log -5 --oneline`，确认没有用户未提交改动。
 2. 读取 `SDD.md` 的架构边界和当前阶段说明。
 3. 不重做 Phase 12.4 installer、Phase 13 七平台、packaging review 或 Final Pre-AI Review，除非用户明确要求。
-4. Phase AI-2 已完成；下一步从 Phase AI-3 设计开始，不得绕过 Tool Registry 边界实现 AgentService、Agent Task、Planner、自然语言入口、数据库迁移、AI UI 或 Report Generator。
+4. Phase AI-3 Agent Runtime 已 PASS；下一步为 Phase AI-4 — Analysis / Report Generator，等待另行开始。不得跳过 Tool Registry/Result Center 边界，也不提前实现 AgentService、durable Agent Task、Planner、自然语言入口、数据库迁移或 AI UI。
 5. 每次交付前运行与改动匹配的最小测试，并在本文件和 `SDD.md` 记录状态变化。
 
 ## 当前状态
@@ -43,7 +44,8 @@ UPSTREAM: E:\crawl\MediaCrawler-main
 - 七平台继续通过 `PlatformRegistry / PlatformAdapter → TaskService → Scheduler → CrawlerGateway → Result Center` 执行。
 - Phase AI-1 已完成 `backend/model_adapter.py`，支持 OpenAI-compatible、Qwen、DeepSeek、Claude、Gemini 与 Custom Endpoint。
 - Phase AI-2 已完成 `backend/tool_registry.py`，提供统一 `ToolDefinition`、`ToolCall`、`ToolResult` 和 6 个 allowlisted 工具定义。
-- 当前没有 Agent API、Agent Task、AI UI、AI 数据表、分析引擎或报告生成器。
+- AI-3 的 `backend/agent_runtime.py` 是单次运行的内存 Agent Loop，仅调用 Model Adapter 和 Tool Registry，模型引用绑定 Runtime，响应仅包含最终安全文本、状态、调用计数和安全错误码。
+- 当前没有 Agent API、durable Agent Task、conversation persistence、AI UI、AI 数据表、分析引擎、报告生成器或完整自然语言产品入口。
 - 相邻 `../MediaCrawler-main/` 只包含四组已批准最小补丁：`XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001`。无新理由不得修改。
 
 ## 当前目标
@@ -68,10 +70,10 @@ User natural language request
 当前已完成：
 
 ```text
-Phase AI-2 — Tool Registry
+Phase AI-3 — Agent Runtime PASS
 ```
 
-AI-2 的边界是实现 allowlisted 业务工具定义和调用入口：
+AI-3 在已有 allowlisted 工具边界上实现受控 Agent Loop。现有业务工具保持：
 
 - `platform_search()`
 - `platform_detail()`
@@ -80,7 +82,7 @@ AI-2 的边界是实现 allowlisted 业务工具定义和调用入口：
 - `analyze_dataset()`
 - `generate_report()`
 
-采集类工具继续调用现有 `TaskService`；结果查询继续调用 `Result Center / ResultService`。`analyze_dataset()` 和 `generate_report()` 在 AI-2 中只注册为 unavailable future capability。AI 不允许直接控制 crawler、shell、SQLite、文件系统或上游平台对象。
+采集类工具继续调用现有 `TaskService`；结果查询继续调用 `Result Center / ResultService`。`analyze_dataset()` 和 `generate_report()` 仍只注册为 unavailable future capability。AI 不允许直接控制 crawler、shell、SQLite、文件系统或上游平台对象。下一步是 Phase AI-4 — Analysis / Report Generator；本次交付在 AI-3 停止。
 
 ## 已确定决策
 
@@ -102,6 +104,7 @@ HANDOFF.md                                  当前接手状态
 README.md                                   快速说明
 backend/model_adapter.py                    AI-1 Model Adapter
 backend/tool_registry.py                    AI-2 Tool Registry 与 Tool Contract
+backend/agent_runtime.py                    AI-3 受控内存 Agent Loop
 backend/platforms.py                        七平台注册表与适配器
 backend/contract.py                         任务请求校验、CLI 参数构建、脱敏
 backend/task_service.py                     TaskService、Scheduler、任务状态
@@ -115,6 +118,7 @@ docs/RESULT_CENTER.md                       结果契约
 docs/UPSTREAM_PATCHES.md                    上游补丁哈希和重放说明
 tests/test_model_adapter.py                 AI-1 测试
 tests/test_tool_registry.py                 AI-2 Tool Registry 测试
+tests/test_agent_runtime.py                 AI-3 Agent Runtime 测试
 tests/test_contract.py                      CLI contract 测试
 tests/test_tasks.py                         TaskService 测试
 tests/test_results.py                       Result Center 测试
@@ -148,6 +152,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke_tauri_uninst
 ## 最近验证
 
 ```text
+Phase AI-3 — Agent Runtime PASS (2026-09-08):
+- focused Model Adapter tests: 80 passed
+- focused Tool Registry tests: 13 passed / 1 existing StarletteDeprecationWarning
+- focused Agent Runtime tests: 54 passed
+- Product Python: 282 passed / 4 skipped / 1 existing StarletteDeprecationWarning
+- compileall: PASS
+- git diff --check: PASS
+- focused review: P0 open = 0 / P1 open = 0 / important P2 open = 0
+- new dependencies: none
+- real model/platform: NOT_RUN; all AI-3 tests use fakes/MockTransport
+- Desktop/Rust/packaging/installer/clean Windows: NOT_RUN; these areas were not changed
+- README: unchanged; no new user-visible entrypoint
+
 Phase AI-1:
 - focused AI-1 tests: 45 passed
 - Product Python: 180 passed / 4 skipped / 1 existing StarletteDeprecationWarning
@@ -181,6 +198,10 @@ Phase 12.4:
 
 ## 未决限制
 
+- Agent Runtime 默认 8 步（整数 1..20），每轮最多 8 个工具调用、串行执行；整次默认 300 秒（可配置 `(0,600]`）。现有同步工具不能被 asyncio 抢占，返回后检查 deadline，禁止继续后续调用。
+- Agent 上下文限 200,000 个紧凑 JSON 字符（消息与工具定义），最终文本另限 200,000 字符；Registry 结果 50,000 字符上限和 query_results 分页仍有效。没有 tokenizer、压缩器或步骤/推理存储。
+- 采集工具只返回 `taskId/status`，不等待完成；query_results 需要已有 `taskId/datasetId`。取消 Agent 不自动撤销已排队采集任务，生命周期继续由现有 TaskService 管理。
+- Model Adapter 补齐通用工具对话和 OpenAI-compatible/Claude/Gemini 映射；不保留 reasoning/thought/signature。带 `thoughtSignature` 的 Gemini 工具响应返回 `MODEL_RESPONSE_INVALID`，需要签名续轮的模型不在当前支持范围。
 - Installer 未签名；SmartScreen/reputation 和公开分发未完成。
 - 上游非商业许可证限制仍存在。
 - 上游完整测试套件不是全绿，保留已分类 baseline。
