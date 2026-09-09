@@ -37,6 +37,16 @@ class ModelProvider(str, Enum):
     CUSTOM = "custom"
 
 
+def normalize_model_api_key(value: str) -> str:
+    """Keep credential input rules shared by the adapter and model settings."""
+    value = value.strip()
+    if len(value) > 16_384 or any(
+        ord(character) < 33 or ord(character) > 126 for character in value
+    ):
+        raise ValueError("API key is invalid")
+    return value
+
+
 class ModelConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
@@ -67,13 +77,9 @@ class ModelConfig(BaseModel):
     def validate_api_key(cls, value: SecretStr | None) -> SecretStr | None:
         if value is None:
             return None
-        secret = value.get_secret_value().strip()
+        secret = normalize_model_api_key(value.get_secret_value())
         if not secret:
             return None
-        if len(secret) > 16_384 or any(
-            ord(character) < 33 or ord(character) > 126 for character in secret
-        ):
-            raise ValueError("API key is invalid")
         return SecretStr(secret)
 
     @field_validator("endpoint")

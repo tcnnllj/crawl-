@@ -26,7 +26,7 @@ class TaskRepository(Protocol):
 
 
 class SQLiteTaskRepository:
-    SCHEMA_VERSION = 7
+    SCHEMA_VERSION = 8
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path or Path(__file__).resolve().parents[1] / "data" / "app.db")
@@ -175,6 +175,32 @@ class SQLiteTaskRepository:
                         "ALTER TABLE storage_roots ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0"
                     )
                 connection.execute("PRAGMA user_version = 7")
+            if version < 8:
+                columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(application_settings)")
+                }
+                if "default_model_profile_id" not in columns:
+                    connection.execute(
+                        "ALTER TABLE application_settings ADD COLUMN default_model_profile_id TEXT"
+                    )
+                connection.execute("""CREATE TABLE IF NOT EXISTS model_profiles (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    provider TEXT NOT NULL CHECK (provider IN (
+                        'openai', 'qwen', 'deepseek', 'claude', 'gemini', 'custom'
+                    )),
+                    model TEXT NOT NULL,
+                    base_url TEXT,
+                    timeout_seconds REAL NOT NULL,
+                    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+                    credential_ref TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )""")
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_model_profiles_enabled ON model_profiles(enabled)"
+                )
+                connection.execute("PRAGMA user_version = 8")
 
     @staticmethod
     def _values(task: CrawlerTask) -> tuple:

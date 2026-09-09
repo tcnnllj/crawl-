@@ -227,6 +227,51 @@ class SettingsService:
         self._apply(settings)
         return settings
 
+    def get_default_model_profile_id(self) -> str | None:
+        try:
+            with self._connect() as connection:
+                row = connection.execute(
+                    "SELECT default_model_profile_id FROM application_settings WHERE id = 1"
+                ).fetchone()
+        except sqlite3.Error as exc:
+            raise SettingsError("SETTINGS_READ_FAILED", "Settings could not be read.", 500) from exc
+        return str(row["default_model_profile_id"]) if row and row["default_model_profile_id"] else None
+
+    def set_default_model_profile_id(self, profile_id: str | None) -> None:
+        """Persist the one non-secret AI setting alongside existing application settings."""
+        default = self._default()
+        now = datetime.now(timezone.utc).isoformat()
+        values = (
+            default.general.language,
+            default.general.theme,
+            default.general.start_behavior,
+            default.browser.mode,
+            default.data.data_directory,
+            default.data.results_directory,
+            default.proxy.mode,
+            default.proxy.url,
+            default.advanced.default_max_items,
+            int(default.advanced.comments_default),
+            default.advanced.debug_log_level,
+            profile_id,
+            now,
+        )
+        try:
+            with self._lock, self._connect() as connection:
+                connection.execute(
+                    """INSERT INTO application_settings (
+                    id, language, theme, start_behavior, browser_mode, data_directory,
+                    results_directory, proxy_mode, proxy_url, default_max_items,
+                    comments_default, debug_log_level, default_model_profile_id, updated_at
+                    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                    default_model_profile_id=excluded.default_model_profile_id,
+                    updated_at=excluded.updated_at""",
+                    values,
+                )
+        except sqlite3.Error as exc:
+            raise SettingsError("SETTINGS_SAVE_FAILED", "Settings could not be saved.", 500) from exc
+
     @staticmethod
     def _validate_directory(value: str) -> Path:
         try:
@@ -440,7 +485,7 @@ class SettingsService:
         response["advanced"]["backendPort"] = self.backend_port
         return response
 
-    def diagnostics(self) -> dict:
+    def diagnostics(self, credential_store_available: bool | None = None) -> dict:
         settings = self.get()
         checks: list[dict] = []
 
@@ -522,11 +567,20 @@ class SettingsService:
         profiles = self._profiles()
         existing = sum(1 for profile in profiles if profile["exists"])
         add("profiles", "Known profiles", "ok", "PROFILES_OK", f"{existing}/{len(profiles)} managed profiles exist.")
+        if credential_store_available is not None:
+            available = bool(credential_store_available)
+            add(
+                "credential-store",
+                "Windows Credential Store",
+                "ok" if available else "error",
+                "CREDENTIAL_AVAILABLE" if available else "CREDENTIAL_UNAVAILABLE",
+                "Secure credential storage is available." if available else "Secure credential storage is unavailable.",
+            )
         overall = "error" if any(item["status"] == "error" for item in checks) else "warning" if any(item["status"] == "warning" for item in checks) else "ok"
         return {"generatedAt": datetime.now(timezone.utc).isoformat(), "overallStatus": overall, "checks": checks}
 
-    def report(self) -> dict:
-        diagnostics = self.diagnostics()
+    def report(self, credential_store_available: bool | None = None) -> dict:
+        diagnostics = self.diagnostics(credential_store_available)
         settings = self.get()
         allowed = {
             "generatedAt": diagnostics["generatedAt"],

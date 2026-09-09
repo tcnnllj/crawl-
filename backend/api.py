@@ -23,6 +23,8 @@ from .account import (
     PlatformSession,
     SQLiteAccountRepository,
 )
+from .agent_runtime import AgentRequest, AgentResponse, AgentRuntime
+from .credential_store import CredentialStore, create_credential_store
 from .contract import CrawlerRequest
 from .engine import CrawlerGateway, MediaCrawlerCliEngine
 from .events import TaskEvent, TaskEventBroker, TaskEventType
@@ -31,10 +33,19 @@ from .runtime import ProcessManager, RuntimeResolver
 from .result import ResultError
 from .result_repository import SQLiteResultRepository
 from .result_service import ResultService
+from .model_adapter import ModelAdapter, ModelConfig
+from .model_settings import (
+    ModelConnectionResult,
+    ModelProfileInput,
+    ModelProfileResponse,
+    ModelSettingsError,
+    ModelSettingsService,
+)
 from .settings import SettingsError, SettingsService, SettingsUpdate
 from .task import CrawlerTask, TaskStateError
 from .task_repository import SQLiteTaskRepository, TaskNotFoundError
 from .task_service import TaskService
+from .tool_registry import ToolRegistry
 
 
 MAX_LOG_LINES = 1000
@@ -149,6 +160,43 @@ class ExportRequest(BaseModel):
     format: Literal["json", "jsonl", "csv"] = "jsonl"
 
 
+class CredentialRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    credential: str = Field(min_length=1, max_length=16_384, repr=False)
+
+
+class AgentRunRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid", hide_input_in_errors=True)
+
+    prompt: str = Field(min_length=1, max_length=1_000_000, repr=False)
+    model_profile_id: str = Field(alias="modelProfileId", pattern=r"^[0-9a-f]{32}$")
+    max_steps: int | None = Field(default=None, alias="maxSteps", ge=1, le=20, strict=True)
+    timeout_seconds: float | None = Field(default=None, alias="timeoutSeconds", gt=0, le=600)
+
+
+class AgentRunResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, frozen=True)
+
+    text: str
+    status: str
+    steps: int
+    tool_calls_count: int = Field(alias="toolCallsCount")
+    error_code: str | None = Field(alias="errorCode")
+    model_error_code: str | None = Field(alias="modelErrorCode")
+
+    @classmethod
+    def from_agent_response(cls, response: AgentResponse) -> AgentRunResponse:
+        return cls(
+            text=response.text,
+            status=response.status,
+            steps=response.steps,
+            toolCallsCount=response.tool_calls_count,
+            errorCode=response.error_code,
+            modelErrorCode=response.model_error_code,
+        )
+
+
 class PlatformCapabilitiesResponse(BaseModel):
     search: bool
     detail: bool
@@ -252,14 +300,28 @@ def create_app(
     shutdown_callback: Callable[[], None] | None = None,
     account_service: AccountService | None = None,
     settings_service: SettingsService | None = None,
+    model_settings_service: ModelSettingsService | None = None,
+    credential_store: CredentialStore | None = None,
+    model_adapter_factory: Callable[[ModelConfig], Any] | None = None,
 ) -> FastAPI:
     service = task_service or create_default_task_service()
     accounts = account_service or create_default_account_service(service)
+    store = (
+        model_settings_service.credential_store
+        if model_settings_service is not None
+        else credential_store or create_credential_store()
+    )
     settings = settings_service or SettingsService(
         service.repository.path,
         service,
         accounts,
         getattr(getattr(service.engine, "gateway", None), "resolver", None),
+    )
+    model_settings = model_settings_service or ModelSettingsService(
+        service.repository.path,
+        store,
+        settings,
+        model_adapter_factory or ModelAdapter,
     )
     api_token = token or os.environ.get("MEDIACRAWLER_API_TOKEN") or secrets.token_urlsafe(32)
     broker = TaskEventBroker()
@@ -280,6 +342,8 @@ def create_app(
     app.state.task_service = service
     app.state.account_service = accounts
     app.state.settings_service = settings
+    app.state.model_settings_service = model_settings
+    app.state.credential_store = store
     app.state.event_broker = broker
     app.state.api_token = api_token
     app.add_middleware(
@@ -290,7 +354,7 @@ def create_app(
             "http://tauri.localhost",
             "tauri://localhost",
         ],
-        allow_methods=["GET", "POST", "PUT"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
 
@@ -351,6 +415,13 @@ def create_app(
             status_code=exc.status_code,
         )
 
+    @app.exception_handler(ModelSettingsError)
+    async def model_settings_error_handler(_request: Request, exc: ModelSettingsError):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}},
+            status_code=exc.status_code,
+        )
+
     @app.exception_handler(Exception)
     async def internal_error_handler(_request: Request, _exc: Exception):
         return JSONResponse(
@@ -388,17 +459,96 @@ def create_app(
     async def update_settings(request: SettingsUpdate):
         return settings.response(settings.update(request))
 
+    @app.get(
+        "/api/ai/models",
+        response_model=list[ModelProfileResponse],
+        dependencies=[Depends(require_token)],
+    )
+    async def list_model_profiles():
+        return model_settings.list_profiles()
+
+    @app.get(
+        "/api/ai/models/{profile_id}",
+        response_model=ModelProfileResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def get_model_profile(profile_id: str):
+        return model_settings.get_profile_response(profile_id)
+
+    @app.post(
+        "/api/ai/models",
+        response_model=ModelProfileResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def create_model_profile(request: ModelProfileInput):
+        return model_settings.create_profile(request)
+
+    @app.put(
+        "/api/ai/models/{profile_id}",
+        response_model=ModelProfileResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def update_model_profile(profile_id: str, request: ModelProfileInput):
+        return model_settings.update_profile(profile_id, request)
+
+    @app.delete("/api/ai/models/{profile_id}", dependencies=[Depends(require_token)], status_code=204)
+    async def delete_model_profile(profile_id: str):
+        model_settings.delete_profile(profile_id)
+
+    @app.put("/api/ai/models/{profile_id}/credential", dependencies=[Depends(require_token)])
+    async def set_model_credential(profile_id: str, request: CredentialRequest):
+        model_settings.set_credential(profile_id, request.credential)
+        return {"credentialPresent": True}
+
+    @app.delete("/api/ai/models/{profile_id}/credential", dependencies=[Depends(require_token)])
+    async def delete_model_credential(profile_id: str):
+        model_settings.delete_credential(profile_id)
+        return {"credentialPresent": False}
+
+    @app.post(
+        "/api/ai/models/{profile_id}/test",
+        response_model=ModelConnectionResult,
+        dependencies=[Depends(require_token)],
+    )
+    async def test_model_profile(profile_id: str):
+        return await model_settings.test_connection(profile_id)
+
+    @app.post(
+        "/api/ai/agent/run",
+        response_model=AgentRunResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def run_agent(request: AgentRunRequest):
+        config = model_settings.resolve_model_config(request.model_profile_id)
+        runtime_request: dict[str, Any] = {"prompt": request.prompt}
+        if request.max_steps is not None:
+            runtime_request["max_steps"] = request.max_steps
+        if request.timeout_seconds is not None:
+            runtime_request["timeout_seconds"] = request.timeout_seconds
+        # A per-run registry prevents one profile's adapter binding from crossing into another run.
+        runtime = AgentRuntime(
+            model_settings.make_model_adapter(config),
+            ToolRegistry(service, service.result_service),
+        )
+        return AgentRunResponse.from_agent_response(await runtime.run(AgentRequest(**runtime_request)))
+
     @app.post("/api/data/clear", dependencies=[Depends(require_token)])
     async def clear_data():
         return settings.clear_data()
 
+    def credential_store_available() -> bool:
+        try:
+            return model_settings.credential_store.is_available()
+        except Exception:
+            return False
+
     @app.get("/api/diagnostics", dependencies=[Depends(require_token)])
     async def diagnostics():
-        return settings.diagnostics()
+        return settings.diagnostics(credential_store_available())
 
     @app.post("/api/diagnostics/report", dependencies=[Depends(require_token)])
     async def diagnostics_report():
-        return settings.report()
+        return settings.report(credential_store_available())
 
     @app.get(
         "/api/accounts",
@@ -588,7 +738,7 @@ def create_app(
                     await websocket.close(code=1013, reason="Client too slow")
                     break
                 await websocket.send_json(event.as_dict())
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, asyncio.CancelledError):
             pass
         finally:
             broker.unsubscribe(task_id, queue)

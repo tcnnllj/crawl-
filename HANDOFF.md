@@ -1,6 +1,6 @@
 # MediaCrawler Desktop 接手文档
 
-> 最后更新：2026-09-08
+> 最后更新：2026-09-09
 >
 > 新对话请先读本文件，再读 `SDD.md`。这里记录当前可执行基线，不再保存逐阶段流水账；删减说明见 `docs/DOCUMENT_TRIM_REPORT.md`。
 
@@ -23,8 +23,9 @@ AI_1_STATUS: PASS
 AI_2_STATUS: PASS
 AI_3_STATUS: PASS
 AI_4_STATUS: PASS
-CURRENT_PHASE: Phase AI-4 — Analysis / Report Generator PASS
-NEXT_ALLOWED_WORK: AI product integration only when separately started
+AI_5_STATUS: PASS
+CURRENT_PHASE: Phase AI-5 — Model Settings + Windows Secure Credential Store + Local Agent API PASS
+NEXT_ALLOWED_WORK: Phase AI-6 Desktop AI Workspace only when separately started
 PLATFORM_TARGETS: xhs, bili, dy, ks, wb, tieba, zhihu
 MODEL_ADAPTER_TARGETS: OpenAI Compatible, Qwen, DeepSeek, Claude, Gemini, Custom Endpoint
 UPSTREAM: E:\crawl\MediaCrawler-main
@@ -35,7 +36,7 @@ UPSTREAM: E:\crawl\MediaCrawler-main
 1. 运行 `git status --short --branch`、`git branch --show-current`、`git log -5 --oneline`，确认没有用户未提交改动。
 2. 读取 `SDD.md` 的架构边界和当前阶段说明。
 3. 不重做 Phase 12.4 installer、Phase 13 七平台、packaging review 或 Final Pre-AI Review，除非用户明确要求。
-4. Phase AI-4 Analysis / Report Generator 已 PASS。后续不得跳过 Tool Registry/Result Center 边界，也不提前实现 AgentService、durable Agent Task、Planner、自然语言入口、数据库迁移或 AI UI。
+4. Phase AI-5 Model Settings + Windows Secure Credential Store + Local Agent API 已 PASS。后续不得跳过 Model Adapter / Tool Registry / Result Center 边界；在单独启动 AI-6 前，不得实现 Desktop AI Workspace 或其他未批准产品工作。
 5. 每次交付前运行与改动匹配的最小测试，并在本文件和 `SDD.md` 记录状态变化。
 
 ## 当前状态
@@ -47,7 +48,9 @@ UPSTREAM: E:\crawl\MediaCrawler-main
 - Phase AI-2 已完成 `backend/tool_registry.py`，提供统一 `ToolDefinition`、`ToolCall`、`ToolResult` 和 6 个 allowlisted 工具定义。
 - AI-3 的 `backend/agent_runtime.py` 是单次运行的内存 Agent Loop，仅调用 Model Adapter 和 Tool Registry，模型引用绑定 Runtime，响应仅包含最终安全文本、状态、调用计数和安全错误码。
 - AI-4 的 `backend/analysis_service.py` 通过 ResultService 分页读取 task/dataset 明确归属的脱敏数据，分块调用 Model Adapter，返回内存 AnalysisResult 和带来源 Markdown ReportResult。
-- 当前没有 Agent API、durable Agent Task、conversation persistence、AI UI、AI 数据表、报告持久化、文件输出或完整自然语言产品入口。
+- AI-5 的 `backend/model_settings.py` 管理 SQLite 中的非秘密 Model Profile、默认 profile 和 Windows Credential Manager 中的凭据；`backend/credential_store.py` 只使用 ctypes 调用 current-user generic credential API。
+- 当前已有本地 Bearer-protected Model Profile / credential / connection-test / Agent Run API；每次 Agent Run 都临时构造 ModelAdapter、ToolRegistry 和内存 AgentRuntime。
+- 当前仍没有 durable Agent Task、conversation persistence、AI UI、durable Agent/Report 表、报告持久化、文件输出或完整 Planner/自然语言 Desktop 入口。
 - 相邻 `../MediaCrawler-main/` 只包含四组已批准最小补丁：`XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001`。无新理由不得修改。
 
 ## 当前目标
@@ -72,10 +75,10 @@ User natural language request
 当前已完成：
 
 ```text
-Phase AI-4 — Analysis / Report Generator PASS
+Phase AI-5 — Model Settings + Windows Secure Credential Store + Local Agent API PASS
 ```
 
-AI-4 保持 AI-3 的受控 Agent Loop 和原有 allowlist：
+AI-5 延续 AI-4 / AI-3 的受控 Agent Loop 和原有 allowlist：
 
 - `platform_search()`
 - `platform_detail()`
@@ -84,7 +87,7 @@ AI-4 保持 AI-3 的受控 Agent Loop 和原有 allowlist：
 - `analyze_dataset()`
 - `generate_report()`
 
-采集类工具继续调用现有 `TaskService`；结果查询和 AI-4 数据读取均通过 `Result Center / ResultService`。`analyze_dataset()` 与 `generate_report()` 已可用，但只有绑定 Model Adapter 和 ResultService 的内存 Runtime 可以执行。它们没有文件、SQLite、crawler、browser 或 shell 能力。下一步必须单独设计产品集成，不得顺手开始 UI。
+采集类工具继续调用现有 `TaskService`；结果查询和 AI-4 数据读取均通过 `Result Center / ResultService`。`analyze_dataset()` 与 `generate_report()` 已可用，但只有绑定 Model Adapter 和 ResultService 的内存 Runtime 可以执行。它们没有文件、SQLite、crawler、browser 或 shell 能力。AI-5 增加本地模型设置和 Agent API，但没有 Desktop UI；下一步只能在单独开始后进入 AI-6。
 
 ## 已确定决策
 
@@ -94,8 +97,8 @@ AI-4 保持 AI-3 的受控 Agent Loop 和原有 allowlist：
 - 新平台只能通过 `PlatformAdapter` 扩展。
 - 替换采集引擎必须在 `CrawlerGateway` 后适配，不泄漏到 Task/UI/Result。
 - 结果预览和导出必须脱敏；Cookie、token、session、proxy credential、browser profile 不得进普通日志、报告或导出。
-- 模型调用只能通过 Model Adapter；模型凭据不持久化，除非后续阶段单独设计安全存储。
-- SQLite 当前 schema v7；后续迁移继续用 `PRAGMA user_version`，不引入 Alembic。
+- 模型调用只能通过 Model Adapter；模型凭据只持久化到 current-user Windows Credential Manager，不进入 SQLite、文件、日志、task.json 或 API response。
+- SQLite 当前 schema v8；Model Profile 仅保存非秘密 metadata 与服务端生成的 credential reference。后续迁移继续用 `PRAGMA user_version`，不引入 Alembic。
 - 项目许可证为非商业学习用途；商业化或公开分发前必须完成授权与签名审查。
 
 ## 关键文件
@@ -108,6 +111,8 @@ backend/model_adapter.py                    AI-1 Model Adapter
 backend/tool_registry.py                    AI-2 Tool Registry 与 Tool Contract
 backend/agent_runtime.py                    AI-3 受控内存 Agent Loop
 backend/analysis_service.py                 AI-4 bounded analysis / sourced report
+backend/model_settings.py                   AI-5 non-secret Model Profile service
+backend/credential_store.py                 AI-5 Windows Credential Manager boundary
 backend/platforms.py                        七平台注册表与适配器
 backend/contract.py                         任务请求校验、CLI 参数构建、脱敏
 backend/task_service.py                     TaskService、Scheduler、任务状态
@@ -115,7 +120,7 @@ backend/result_service.py                   Result Center 服务边界
 backend/api.py                              本地 FastAPI 控制面
 backend/account.py                          Account Center
 backend/settings.py                         Settings 与 Environment Doctor
-backend/task_repository.py                  SQLite schema v7
+backend/task_repository.py                  SQLite schema v8
 docs/PLATFORMS.md                           平台矩阵与扩展规则
 docs/RESULT_CENTER.md                       结果契约
 docs/UPSTREAM_PATCHES.md                    上游补丁哈希和重放说明
@@ -123,6 +128,9 @@ tests/test_model_adapter.py                 AI-1 测试
 tests/test_tool_registry.py                 AI-2 Tool Registry 测试
 tests/test_agent_runtime.py                 AI-3 Agent Runtime 测试
 tests/test_analysis_service.py              AI-4 Analysis / Report 测试
+tests/test_model_settings.py                AI-5 Model Profile / SQLite 测试
+tests/test_credential_store.py              AI-5 fake + Windows Credential Store 测试
+tests/test_ai_api.py                        AI-5 local model / Agent API 测试
 tests/test_contract.py                      CLI contract 测试
 tests/test_tasks.py                         TaskService 测试
 tests/test_results.py                       Result Center 测试
@@ -156,6 +164,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke_tauri_uninst
 ## 最近验证
 
 ```text
+Phase AI-5 — Model Settings + Windows Secure Credential Store + Local Agent API PASS (2026-09-09):
+- focused Model Adapter tests: 80 passed
+- focused Tool Registry tests: 13 passed / 1 existing StarletteDeprecationWarning
+- focused Agent Runtime tests: 54 passed
+- focused Analysis / Report tests: 11 passed / 1 existing StarletteDeprecationWarning
+- focused Model Settings tests: 7 passed
+- focused Credential Store tests: 3 passed (Windows current-user generic credential write/read/has/delete with random target and cleanup)
+- focused AI API tests: 7 passed / 1 existing StarletteDeprecationWarning
+- Product Python: 310 passed / 4 skipped / 1 existing StarletteDeprecationWarning
+- compileall, root/package lock checks, and git diff --check: PASS
+- packaged backend sidecar: PASS (Credential Store import; profile/credential lifecycle; health; SQLite/stdout/stderr contain no test secret)
+- P0 open = 0 / P1 open = 0; no new dependency, Desktop/Rust/installer changes, or plaintext secret persistence
+- real model/platform: NOT_RUN; fake adapters cover the model paths
+- clean Windows installer: NOT_RUN; runtime layout is unchanged
+
 Phase AI-4 — Analysis / Report Generator PASS (2026-09-08):
 - focused Model Adapter tests: 80 passed
 - focused Tool Registry tests: 13 passed / 1 existing StarletteDeprecationWarning

@@ -4,12 +4,16 @@ import socket
 import sqlite3
 import subprocess
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import httpx
 import psutil
 import pytest
 from websockets.sync.client import connect
+
+from backend.credential_store import CredentialStoreError, WindowsCredentialStore
+from backend.model_settings import credential_target
 
 
 SIDECAR = os.environ.get("MEDIACRAWLER_SIDECAR_EXE")
@@ -20,6 +24,8 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 @pytest.mark.skipif(not SIDECAR, reason="set MEDIACRAWLER_SIDECAR_EXE after building the sidecar")
 def test_backend_sidecar_health_auth_websocket_and_shutdown(tmp_path):
     executable = Path(SIDECAR).resolve()
+    credential_secret = "sidecar-ai5-secret-value"
+    profile_id = None
     assert executable.is_file()
     with socket.socket() as probe:
         assert probe.connect_ex(("127.0.0.1", 8765)) != 0
@@ -43,7 +49,8 @@ def test_backend_sidecar_health_auth_websocket_and_shutdown(tmp_path):
     )
     client = httpx.Client(base_url="http://127.0.0.1:8765", timeout=2)
     try:
-        deadline = time.monotonic() + 15
+        # PyInstaller cold start can exceed the development-sidecar budget on slower disks.
+        deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 stdout, stderr = process.communicate()
@@ -70,6 +77,26 @@ def test_backend_sidecar_health_auth_websocket_and_shutdown(tmp_path):
         assert checks["sidecar"]["code"] == "SIDECAR_READY"
         assert checks["engine"]["code"] == "ENGINE_OK"
         assert checks["runtime"]["message"] == "Bundled crawler runtime available."
+        assert checks["credential-store"]["code"] == "CREDENTIAL_AVAILABLE"
+        profile = client.post(
+            "/api/ai/models",
+            headers=AUTH,
+            json={"name": "sidecar test", "provider": "openai", "model": "test-model"},
+        )
+        assert profile.status_code == 200
+        profile_id = profile.json()["id"]
+        credential = client.put(
+            f"/api/ai/models/{profile_id}/credential",
+            headers=AUTH,
+            json={"credential": credential_secret},
+        )
+        assert credential.json() == {"credentialPresent": True}
+        assert credential_secret not in json.dumps(
+            client.get(f"/api/ai/models/{profile_id}", headers=AUTH).json()
+        )
+        assert credential_secret.encode() not in (tmp_path / "app.db").read_bytes()
+        assert client.delete(f"/api/ai/models/{profile_id}", headers=AUTH).status_code == 204
+        profile_id = None
         task = client.post(
             "/api/tasks",
             headers=AUTH,
@@ -92,10 +119,20 @@ def test_backend_sidecar_health_auth_websocket_and_shutdown(tmp_path):
         }
         assert client.post("/api/shutdown", headers=AUTH).status_code == 202
         assert process.wait(10) == 0
+        stdout, stderr = process.communicate()
+        assert credential_secret not in stdout + stderr
         assert not any(psutil.pid_exists(pid) for pid in owned_children)
         with socket.socket() as probe:
             assert probe.connect_ex(("127.0.0.1", 8765)) != 0
     finally:
+        if profile_id and process.poll() is None:
+            try:
+                client.delete(f"/api/ai/models/{profile_id}", headers=AUTH)
+            except httpx.HTTPError:
+                pass
+        if profile_id:
+            with suppress(CredentialStoreError):
+                WindowsCredentialStore().delete_secret(credential_target(profile_id))
         client.close()
         if process.poll() is None:
             process.terminate()

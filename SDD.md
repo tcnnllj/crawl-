@@ -2,13 +2,13 @@
 
 > 状态：产品设计基线
 >
-> 更新日期：2026-09-08
+> 更新日期：2026-09-09
 >
-> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS，Phase AI-2 PASS，Phase AI-3 Agent Runtime PASS，Phase AI-4 Analysis / Report Generator PASS。
+> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS，Phase AI-2 PASS，Phase AI-3 Agent Runtime PASS，Phase AI-4 Analysis / Report Generator PASS，Phase AI-5 Model Settings + Windows Secure Credential Store + Local Agent API PASS。
 
 ## 1. 产品定位
 
-MediaCrawler Desktop 是本地优先的多平台数据采集与分析平台。当前产品已完成 Windows 桌面打包、七平台采集闭环、Result Center、Account Center、Settings、Model Adapter、Tool Registry 和内存 Agent Runtime。
+MediaCrawler Desktop 是本地优先的多平台数据采集与分析平台。当前产品已完成 Windows 桌面打包、七平台采集闭环、Result Center、Account Center、Settings、Model Adapter、Tool Registry、内存 Agent Runtime、bounded Analysis/Report，以及本地 Bearer-protected 模型设置 / Agent API。
 
 长期 AI 目标是：用户用自然语言提出研究需求，AI Agent 规划采集、调用受控工具、等待结果、分析 Result Center 数据并生成带来源的报告。
 
@@ -112,7 +112,7 @@ data/
 └── results/
 ```
 
-SQLite 当前 schema v7，保存任务、结果索引、非敏感账号状态、非敏感设置、数据根和可信删除根。历史推导 root 默认不授予递归删除权限。
+SQLite 当前 schema v8，保存任务、结果索引、非敏感账号状态、非敏感设置、数据根、可信删除根和非秘密 Model Profile 元数据/默认 profile 引用；模型 API key 仅存 Windows Credential Manager。历史推导 root 默认不授予递归删除权限。
 
 清理和导出规则：
 
@@ -136,6 +136,7 @@ SQLite 当前 schema v7，保存任务、结果索引、非敏感账号状态、
 - Phase AI-2：Tool Registry。
 - Phase AI-3：Agent Runtime（独立内存服务与 mocked 测试，无产品 API/UI 入口）。
 - Phase AI-4：受限 Result Center 分析和带来源 Markdown 报告（内存结果、mocked 测试，无产品 API/UI 入口）。
+- Phase AI-5：非秘密 Model Profile SQLite 配置、当前用户 Windows Credential Manager API Key 存储和受保护的本地 Agent API（无 Desktop AI Workspace、无 Agent/Report 持久化）。
 
 ## 7. Phase AI-1 Model Adapter
 
@@ -154,7 +155,7 @@ Model Adapter 只做协议翻译：`ToolDefinition` 映射到 provider tool sche
 
 AI-3 补齐了统一 `ModelMessage.tool_calls/tool_result` 对话往返及调用/结果配对校验，供应商格式继续只由 Model Adapter 翻译。只读普通文本和工具调用，忽略 reasoning/thought；带 `thoughtSignature` 的 Gemini 工具响应在执行前返回 `MODEL_RESPONSE_INVALID`，本阶段不保留此元数据，因此不支持需要签名续轮的 Gemini 模型。
 
-当前没有实现 Model API 路由、设置持久化、UI、embeddings、multimodal、retry、provider SDK、AgentService 或 Planner。
+当前没有 embeddings、multimodal、retry、provider SDK、Desktop AI Workspace、AgentService、Planner 或云端产品入口。
 
 ## 8. Long Term AI Agent Architecture
 
@@ -257,7 +258,7 @@ AgentResponse: text, status, steps, tool_calls_count, error_code?, model_error_c
 
 稳定 Runtime 错误：`AGENT_REQUEST_INVALID`（请求构造异常）、`AGENT_MODEL_ERROR`、`AGENT_STEP_LIMIT`、`AGENT_TOOL_CALL_LIMIT`、`AGENT_CONTEXT_LIMIT`、`AGENT_TIMEOUT`、`AGENT_ERROR`。运行错误返回 `status=error`、空文本和已开始的调用计数；成功返回 `status=completed`。
 
-没有公开 HTTP Agent API、AI UI、durable Agent Task、conversation persistence、数据库迁移或完整自然语言产品入口。
+AI-5 已提供只绑定现有本地 Bearer session 的 HTTP Agent API；仍没有 AI UI、durable Agent Task、conversation persistence、完整 Planner 或云端入口。
 
 ## 11. Phase AI-4 Analysis / Report Generator
 
@@ -281,7 +282,17 @@ generate_report(AnalysisResult, timeoutSeconds?)
 - Dataset 和 analysis/report 文本持续经 `sanitize_recursive/redact_text`。system prompt 明确将采集记录和已分析内容视为不可信 DATA，不能改变工具或系统权限。
 - 没有 `analysis_reports` 表。AnalysisResult allowlist 仅限进程内最近 64 个结果，重启后失效；没有任意文件、SQL、数据库直连、crawler、browser 或 shell 能力。
 
-## 12. Non-goals
+## 12. Phase AI-5 Model Settings + Windows Secure Credential Store + Local Agent API
+
+状态：**PASS**。SQLite schema v8 新增 `model_profiles` 和 `application_settings.default_model_profile_id`，仅保存名称、现有 `ModelProvider` 值、模型名、可选 endpoint、timeout、enabled、内部 credential reference 与时间戳。API key、token、Authorization header、password 与 credential blob 不进入 SQLite、日志、任务文件或普通文件。
+
+`backend/credential_store.py` 以 stdlib `ctypes` 调用 Windows Credential Manager 的 current-user generic credential API；无需管理员、服务、provider SDK 或新增依赖。稳定 target 格式为 `mediacrawler-desktop:model:<uuid4-hex>`，只能由服务端从 profile ID 派生，API 永远不能提交或读取 target。Profile 删除先删 credential（缺失视作成功），再删 SQLite；数据库失败时 profile 保留为无 credential 的可重试状态。
+
+`backend/model_settings.py` 是唯一的 Model Profile / credential orchestration 边界。它复用 `ModelProvider`、`ModelConfig` 与 API-key header-safe validation；运行时才将短暂读取的 secret 放入 `SecretStr → ModelConfig → ModelAdapter`。`ModelAdapter`、`ToolRegistry` 和 `AgentRuntime` 不知道 Credential Manager。Connection Test 只发送固定最小文本请求，不执行 Agent 或工具。
+
+本地 API 继续仅监听 loopback，并使用现有 Bearer session token：Model Profile CRUD、credential set/delete、connection test 与 `POST /api/ai/agent/run` 都是本阶段后端入口。每个 Agent request 创建新的 `ModelAdapter`、`ToolRegistry` 和 in-memory `AgentRuntime`，防止 profile 间 adapter/analysis 状态复用；没有 Agent/Report 数据表、运行持久化、自动断线取消或 Desktop AI Workspace。
+
+## 13. Non-goals
 
 - 云部署、Docker server、远程 worker 或远程数据库。
 - 本地模型权重管理、GPU 管理、训练、模型文件导入或模型部署。
@@ -289,6 +300,6 @@ generate_report(AnalysisResult, timeoutSeconds?)
 - 绕过现有 TaskService、Scheduler、CrawlerGateway、PlatformAdapter 或 Result Center。
 - 为未来阶段创建空目录、空类或占位 API。
 
-## 13. 设计变更规则
+## 14. 设计变更规则
 
 实现与本文不一致时，必须在同一变更中更新 `SDD.md` 和 `HANDOFF.md`。未进入当前阶段的目录、表和抽象不提前创建。

@@ -72,7 +72,7 @@ def test_settings_migrate_persist_and_apply_without_moving_history(tmp_path):
         }
         assert {key: persisted.configuration[key] for key in expected} == expected
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
         assert connection.execute("SELECT theme FROM application_settings WHERE id=1").fetchone()[0] == "dark"
 
     restarted = SettingsService(repository.path, service, client.app.state.account_service)
@@ -182,7 +182,8 @@ def test_settings_report_is_allowlisted_and_directory_permission_failure_is_stab
         assert parsed["configuration"]["proxyMode"] == "manual"
         assert "proxy.example" not in report
         assert TOKEN not in report
-        assert not any(word in report.lower() for word in ("cookie", "password", "credential", "browser storage"))
+        assert not any(word in report.lower() for word in ("cookie", "password", "browser storage"))
+        assert any(check["id"] == "credential-store" for check in parsed["checks"])
 
         def denied(*_args, **_kwargs):
             raise PermissionError("denied")
@@ -432,7 +433,7 @@ def test_malformed_historical_paths_do_not_break_schema_migration(tmp_path):
     SQLiteTaskRepository(repository.path)
 
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
         assert connection.execute("SELECT COUNT(*) FROM storage_roots").fetchone()[0] == 0
 
 

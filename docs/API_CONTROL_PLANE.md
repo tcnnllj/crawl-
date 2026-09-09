@@ -21,6 +21,15 @@ POST   /api/accounts/{platform}/relogin
 POST   /api/accounts/{platform}/logout
 GET    /api/settings
 PUT    /api/settings
+GET    /api/ai/models
+GET    /api/ai/models/{id}
+POST   /api/ai/models
+PUT    /api/ai/models/{id}
+DELETE /api/ai/models/{id}
+PUT    /api/ai/models/{id}/credential
+DELETE /api/ai/models/{id}/credential
+POST   /api/ai/models/{id}/test
+POST   /api/ai/agent/run
 POST   /api/data/clear
 GET    /api/diagnostics
 POST   /api/diagnostics/report
@@ -47,9 +56,19 @@ HTTP errors use one envelope:
 {"error":{"code":"TASK_NOT_FOUND","message":"Task not found."}}
 ```
 
-The primary status mappings are `400 INVALID_INPUT`, `401 UNAUTHORIZED`, `404 TASK_NOT_FOUND`, `409 INVALID_TASK_STATE`, `500 TASK_START_FAILED`, `500 TASK_STOP_FAILED`, and `500 INTERNAL_ERROR`. Settings routes add stable directory/settings codes including `DIRECTORY_INVALID`, `DIRECTORY_NOT_FOUND`, `DIRECTORY_NOT_WRITABLE`, `SETTINGS_READ_FAILED`, and `SETTINGS_SAVE_FAILED`. Result routes additionally use `RESULT_NOT_FOUND`, `RESULT_FILE_MISSING`, `RESULT_PARSE_ERROR`, `RESULT_EXPORT_FAILED`, and `RESULT_DISCOVERY_FAILED`; the ownership and path-safety contract is in [RESULT_CENTER.md](RESULT_CENTER.md).
+The primary status mappings are `400 INVALID_INPUT`, `401 UNAUTHORIZED`, `404 TASK_NOT_FOUND`, `409 INVALID_TASK_STATE`, `500 TASK_START_FAILED`, `500 TASK_STOP_FAILED`, and `500 INTERNAL_ERROR`. Settings routes add stable directory/settings codes including `DIRECTORY_INVALID`, `DIRECTORY_NOT_FOUND`, `DIRECTORY_NOT_WRITABLE`, `SETTINGS_READ_FAILED`, and `SETTINGS_SAVE_FAILED`. AI profile routes add `404 MODEL_PROFILE_NOT_FOUND`; `409 MODEL_PROFILE_DISABLED`, `CREDENTIAL_NOT_FOUND`, and `MODEL_PROFILE_CREDENTIAL_REQUIRES_RESET`; `400 MODEL_PROFILE_INVALID` and `MODEL_CREDENTIAL_INVALID`; `503 CREDENTIAL_UNAVAILABLE`; and safe `500` read/write/delete failures. A successful connection-test HTTP response can still carry a safe remote model error code. Result routes additionally use `RESULT_NOT_FOUND`, `RESULT_FILE_MISSING`, `RESULT_PARSE_ERROR`, `RESULT_EXPORT_FAILED`, and `RESULT_DISCOVERY_FAILED`; the ownership and path-safety contract is in [RESULT_CENTER.md](RESULT_CENTER.md).
 
-Settings persist only non-sensitive values in SQLite schema v7. Historical `storage_roots` remain available for indexed reads, but recursive deletion requires `trusted=1` after current absolute/canonical/non-root/writable directory validation. Manual proxy configuration rejects credentials. Diagnostics reports are built from an explicit allowlist and omit the API token, Cookie, proxy URL/password, session credentials, browser storage, and full sensitive URLs.
+Settings persist only non-sensitive values in SQLite schema v8. This includes model-profile metadata and the optional default profile ID, but never an API key, token, authorization header, password, or credential blob. Model API credentials are stored only as current-user generic credentials in Windows Credential Manager; SQLite keeps an internal product-owned reference such as `mediacrawler-desktop:model:<profile-id>`, never a secret. Historical `storage_roots` remain available for indexed reads, but recursive deletion requires `trusted=1` after current absolute/canonical/non-root/writable directory validation. Manual proxy configuration rejects credentials. Diagnostics reports are built from an explicit allowlist and omit the API token, Cookie, proxy URL/password, session credentials, browser storage, model secrets, and full sensitive URLs.
+
+## AI-5 model settings and local Agent
+
+All AI routes require the normal local Bearer session token. Profile requests accept only non-secret fields: `name`, the existing Model Adapter `provider`, `model`, optional `baseUrl`, `timeoutSeconds`, `enabled`, and optional `isDefault`. `baseUrl` is the full model POST endpoint, not an API root. Profile responses expose `credentialPresent` only; they never expose `credentialRef`, API keys, tokens, headers, or model response bodies.
+
+`PUT /api/ai/models/{id}/credential` accepts `{"credential":"..."}` and returns only `{"credentialPresent":true}`. The server generates and verifies the credential target from its own random profile ID, so clients cannot read, write, or delete arbitrary Windows credentials. A profile that has a credential cannot change provider or base URL until that credential is deleted, preventing it from being retargeted to an untrusted endpoint. Deleting a profile deletes its credential first (a missing credential is harmless) and only then removes its SQLite profile; if the database deletion fails, the remaining profile stays traceable with no credential and can be retried.
+
+`POST /api/ai/models/{id}/test` sends the fixed minimal text request `Reply with OK.` without tools. It always serializes `provider`, `model`, `success`, `latencyMs`, and `errorCode` (the latter two can be `null`)—never prompt text, headers, credentials, remote error bodies, or model output.
+
+`POST /api/ai/agent/run` accepts `prompt`, `modelProfileId`, optional `maxSteps` (1–20), and optional `timeoutSeconds` (`0 < value ≤ 600`). It resolves a profile into a transient `ModelConfig`, creates a fresh `ModelAdapter`, `ToolRegistry`, and in-memory `AgentRuntime` for that run, and returns only `text`, `status`, `steps`, `toolCallsCount`, `errorCode`, and `modelErrorCode`. It has no persistence, shell, direct filesystem, or direct SQLite capability; crawler work still routes through the existing TaskService/Scheduler path.
 
 ## Events and consistency
 

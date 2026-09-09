@@ -2,7 +2,7 @@
 
 当前版本：**1.0.0**。源码仓库：[tcnnllj/crawl-](https://github.com/tcnnllj/crawl-)。
 
-MediaCrawler Desktop 是本地优先的多平台数据采集桌面应用。当前已验证 Windows 安装版，以及小红书、哔哩哔哩、抖音、快手、微博、百度贴吧、知乎七平台真实 Search 闭环。Phase AI-1 已完成只出站的 Model Adapter，支持 OpenAI-compatible、Qwen、DeepSeek、Claude、Gemini 和 Custom Endpoint；Phase AI-2 已完成受控 Tool Registry。完整 AI Agent、自然语言规划、分析引擎和报告生成仍是后续阶段。
+MediaCrawler Desktop 是本地优先的多平台数据采集桌面应用。当前已验证 Windows 安装版，以及小红书、哔哩哔哩、抖音、快手、微博、百度贴吧、知乎七平台真实 Search 闭环。Phase AI-1～AI-5 已完成 Model Adapter、受控 Tool Registry、内存 Agent Runtime、受限分析/报告和本地 Model Settings / Agent API。模型 API Key 只存入当前用户的 Windows Credential Manager，不写入 SQLite 或明文文件。Desktop AI Workspace、Agent/Report 持久化和真实模型端到端验证仍是后续阶段。
 
 上游爬虫本体在 `../MediaCrawler-main/`，只包含已批准补丁。接手状态见 [HANDOFF.md](HANDOFF.md)，设计基线见 [SDD.md](SDD.md)，平台矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)，结果契约见 [docs/RESULT_CENTER.md](docs/RESULT_CENTER.md)，上游补丁见 [docs/UPSTREAM_PATCHES.md](docs/UPSTREAM_PATCHES.md)。
 
