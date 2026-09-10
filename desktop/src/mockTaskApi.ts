@@ -1,10 +1,11 @@
-import { ApiError, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
+import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type Subscriber = (event: TaskEvent) => void;
 
 const now = () => new Date().toISOString();
 const copy = (task: Task): Task => ({ ...task });
+const copyAiModel = (model: AiModelProfile): AiModelProfile => ({ ...model });
 
 function seedTasks(): Task[] {
   const createdAt = new Date(Date.now() - 3_600_000).toISOString();
@@ -65,9 +66,12 @@ export class MockTaskApiClient implements TaskApiClient {
   private readonly logs = new Map<string, TaskLog[]>();
   private readonly subscribers = new Map<string, Set<Subscriber>>();
   private readonly accounts = new Map<string, PlatformSession>();
+  private readonly aiModels = new Map<string, AiModelProfile>();
+  private readonly aiCredentialProfiles = new Set<string>();
   private readonly timers = new Map<string, number[]>();
   private settings = structuredClone(mockSettings);
   private sequence = 0;
+  private aiModelSequence = mockAiModels.length;
   private failNext = false;
 
   constructor(
@@ -77,6 +81,10 @@ export class MockTaskApiClient implements TaskApiClient {
   ) {
     for (const task of initialTasks) this.tasks.set(task.id, copy(task));
     for (const account of mockAccounts) this.accounts.set(account.platform, { ...account });
+    for (const model of mockAiModels) {
+      this.aiModels.set(model.id, copyAiModel(model));
+      if (model.credentialPresent) this.aiCredentialProfiles.add(model.id);
+    }
     this.logs.set("task_mock_failed", [
       { timestamp: createdAtFor(initialTasks, "task_mock_failed"), source: "STDOUT", message: "采集进程已启动" },
       { timestamp: now(), source: "STDERR", message: "Mock 采集进程异常退出" },
@@ -105,6 +113,103 @@ export class MockTaskApiClient implements TaskApiClient {
       advanced: { ...settings.advanced, backendPort: this.settings.advanced.backendPort },
     };
     return this.getSettings();
+  }
+
+  async listAiModels(): Promise<AiModelProfile[]> {
+    return [...this.aiModels.values()]
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .map((model) => this.aiModelResponse(model));
+  }
+
+  async getAiModel(id: string): Promise<AiModelProfile> {
+    return this.aiModelResponse(this.requireAiModel(id));
+  }
+
+  async createAiModel(input: AiModelProfileInput): Promise<AiModelProfile> {
+    const enabled = input.enabled ?? true;
+    this.validateAiModelInput(input, enabled);
+    const sequence = ++this.aiModelSequence;
+    const timestamp = aiModelTimestamp(sequence);
+    const model: AiModelProfile = {
+      id: sequence.toString(16).padStart(32, "0"),
+      name: input.name.trim(),
+      provider: input.provider,
+      model: input.model.trim(),
+      baseUrl: input.baseUrl ?? null,
+      timeoutSeconds: input.timeoutSeconds ?? 60,
+      enabled,
+      credentialPresent: false,
+      isDefault: false,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    this.aiModels.set(model.id, model);
+    if (input.isDefault) this.setAiDefault(model.id);
+    return this.aiModelResponse(model);
+  }
+
+  async updateAiModel(id: string, input: AiModelProfileInput): Promise<AiModelProfile> {
+    const current = this.requireAiModel(id);
+    const enabled = input.enabled ?? true;
+    this.validateAiModelInput(input, enabled);
+    const baseUrl = input.baseUrl ?? null;
+    if (this.aiCredentialProfiles.has(id) && (current.provider !== input.provider || current.baseUrl !== baseUrl)) {
+      throw new ApiError("MODEL_PROFILE_CREDENTIAL_REQUIRES_RESET", "Delete and set a new credential after changing provider or endpoint.", 409);
+    }
+    const wasDefault = current.isDefault;
+    const updated: AiModelProfile = {
+      ...current,
+      name: input.name.trim(),
+      provider: input.provider,
+      model: input.model.trim(),
+      baseUrl,
+      timeoutSeconds: input.timeoutSeconds ?? 60,
+      enabled,
+      updatedAt: aiModelTimestamp(++this.aiModelSequence),
+    };
+    this.aiModels.set(id, updated);
+    if (input.isDefault === true) this.setAiDefault(id);
+    else if (wasDefault && (input.isDefault === false || !enabled)) this.setAiDefault(null);
+    return this.aiModelResponse(this.requireAiModel(id));
+  }
+
+  async deleteAiModel(id: string): Promise<void> {
+    const model = this.requireAiModel(id);
+    this.aiCredentialProfiles.delete(id);
+    this.aiModels.delete(id);
+    if (model.isDefault) this.setAiDefault(null);
+  }
+
+  async setAiModelCredential(id: string, credential: string): Promise<AiModelCredentialStatus> {
+    this.requireAiModel(id);
+    if (!credential.trim()) throw new ApiError("MODEL_CREDENTIAL_INVALID", "Model credential is invalid.", 400);
+    // Only presence is modeled; the credential argument is never retained.
+    this.aiCredentialProfiles.add(id);
+    return { credentialPresent: true };
+  }
+
+  async deleteAiModelCredential(id: string): Promise<AiModelCredentialStatus> {
+    this.requireAiModel(id);
+    this.aiCredentialProfiles.delete(id);
+    return { credentialPresent: false };
+  }
+
+  async testAiModel(id: string): Promise<AiModelConnectionResult> {
+    const model = this.requireReadyAiModel(id);
+    return { provider: model.provider, model: model.model, success: true, latencyMs: 12, errorCode: null };
+  }
+
+  async runAiAgent(request: AgentRunRequest): Promise<AgentRunResponse> {
+    this.requireReadyAiModel(request.modelProfileId);
+    if (!request.prompt.trim()) throw new ApiError("AGENT_REQUEST_INVALID", "Agent request or runtime limit is invalid.", 400);
+    return {
+      text: "Mock agent completed.",
+      status: "completed",
+      steps: 1,
+      toolCallsCount: 0,
+      errorCode: null,
+      modelErrorCode: null,
+    };
   }
 
   async clearData(): Promise<DataClearSummary> {
@@ -308,6 +413,35 @@ export class MockTaskApiClient implements TaskApiClient {
     return { ...updated };
   }
 
+  private requireAiModel(id: string): AiModelProfile {
+    const model = this.aiModels.get(id);
+    if (!model) throw new ApiError("MODEL_PROFILE_NOT_FOUND", "Model profile was not found.", 404);
+    return model;
+  }
+
+  private requireReadyAiModel(id: string): AiModelProfile {
+    const model = this.requireAiModel(id);
+    if (!model.enabled) throw new ApiError("MODEL_PROFILE_DISABLED", "Model profile is disabled.", 409);
+    if (model.provider !== "custom" && !this.aiCredentialProfiles.has(id)) {
+      throw new ApiError("CREDENTIAL_NOT_FOUND", "Model credential is not configured.", 409);
+    }
+    return model;
+  }
+
+  private validateAiModelInput(input: AiModelProfileInput, enabled: boolean): void {
+    if (!input.name.trim() || !input.model.trim() || (input.provider === "custom" && !input.baseUrl?.trim()) || (input.isDefault && !enabled)) {
+      throw new ApiError("MODEL_PROFILE_INVALID", "Model profile is invalid.", 400);
+    }
+  }
+
+  private aiModelResponse(model: AiModelProfile): AiModelProfile {
+    return { ...copyAiModel(model), credentialPresent: this.aiCredentialProfiles.has(model.id) };
+  }
+
+  private setAiDefault(id: string | null): void {
+    for (const model of this.aiModels.values()) model.isDefault = model.id === id;
+  }
+
   private resultSeed(): TaskResult[] {
     const task = this.tasks.get("task_mock_completed");
     if (!task) return [];
@@ -424,6 +558,26 @@ const mockAccounts: PlatformSession[] = mockPlatforms.map((platform, index) => (
   errorMessage: null,
   supportsLogout: true,
 }));
+
+const mockAiModels: AiModelProfile[] = [
+  {
+    id: "00000000000000000000000000000001",
+    name: "Mock OpenAI",
+    provider: "openai",
+    model: "gpt-4o-mini",
+    baseUrl: null,
+    timeoutSeconds: 60,
+    enabled: true,
+    credentialPresent: true,
+    isDefault: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  },
+];
+
+function aiModelTimestamp(sequence: number): string {
+  return new Date(Date.UTC(2026, 0, 1, 0, 0, sequence)).toISOString();
+}
 
 const mockSettings: AppSettings = {
   general: { language: "zh-CN", theme: "light", startBehavior: "dashboard" },

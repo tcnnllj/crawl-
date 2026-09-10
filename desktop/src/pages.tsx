@@ -23,10 +23,11 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, StatusTag, TaskTable } from "./components";
-import type { AccountStatus, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
+import type { AccountStatus, AgentRunResponse, AiModelConnectionResult, AiModelProfile, AiModelProfileInput, AiModelProvider, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
+import { ApiError } from "./task";
 import { useTaskApi } from "./taskApi";
 
 export function DashboardPage() {
@@ -451,6 +452,7 @@ export function AccountsPage() {
 export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (settings: AppSettings) => void }) {
   const api = useTaskApi();
   const { message, modal } = AntApp.useApp();
+  const [search, setSearch] = useSearchParams();
   const [form] = Form.useForm<SettingsUpdate>();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
@@ -458,6 +460,7 @@ export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (setting
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState(() => settingsTab(search.get("tab")));
   const proxyMode = Form.useWatch(["proxy", "mode"], form);
 
   const refreshDiagnostics = async () => {
@@ -482,6 +485,17 @@ export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (setting
     );
     return () => { active = false; };
   }, [api, form]);
+
+  useEffect(() => {
+    setActiveTab(settingsTab(search.get("tab")));
+  }, [search]);
+
+  const selectTab = (nextTab: string) => {
+    setActiveTab(nextTab);
+    const nextSearch = new URLSearchParams(search);
+    nextSearch.set("tab", nextTab);
+    setSearch(nextSearch, { replace: true });
+  };
 
   const save = async (values: SettingsUpdate) => {
     setSaving(true);
@@ -526,10 +540,10 @@ export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (setting
 
   if (loading) return <LoadingBlock />;
   if (error || !settings || !diagnostics) return <ErrorBlock message={error ?? "设置不可用"} />;
-  return <Page title="设置与诊断" subtitle="本地配置、运行环境检查与脱敏报告" actions={<Button type="primary" loading={saving} onClick={() => form.submit()}>保存设置</Button>}>
-    <Form<SettingsUpdate> form={form} layout="vertical" onFinish={save}>
+  return <Page title="设置与诊断" subtitle="本地配置、运行环境检查与脱敏报告" actions={activeTab === "ai" ? undefined : <Button type="primary" loading={saving} onClick={() => form.submit()}>保存设置</Button>}>
+    <Form<SettingsUpdate> form={form} layout="vertical" onFinish={save} component={false}>
       <Card>
-        <Tabs tabPlacement="start" items={[
+        <Tabs activeKey={activeTab} onChange={selectTab} tabPlacement="start" items={[
           { key: "general", label: "通用", forceRender: true, children: <div className="settings-pane">
             <Form.Item name={["general", "language"]} label="语言"><Select disabled options={[{ value: "zh-CN", label: "简体中文" }]} /></Form.Item>
             <Form.Item name={["general", "theme"]} label="主题"><Select options={[{ value: "light", label: "浅色" }, { value: "dark", label: "深色" }, { value: "system", label: "跟随系统" }]} /></Form.Item>
@@ -563,6 +577,7 @@ export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (setting
             <Form.Item name={["advanced", "debugLogLevel"]} label="日志级别"><Select options={["error", "warning", "info", "debug"].map((value) => ({ value, label: value.toUpperCase() }))} /></Form.Item>
             <Descriptions bordered size="small" column={1} items={[{ key: "port", label: "后端端口（只读）", children: <Typography.Text code>{settings.advanced.backendPort}</Typography.Text> }]} />
           </div> },
+          { key: "ai", label: "AI / 模型设置", children: <AiModelSettings /> },
           { key: "doctor", label: "环境检查", children: <div className="settings-pane">
             <Space className="status-alert"><Button onClick={() => void refreshDiagnostics()}>重新检查</Button><Button type="primary" onClick={() => void createReport()}>生成脱敏报告</Button></Space>
             <Descriptions bordered size="small" column={1} items={diagnostics.checks.map((check) => ({
@@ -576,6 +591,486 @@ export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (setting
       </Card>
     </Form>
   </Page>;
+}
+
+function settingsTab(value: string | null): string {
+  return ["general", "browser", "data", "proxy", "advanced", "ai", "doctor"].includes(value ?? "") ? value! : "general";
+}
+
+type ModelTestState = {
+  status: "testing" | "success" | "failure";
+  result?: AiModelConnectionResult;
+  error?: string;
+};
+
+const aiProviderOptions: { value: AiModelProvider; label: string; example: string }[] = [
+  { value: "openai", label: "OpenAI", example: "例如：gpt-4.1-mini" },
+  { value: "qwen", label: "通义千问", example: "例如：qwen-plus" },
+  { value: "deepseek", label: "DeepSeek", example: "例如：deepseek-chat" },
+  { value: "claude", label: "Claude", example: "例如：claude-sonnet-4-5" },
+  { value: "gemini", label: "Gemini", example: "例如：gemini-2.5-flash" },
+  { value: "custom", label: "自定义 OpenAI 兼容 Endpoint", example: "输入服务端支持的模型名称" },
+];
+
+export function AiModelSettings() {
+  const api = useTaskApi();
+  const { message, modal } = AntApp.useApp();
+  const [form] = Form.useForm<AiModelProfileInput>();
+  const [profiles, setProfiles] = useState<AiModelProfile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editing, setEditing] = useState<AiModelProfile | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [credential, setCredential] = useState("");
+  const [credentialSaving, setCredentialSaving] = useState(false);
+  const [actionId, setActionId] = useState<string | null>(null);
+  const [testStates, setTestStates] = useState<Record<string, ModelTestState>>({});
+  const testingProfileIds = useRef(new Set<string>());
+  const provider = Form.useWatch("provider", form) as AiModelProvider | undefined;
+  const enabled = Form.useWatch("enabled", form) ?? true;
+  const profileHasCredential = Boolean(editing?.credentialPresent);
+
+  const refreshProfiles = useCallback(async () => {
+    const nextProfiles = await api.listAiModels();
+    setProfiles(nextProfiles);
+    setLoadError(null);
+  }, [api]);
+
+  useEffect(() => {
+    let active = true;
+    api.listAiModels().then(
+      (nextProfiles) => {
+        if (!active) return;
+        setProfiles(nextProfiles);
+        setLoadError(null);
+        setLoading(false);
+      },
+      (reason: unknown) => {
+        if (!active) return;
+        setLoadError(safeAiError(reason));
+        setLoading(false);
+      },
+    );
+    return () => { active = false; };
+  }, [api]);
+
+  const closeEditor = () => {
+    setEditorOpen(false);
+    setEditing(null);
+    setCredential("");
+    form.resetFields();
+  };
+
+  const openEditor = (profile?: AiModelProfile) => {
+    setEditing(profile ?? null);
+    setCredential("");
+    form.setFieldsValue(profile ? profileInput(profile) : {
+      name: "",
+      provider: "openai",
+      model: "",
+      baseUrl: null,
+      timeoutSeconds: 60,
+      enabled: true,
+      isDefault: false,
+    });
+    setEditorOpen(true);
+  };
+
+  const saveProfile = async (values: AiModelProfileInput) => {
+    setSaving(true);
+    try {
+      const input = normalizeProfileInput(values);
+      if (editing) {
+        await api.updateAiModel(editing.id, input);
+        message.success("模型配置已保存");
+      } else {
+        await api.createAiModel(input);
+        message.success("模型配置已创建，请继续设置 API Key");
+      }
+      closeEditor();
+      await refreshProfiles();
+    } catch (reason) {
+      message.error(safeAiError(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveCredential = async () => {
+    if (!editing) return;
+    if (!credential.trim()) {
+      message.error("请输入 API Key");
+      return;
+    }
+    setCredentialSaving(true);
+    try {
+      await api.setAiModelCredential(editing.id, credential);
+      setCredential("");
+      setEditing({ ...editing, credentialPresent: true });
+      message.success("API Key 已安全保存");
+      await refreshProfiles();
+    } catch (reason) {
+      message.error(safeAiError(reason));
+    } finally {
+      setCredentialSaving(false);
+    }
+  };
+
+  const deleteCredential = (profile: AiModelProfile) => modal.confirm({
+    title: "删除已保存的 API Key？",
+    content: "删除后该模型无法运行，直到重新设置 API Key。",
+    okText: "删除密钥",
+    cancelText: "取消",
+    okButtonProps: { danger: true },
+    onOk: async () => {
+      setActionId(`${profile.id}:credential`);
+      try {
+        await api.deleteAiModelCredential(profile.id);
+        setCredential("");
+        setEditing((current) => current?.id === profile.id ? { ...current, credentialPresent: false } : current);
+        message.success("API Key 已删除");
+        await refreshProfiles();
+      } catch (reason) {
+        message.error(safeAiError(reason));
+        throw reason;
+      } finally {
+        setActionId(null);
+      }
+    },
+  });
+
+  const deleteProfile = (profile: AiModelProfile) => modal.confirm({
+    title: `删除模型配置“${profile.name}”？`,
+    content: "将同时删除该配置及其已保存的 API Key，此操作不可恢复。",
+    okText: "删除配置",
+    cancelText: "取消",
+    okButtonProps: { danger: true },
+    onOk: async () => {
+      setActionId(`${profile.id}:delete`);
+      try {
+        await api.deleteAiModel(profile.id);
+        message.success("模型配置已删除");
+        await refreshProfiles();
+      } catch (reason) {
+        message.error(safeAiError(reason));
+        throw reason;
+      } finally {
+        setActionId(null);
+      }
+    },
+  });
+
+  const setDefault = async (profile: AiModelProfile) => {
+    setActionId(`${profile.id}:default`);
+    try {
+      await api.updateAiModel(profile.id, profileInput(profile, { isDefault: true }));
+      message.success("已设为默认模型");
+      await refreshProfiles();
+    } catch (reason) {
+      message.error(safeAiError(reason));
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const testConnection = async (profile: AiModelProfile) => {
+    if (testingProfileIds.current.has(profile.id) || testStates[profile.id]?.status === "testing") return;
+    testingProfileIds.current.add(profile.id);
+    setTestStates((items) => ({ ...items, [profile.id]: { status: "testing" } }));
+    try {
+      const result = await api.testAiModel(profile.id);
+      setTestStates((items) => ({
+        ...items,
+        [profile.id]: result.success
+          ? { status: "success", result }
+          : { status: "failure", result, error: safeAiErrorCode(result.errorCode) },
+      }));
+    } catch (reason) {
+      setTestStates((items) => ({ ...items, [profile.id]: { status: "failure", error: safeAiError(reason) } }));
+    } finally {
+      testingProfileIds.current.delete(profile.id);
+    }
+  };
+
+  if (loading) return <LoadingBlock />;
+  return <div className="settings-pane ai-model-settings">
+    <Space className="status-alert" wrap>
+      <Typography.Text type="secondary">模型配置只保存非敏感信息；API Key 仅保存到当前 Windows 用户的安全凭据存储。</Typography.Text>
+      <Button type="primary" onClick={() => openEditor()}>新建模型</Button>
+      <Button onClick={() => void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)))}>刷新</Button>
+    </Space>
+    {loadError && <Alert className="status-alert" type="error" showIcon title="模型配置加载失败" description={loadError} />}
+    {!profiles.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无模型配置"><Button type="primary" onClick={() => openEditor()}>新建模型</Button></Empty> : <Row gutter={[16, 16]}>
+      {profiles.map((profile) => {
+        const test = testStates[profile.id];
+        const testing = test?.status === "testing";
+        return <Col xs={24} xl={12} key={profile.id}><Card size="small" title={profile.name} extra={<Space>{profile.isDefault && <Tag color="blue">默认</Tag>}<Tag color={profile.enabled ? "success" : "default"}>{profile.enabled ? "已启用" : "已停用"}</Tag></Space>}>
+          <Descriptions size="small" column={1} items={[
+            { key: "provider", label: "提供商", children: aiProviderLabel(profile.provider) },
+            { key: "model", label: "模型", children: profile.model },
+            { key: "endpoint", label: "Endpoint", children: profile.baseUrl ?? "使用提供商默认 Endpoint" },
+            { key: "credential", label: "API Key", children: <Tag color={profile.credentialPresent ? "success" : "warning"}>{profile.credentialPresent ? "已配置" : "未配置"}</Tag> },
+            { key: "timeout", label: "超时", children: `${profile.timeoutSeconds} 秒` },
+          ]} />
+          <Space wrap className="ai-model-actions">
+            <Button onClick={() => openEditor(profile)}>编辑 / 密钥</Button>
+            {!profile.isDefault && <Button disabled={!profile.enabled} loading={actionId === `${profile.id}:default`} onClick={() => void setDefault(profile)}>设为默认</Button>}
+            <Button loading={testing} onClick={() => void testConnection(profile)}>测试连接</Button>
+            <Button danger loading={actionId === `${profile.id}:delete`} onClick={() => deleteProfile(profile)}>删除</Button>
+          </Space>
+          <ModelTestResult state={test} />
+        </Card></Col>;
+      })}
+    </Row>}
+    <Drawer title={editing ? `编辑模型：${editing.name}` : "新建模型"} open={editorOpen} onClose={closeEditor} footer={null} destroyOnHidden size="large">
+      <Form<AiModelProfileInput> form={form} layout="vertical" onFinish={saveProfile}>
+        <Form.Item name="name" label="配置名称" rules={[{ required: true, whitespace: true, message: "请输入配置名称" }]}><Input maxLength={128} /></Form.Item>
+        {profileHasCredential && <Alert className="status-alert" type="info" showIcon title="提供商和 Endpoint 已锁定" description="请先删除已保存的 API Key，再修改提供商或 Endpoint。" />}
+        <Row gutter={16}>
+          <Col span={12}><Form.Item name="provider" label="提供商" rules={[{ required: true, message: "请选择提供商" }]}><Select disabled={profileHasCredential} options={aiProviderOptions.map(({ value, label }) => ({ value, label }))} /></Form.Item></Col>
+          <Col span={12}><Form.Item name="model" label="模型名称" rules={[{ required: true, whitespace: true, message: "请输入模型名称" }]}><Input maxLength={256} placeholder={aiProviderOptions.find((item) => item.value === provider)?.example} /></Form.Item></Col>
+        </Row>
+        <Form.Item name="baseUrl" label="Endpoint（可选）" rules={[{ validator: (_, value) => {
+          const error = endpointError(value, provider === "custom");
+          return error ? Promise.reject(new Error(error)) : Promise.resolve();
+        } }]} extra={provider === "custom" ? "自定义提供商必须填写 HTTP(S) Endpoint，且不能包含账号、密码或查询参数。" : "留空时使用提供商默认 Endpoint。"}><Input disabled={profileHasCredential} maxLength={2048} placeholder={provider === "custom" ? "https://api.example.com/v1/chat/completions" : "可留空"} /></Form.Item>
+        <Row gutter={16}>
+          <Col span={12}><Form.Item name="timeoutSeconds" label="超时（秒）" rules={[{ required: true, message: "请输入超时时间" }]}><InputNumber min={1} max={600} style={{ width: "100%" }} /></Form.Item></Col>
+          <Col span={6}><Form.Item name="enabled" label="启用" valuePropName="checked"><Switch onChange={(checked) => { if (!checked) form.setFieldValue("isDefault", false); }} /></Form.Item></Col>
+          <Col span={6}><Form.Item name="isDefault" label="默认模型" valuePropName="checked"><Switch disabled={!enabled} /></Form.Item></Col>
+        </Row>
+        {editing && <Card size="small" className="ai-credential-card" title="API Key" extra={<Tag color={editing.credentialPresent ? "success" : "warning"}>{editing.credentialPresent ? "已配置" : "未配置"}</Tag>}>
+          <Typography.Paragraph type="secondary">不会显示或读取已保存的 API Key。输入的新 Key 仅保留在当前表单内存中，保存后立即清空。</Typography.Paragraph>
+          <Input.Password aria-label="API Key" value={credential} onChange={(event) => setCredential(event.target.value)} autoComplete="new-password" placeholder={editing.credentialPresent ? "输入新 API Key 以替换" : "输入 API Key"} />
+          <Space className="ai-credential-actions">
+            <Button type="primary" loading={credentialSaving} onClick={() => void saveCredential()}>{editing.credentialPresent ? "更新密钥" : "保存密钥"}</Button>
+            {editing.credentialPresent && <Button danger loading={actionId === `${editing.id}:credential`} onClick={() => deleteCredential(editing)}>删除密钥</Button>}
+          </Space>
+        </Card>}
+        <Space className="ai-editor-actions"><Button onClick={closeEditor}>取消</Button><Button type="primary" htmlType="submit" loading={saving}>保存模型</Button></Space>
+      </Form>
+    </Drawer>
+  </div>;
+}
+
+function ModelTestResult({ state }: { state?: ModelTestState }) {
+  if (!state) return <Typography.Text type="secondary" className="ai-test-result">连接状态：未测试</Typography.Text>;
+  if (state.status === "testing") return <Typography.Text type="secondary" className="ai-test-result">连接状态：正在测试…</Typography.Text>;
+  if (state.status === "success") return <Alert className="ai-test-result" type="success" showIcon title="连接成功" description={`${aiProviderLabel(state.result?.provider)} · ${state.result?.model}${state.result?.latencyMs === undefined || state.result.latencyMs === null ? "" : ` · ${state.result.latencyMs} ms`}`} />;
+  return <Alert className="ai-test-result" type="error" showIcon title="连接失败" description={state.error ?? "模型连接未成功，请检查配置后重试。"} />;
+}
+
+type AgentRunState =
+  | { status: "idle" }
+  | { status: "running" }
+  | { status: "completed"; response: AgentRunResponse }
+  | { status: "failed"; response?: AgentRunResponse; error: string };
+
+export function AiWorkspacePage() {
+  const api = useTaskApi();
+  const navigate = useNavigate();
+  const [profiles, setProfiles] = useState<AiModelProfile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [modelProfileId, setModelProfileId] = useState<string>();
+  const [prompt, setPrompt] = useState("");
+  const [promptError, setPromptError] = useState<string | null>(null);
+  const [runState, setRunState] = useState<AgentRunState>({ status: "idle" });
+  const running = useRef(false);
+
+  const refreshProfiles = useCallback(async () => {
+    const nextProfiles = await api.listAiModels();
+    const available = availableAiProfiles(nextProfiles);
+    setProfiles(nextProfiles);
+    setModelProfileId((current) => current && available.some((profile) => profile.id === current)
+      ? current
+      : available.find((profile) => profile.isDefault)?.id ?? available[0]?.id);
+    setLoadError(null);
+  }, [api]);
+
+  useEffect(() => {
+    let active = true;
+    api.listAiModels().then(
+      (nextProfiles) => {
+        if (!active) return;
+        const available = availableAiProfiles(nextProfiles);
+        setProfiles(nextProfiles);
+        setModelProfileId(available.find((profile) => profile.isDefault)?.id ?? available[0]?.id);
+        setLoadError(null);
+        setLoading(false);
+      },
+      (reason: unknown) => {
+        if (!active) return;
+        setLoadError(safeAiError(reason));
+        setLoading(false);
+      },
+    );
+    return () => { active = false; };
+  }, [api]);
+
+  const runAgent = async () => {
+    if (running.current || runState.status === "running") return;
+    const cleanPrompt = prompt.trim();
+    if (!cleanPrompt) {
+      setPromptError("请输入研究需求");
+      return;
+    }
+    if (!modelProfileId) {
+      setRunState({ status: "failed", error: "请先选择已配置 API Key 且已启用的模型。" });
+      return;
+    }
+    setPromptError(null);
+    running.current = true;
+    setRunState({ status: "running" });
+    try {
+      const response = await api.runAiAgent({ prompt: cleanPrompt, modelProfileId });
+      if (response.status === "completed" && !response.errorCode && !response.modelErrorCode) {
+        setRunState({ status: "completed", response });
+      } else {
+        setRunState({ status: "failed", response, error: safeAiErrorCode(response.modelErrorCode ?? response.errorCode) });
+      }
+    } catch (reason) {
+      setRunState({ status: "failed", error: safeAiError(reason) });
+    } finally {
+      running.current = false;
+    }
+  };
+
+  const available = availableAiProfiles(profiles);
+  if (loading) return <LoadingBlock />;
+  return <Page title="AI 工作区" subtitle="选择已配置模型，输入自然语言研究需求并查看本次执行结果">
+    {loadError && <Alert className="status-alert" type="error" showIcon title="AI 模型加载失败" description={loadError} action={<Button size="small" onClick={() => void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)))}>重试</Button>} />}
+    <Card>
+      {!available.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请先配置 AI 模型">
+        <Button type="primary" onClick={() => navigate("/settings?tab=ai")}>前往模型设置</Button>
+      </Empty> : <>
+        <Form layout="vertical" onFinish={() => void runAgent()}>
+          <Form.Item label="运行模型">
+            <Select value={modelProfileId} onChange={setModelProfileId} disabled={runState.status === "running"} options={available.map((profile) => ({ value: profile.id, label: `${profile.name}${profile.isDefault ? "（默认）" : ""} · ${profile.model}` }))} />
+          </Form.Item>
+          <Form.Item label="研究需求" required validateStatus={promptError ? "error" : undefined} help={promptError}>
+            <Input.TextArea aria-label="研究需求" value={prompt} onChange={(event) => { setPrompt(event.target.value); if (promptError) setPromptError(null); }} rows={7} maxLength={1_000_000} placeholder="例如：分析新能源汽车最近的用户讨论趋势，并生成总结。" />
+          </Form.Item>
+          <Button type="primary" htmlType="submit" loading={runState.status === "running"} disabled={runState.status === "running"}>运行 AI</Button>
+        </Form>
+        {runState.status === "idle" && <Typography.Text type="secondary" className="ai-run-idle">执行状态：等待运行</Typography.Text>}
+      </>}
+    </Card>
+    {runState.status === "running" && <Alert className="section-card" type="info" showIcon title="AI 正在处理…" description="当前 Agent API 为同步调用；完成后将在此显示最终结果。" />}
+    {runState.status === "failed" && <Alert className="section-card" type="error" showIcon title="AI 执行失败" description={runState.error} action={<Button size="small" onClick={() => void runAgent()}>再次运行</Button>} />}
+    {runState.status === "completed" && <Card className="section-card" title="AI 执行结果" extra={<Tag color="success">已完成</Tag>}>
+      <Descriptions size="small" column={2} items={[
+        { key: "status", label: "状态", children: "已完成" },
+        { key: "steps", label: "执行步骤", children: runState.response.steps },
+        { key: "tools", label: "工具调用", children: runState.response.toolCallsCount },
+      ]} />
+      <Typography.Title level={5}>最终回答 / 报告</Typography.Title>
+      <pre className="ai-result" aria-label="AI 执行结果">{runState.response.text}</pre>
+    </Card>}
+  </Page>;
+}
+
+function availableAiProfiles(profiles: AiModelProfile[]) {
+  return profiles.filter((profile) => profile.enabled && profile.credentialPresent);
+}
+
+function profileInput(profile: AiModelProfile, changes: Partial<AiModelProfileInput> = {}): AiModelProfileInput {
+  return {
+    name: profile.name,
+    provider: profile.provider,
+    model: profile.model,
+    baseUrl: profile.baseUrl,
+    timeoutSeconds: profile.timeoutSeconds,
+    enabled: profile.enabled,
+    isDefault: profile.isDefault,
+    ...changes,
+  };
+}
+
+function normalizeProfileInput(value: AiModelProfileInput): AiModelProfileInput {
+  return {
+    ...value,
+    name: value.name.trim(),
+    model: value.model.trim(),
+    baseUrl: value.baseUrl?.trim() || null,
+    timeoutSeconds: value.timeoutSeconds ?? 60,
+    enabled: value.enabled ?? true,
+    isDefault: value.enabled === false ? false : value.isDefault ?? false,
+  };
+}
+
+function endpointError(value: string | null | undefined, required: boolean): string | null {
+  const endpoint = value?.trim();
+  if (!endpoint) return required ? "自定义 Endpoint 不能为空" : null;
+  try {
+    const url = new URL(endpoint);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) {
+      return "Endpoint 仅支持不含账号、密码或查询参数的 HTTP(S) 地址";
+    }
+  } catch {
+    return "请输入有效的 HTTP(S) Endpoint";
+  }
+  return null;
+}
+
+function aiProviderLabel(provider: AiModelProvider | undefined): string {
+  return aiProviderOptions.find((item) => item.value === provider)?.label ?? "模型服务";
+}
+
+function safeAiError(reason: unknown): string {
+  return reason instanceof ApiError ? safeAiErrorCode(reason.code) : "操作未完成，请检查本地服务和模型配置后重试。";
+}
+
+function safeAiErrorCode(code: string | null | undefined): string {
+  const messages: Record<string, string> = {
+    BACKEND_UNAVAILABLE: "无法连接本地服务，请确认应用后端正在运行。",
+    BACKEND_TIMEOUT: "本地服务响应超时，请稍后重试。",
+    MODEL_PROFILE_NOT_FOUND: "模型配置不存在，请刷新后重新选择。",
+    MODEL_PROFILE_DISABLED: "该模型配置已停用，请在模型设置中启用后重试。",
+    MODEL_PROFILE_INVALID: "模型配置无效，请检查提供商、模型名称和 Endpoint。",
+    MODEL_PROFILE_CREDENTIAL_REQUIRES_RESET: "请先删除已保存的 API Key，再修改提供商或 Endpoint。",
+    MODEL_PROFILE_READ_FAILED: "模型配置读取失败，请稍后重试。",
+    MODEL_PROFILE_SAVE_FAILED: "模型配置保存失败，请稍后重试。",
+    MODEL_PROFILE_DELETE_FAILED: "模型配置删除失败，请稍后重试。",
+    MODEL_CREDENTIAL_INVALID: "API Key 格式无效，请检查后重新输入。",
+    CREDENTIAL_NOT_FOUND: "该模型尚未配置 API Key。",
+    CREDENTIAL_READ_FAILED: "无法读取安全凭据状态，请稍后重试。",
+    CREDENTIAL_WRITE_FAILED: "API Key 保存失败，请稍后重试。",
+    CREDENTIAL_DELETE_FAILED: "API Key 删除失败，请稍后重试。",
+    CREDENTIAL_UNAVAILABLE: "Windows 安全凭据存储当前不可用。",
+    MODEL_AUTH_FAILED: "模型认证失败，请更新 API Key 后重试。",
+    MODEL_RATE_LIMITED: "模型服务限流，请稍后再试。",
+    MODEL_NETWORK_ERROR: "无法连接模型服务，请检查网络和 Endpoint。",
+    MODEL_TIMEOUT: "模型响应超时，请稍后重试或调整超时设置。",
+    MODEL_REQUEST_REJECTED: "模型服务拒绝了请求，请检查模型配置。",
+    MODEL_INVALID_CONFIG: "模型配置无效，请检查后重试。",
+    MODEL_REQUEST_INVALID: "模型请求无效，请调整需求或模型配置后重试。",
+    MODEL_RESPONSE_INVALID: "模型返回无效结果，请稍后重试。",
+    MODEL_SERVICE_ERROR: "模型服务暂时不可用，请稍后重试。",
+    AGENT_TIMEOUT: "AI 执行超时，请缩小需求范围后重试。",
+    AGENT_STEP_LIMIT: "AI 执行步骤达到上限，请缩小或拆分需求后重试。",
+    AGENT_CONTEXT_LIMIT: "AI 请求上下文过大，请缩小需求范围后重试。",
+    AGENT_TOOL_CALL_LIMIT: "单个执行步骤的工具调用过多，请缩小需求范围后重试。",
+    AGENT_MODEL_ERROR: "模型调用失败，请检查模型配置后重试。",
+    AGENT_REQUEST_INVALID: "研究需求或运行参数无效，请调整后重试。",
+    AGENT_ERROR: "AI 执行未完成，请稍后重试。",
+    TOOL_NOT_FOUND: "所需工具当前不可用，请稍后重试。",
+    TOOL_INVALID_ARGUMENTS: "AI 工具请求无效，请调整需求后重试。",
+    TOOL_UNAVAILABLE: "AI 工具当前不可用，请稍后重试。",
+    TOOL_EXECUTION_FAILED: "数据查询、分析或报告生成失败，请稍后重试。",
+    TOOL_FORBIDDEN: "当前请求不允许使用该工具。",
+    TOOL_BUSY: "AI 工具正忙，请稍后重试。",
+    ANALYSIS_INVALID_INPUT: "分析请求无效，请调整需求后重试。",
+    ANALYSIS_DATA_TOO_LARGE: "待分析数据过多，请缩小需求范围后重试。",
+    ANALYSIS_MODEL_ERROR: "分析生成失败，请稍后重试。",
+    ANALYSIS_RESPONSE_INVALID: "分析结果无效，请稍后重试。",
+    REPORT_INVALID_INPUT: "报告请求无效，请调整需求后重试。",
+    REPORT_MODEL_ERROR: "报告生成失败，请稍后重试。",
+    REPORT_RESPONSE_INVALID: "报告内容无效，请稍后重试。",
+    REPORT_SOURCE_INVALID: "报告引用数据无效，请稍后重试。",
+  };
+  return code ? messages[code] ?? "操作未完成，请检查配置后重试。" : "操作未完成，请检查配置后重试。";
 }
 
 function ResultSummary({ result, onOpen }: { result: TaskResult; onOpen: () => void }) {

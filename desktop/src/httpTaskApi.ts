@@ -1,4 +1,4 @@
-import { ApiError, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
+import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type SocketLike = {
@@ -17,6 +17,7 @@ export interface HttpTaskApiConfig {
 }
 
 const eventTypes = new Set<TaskEventType>(["TASK_SNAPSHOT", "STATUS_CHANGED", "LOG", "COMPLETED", "FAILED"]);
+const aiRequestTimeoutMs = 615_000;
 
 export class HttpTaskApiClient implements TaskApiClient {
   private readonly baseUrl: string;
@@ -50,6 +51,46 @@ export class HttpTaskApiClient implements TaskApiClient {
 
   updateSettings(settings: SettingsUpdate): Promise<AppSettings> {
     return this.request("/api/settings", { method: "PUT", body: JSON.stringify(settings) });
+  }
+
+  listAiModels(): Promise<AiModelProfile[]> {
+    return this.request("/api/ai/models");
+  }
+
+  getAiModel(id: string): Promise<AiModelProfile> {
+    return this.request(`/api/ai/models/${encodeURIComponent(id)}`);
+  }
+
+  createAiModel(input: AiModelProfileInput): Promise<AiModelProfile> {
+    return this.request("/api/ai/models", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  updateAiModel(id: string, input: AiModelProfileInput): Promise<AiModelProfile> {
+    return this.request(`/api/ai/models/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) });
+  }
+
+  deleteAiModel(id: string): Promise<void> {
+    return this.request(`/api/ai/models/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  setAiModelCredential(id: string, credential: string): Promise<AiModelCredentialStatus> {
+    return this.request(`/api/ai/models/${encodeURIComponent(id)}/credential`, {
+      method: "PUT",
+      body: JSON.stringify({ credential }),
+    });
+  }
+
+  deleteAiModelCredential(id: string): Promise<AiModelCredentialStatus> {
+    return this.request(`/api/ai/models/${encodeURIComponent(id)}/credential`, { method: "DELETE" });
+  }
+
+  testAiModel(id: string): Promise<AiModelConnectionResult> {
+    return this.request(`/api/ai/models/${encodeURIComponent(id)}/test`, { method: "POST" }, true, aiRequestTimeoutMs);
+  }
+
+  runAiAgent(request: AgentRunRequest): Promise<AgentRunResponse> {
+    const timeout = Math.min((request.timeoutSeconds ?? 300) * 1_000 + 15_000, aiRequestTimeoutMs);
+    return this.request("/api/ai/agent/run", { method: "POST", body: JSON.stringify(request) }, true, timeout);
   }
 
   clearData(): Promise<DataClearSummary> {
@@ -175,9 +216,9 @@ export class HttpTaskApiClient implements TaskApiClient {
     return this.request(`/api/accounts/${encodeURIComponent(platform)}/${action}`, { method: "POST" });
   }
 
-  private async request<T>(path: string, init: RequestInit = {}, authenticated = true): Promise<T> {
+  private async request<T>(path: string, init: RequestInit = {}, authenticated = true, timeoutMs = this.timeout): Promise<T> {
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), this.timeout);
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
     const headers = new Headers(init.headers);
     if (authenticated) headers.set("Authorization", `Bearer ${this.token}`);
     if (init.body) headers.set("Content-Type", "application/json");

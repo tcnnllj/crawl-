@@ -1,6 +1,6 @@
 # MediaCrawler Desktop 接手文档
 
-> 最后更新：2026-09-09
+> 最后更新：2026-09-10
 >
 > 新对话请先读本文件，再读 `SDD.md`。这里记录当前可执行基线，不再保存逐阶段流水账；删减说明见 `docs/DOCUMENT_TRIM_REPORT.md`。
 
@@ -24,8 +24,9 @@ AI_2_STATUS: PASS
 AI_3_STATUS: PASS
 AI_4_STATUS: PASS
 AI_5_STATUS: PASS
-CURRENT_PHASE: Phase AI-5 — Model Settings + Windows Secure Credential Store + Local Agent API PASS
-NEXT_ALLOWED_WORK: Phase AI-6 Desktop AI Workspace only when separately started
+AI_6_STATUS: PASS
+CURRENT_PHASE: Phase AI-6 — Desktop AI Workspace PASS
+NEXT_ALLOWED_WORK: Phase AI-7 — Real Model E2E + Final AI Product Hardening only when separately started
 PLATFORM_TARGETS: xhs, bili, dy, ks, wb, tieba, zhihu
 MODEL_ADAPTER_TARGETS: OpenAI Compatible, Qwen, DeepSeek, Claude, Gemini, Custom Endpoint
 UPSTREAM: E:\crawl\MediaCrawler-main
@@ -36,7 +37,7 @@ UPSTREAM: E:\crawl\MediaCrawler-main
 1. 运行 `git status --short --branch`、`git branch --show-current`、`git log -5 --oneline`，确认没有用户未提交改动。
 2. 读取 `SDD.md` 的架构边界和当前阶段说明。
 3. 不重做 Phase 12.4 installer、Phase 13 七平台、packaging review 或 Final Pre-AI Review，除非用户明确要求。
-4. Phase AI-5 Model Settings + Windows Secure Credential Store + Local Agent API 已 PASS。后续不得跳过 Model Adapter / Tool Registry / Result Center 边界；在单独启动 AI-6 前，不得实现 Desktop AI Workspace 或其他未批准产品工作。
+4. Phase AI-6 Desktop AI Workspace 已 PASS。后续不得跳过 Model Adapter / Tool Registry / Result Center / DesktopRuntime 边界；在单独启动 AI-7 前，不得实现 durable Agent/Report、真实模型认证或其他未批准产品工作。
 5. 每次交付前运行与改动匹配的最小测试，并在本文件和 `SDD.md` 记录状态变化。
 
 ## 当前状态
@@ -50,7 +51,8 @@ UPSTREAM: E:\crawl\MediaCrawler-main
 - AI-4 的 `backend/analysis_service.py` 通过 ResultService 分页读取 task/dataset 明确归属的脱敏数据，分块调用 Model Adapter，返回内存 AnalysisResult 和带来源 Markdown ReportResult。
 - AI-5 的 `backend/model_settings.py` 管理 SQLite 中的非秘密 Model Profile、默认 profile 和 Windows Credential Manager 中的凭据；`backend/credential_store.py` 只使用 ctypes 调用 current-user generic credential API。
 - 当前已有本地 Bearer-protected Model Profile / credential / connection-test / Agent Run API；每次 Agent Run 都临时构造 ModelAdapter、ToolRegistry 和内存 AgentRuntime。
-- 当前仍没有 durable Agent Task、conversation persistence、AI UI、durable Agent/Report 表、报告持久化、文件输出或完整 Planner/自然语言 Desktop 入口。
+- AI-6 已在现有 DesktopRuntime 与 TaskApiClient 上提供 `/#/settings?tab=ai` 的模型设置和 `/#/ai` 的单次自然语言 Agent 工作区；使用 React 转义文本展示最终回答/报告，不新增 HTTP client、WebSocket、持久化或 Tauri 权限。
+- 当前仍没有 durable Agent Task、conversation persistence、durable Agent/Report 表、报告持久化、文件输出、实时 Agent progress 或完整 Planner。
 - 相邻 `../MediaCrawler-main/` 只包含四组已批准最小补丁：`XHS_BROWSER_001`、`TIEBA_SEARCH_001`、`ZHIHU_LOG_001`、`KUAISHOU_GRAPHQL_001`。无新理由不得修改。
 
 ## 当前目标
@@ -75,7 +77,7 @@ User natural language request
 当前已完成：
 
 ```text
-Phase AI-5 — Model Settings + Windows Secure Credential Store + Local Agent API PASS
+Phase AI-6 — Desktop AI Workspace PASS
 ```
 
 AI-5 延续 AI-4 / AI-3 的受控 Agent Loop 和原有 allowlist：
@@ -87,7 +89,7 @@ AI-5 延续 AI-4 / AI-3 的受控 Agent Loop 和原有 allowlist：
 - `analyze_dataset()`
 - `generate_report()`
 
-采集类工具继续调用现有 `TaskService`；结果查询和 AI-4 数据读取均通过 `Result Center / ResultService`。`analyze_dataset()` 与 `generate_report()` 已可用，但只有绑定 Model Adapter 和 ResultService 的内存 Runtime 可以执行。它们没有文件、SQLite、crawler、browser 或 shell 能力。AI-5 增加本地模型设置和 Agent API，但没有 Desktop UI；下一步只能在单独开始后进入 AI-6。
+采集类工具继续调用现有 `TaskService`；结果查询和 AI-4 数据读取均通过 `Result Center / ResultService`。`analyze_dataset()` 与 `generate_report()` 已可用，但只有绑定 Model Adapter 和 ResultService 的内存 Runtime 可以执行。它们没有文件、SQLite、crawler、browser 或 shell 能力。AI-6 只给现有 AI-5 API 增加 Desktop 入口；下一步只能在单独开始后进入 AI-7。
 
 ## 已确定决策
 
@@ -121,6 +123,12 @@ backend/api.py                              本地 FastAPI 控制面
 backend/account.py                          Account Center
 backend/settings.py                         Settings 与 Environment Doctor
 backend/task_repository.py                  SQLite schema v8
+desktop/src/task.ts                         Desktop domain projections, including AI profiles/runs
+desktop/src/taskApi.tsx                     Unified TaskApiClient boundary
+desktop/src/httpTaskApi.ts                  Authenticated local API transport
+desktop/src/mockTaskApi.ts                  Browser/test fake without plaintext credentials
+desktop/src/pages.tsx                       Settings AI tab and one-shot AI Workspace
+desktop/src/App.tsx                         Desktop navigation and routes
 docs/PLATFORMS.md                           平台矩阵与扩展规则
 docs/RESULT_CENTER.md                       结果契约
 docs/UPSTREAM_PATCHES.md                    上游补丁哈希和重放说明
@@ -164,6 +172,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke_tauri_uninst
 ## 最近验证
 
 ```text
+Phase AI-6 — Desktop AI Workspace PASS (2026-09-10):
+- Frontend: 35 passed across 3 files; profile CRUD/default/credential/test and Agent Workspace behavior use MockTaskApiClient only.
+- Frontend production build: PASS.
+- Rust: cargo check PASS; cargo test 3 passed (one existing linker message warning).
+- Product Python: 310 passed / 4 skipped / 1 existing StarletteDeprecationWarning; compileall PASS.
+- git diff --check: PASS.
+- P0 open = 0 / P1 open = 0 / important P2 open = 0: no credential persistence/log/DOM leak outside credential request, no raw HTML execution, no TaskApiClient bypass, no capability expansion, and duplicate Agent submission is guarded.
+- new dependencies: none; backend API, crawler, packaging, runtime and Tauri capabilities unchanged.
+- real model/platform: NOT_RUN; AI Desktop tests use MockTaskApiClient and no real credential is written.
+- clean Windows installer: NOT_RUN; runtime layout is unchanged.
+
 Phase AI-5 — Model Settings + Windows Secure Credential Store + Local Agent API PASS (2026-09-09):
 - focused Model Adapter tests: 80 passed
 - focused Tool Registry tests: 13 passed / 1 existing StarletteDeprecationWarning
@@ -239,6 +258,8 @@ Phase 12.4:
 - Agent 上下文限 200,000 个紧凑 JSON 字符（消息与工具定义），最终文本另限 200,000 字符；Registry 结果 50,000 字符上限和 query_results 分页仍有效。没有 tokenizer、压缩器或步骤/推理存储。
 - 采集工具只返回 `taskId/status`，不等待完成；query_results 需要已有 `taskId/datasetId`。取消 Agent 不自动撤销已排队采集任务，生命周期继续由现有 TaskService 管理。
 - Model Adapter 补齐通用工具对话和 OpenAI-compatible/Claude/Gemini 映射；不保留 reasoning/thought/signature。带 `thoughtSignature` 的 Gemini 工具响应返回 `MODEL_RESPONSE_INVALID`，需要签名续轮的模型不在当前支持范围。
+- AI Workspace 仅调用同步 `POST /api/ai/agent/run`，没有 WebSocket/SSE 或内部步骤流；刷新页面或 Backend restart 后当前内存结果会丢失。
+- 尚未做真实 provider/model 端到端认证；AI-6 的 Desktop 测试只使用 MockTaskApiClient，且没有写入 Windows Credential Manager。
 - Installer 未签名；SmartScreen/reputation 和公开分发未完成。
 - 上游非商业许可证限制仍存在。
 - 上游完整测试套件不是全绿，保留已分类 baseline。

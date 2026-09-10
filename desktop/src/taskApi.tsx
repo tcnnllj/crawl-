@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react";
-import type { AppSettings, CreateTaskRequest, DataClearSummary, Diagnostics, DiagnosticsReport, HealthResponse, PlatformDefinition, PlatformSession, ResultExport, ResultRecordPage, SettingsUpdate, Task, TaskEvent, TaskLog, TaskResult } from "./task";
+import type { AgentRunRequest, AgentRunResponse, AiModelConnectionResult, AiModelCredentialStatus, AiModelProfile, AiModelProfileInput, AppSettings, CreateTaskRequest, DataClearSummary, Diagnostics, DiagnosticsReport, HealthResponse, PlatformDefinition, PlatformSession, ResultExport, ResultRecordPage, SettingsUpdate, Task, TaskEvent, TaskLog, TaskResult } from "./task";
 
 export type Unsubscribe = () => void;
 
@@ -8,6 +8,15 @@ export interface TaskApiClient {
   listPlatforms(): Promise<PlatformDefinition[]>;
   getSettings(): Promise<AppSettings>;
   updateSettings(settings: SettingsUpdate): Promise<AppSettings>;
+  listAiModels(): Promise<AiModelProfile[]>;
+  getAiModel(id: string): Promise<AiModelProfile>;
+  createAiModel(input: AiModelProfileInput): Promise<AiModelProfile>;
+  updateAiModel(id: string, input: AiModelProfileInput): Promise<AiModelProfile>;
+  deleteAiModel(id: string): Promise<void>;
+  setAiModelCredential(id: string, credential: string): Promise<AiModelCredentialStatus>;
+  deleteAiModelCredential(id: string): Promise<AiModelCredentialStatus>;
+  testAiModel(id: string): Promise<AiModelConnectionResult>;
+  runAiAgent(request: AgentRunRequest): Promise<AgentRunResponse>;
   clearData(): Promise<DataClearSummary>;
   getDiagnostics(): Promise<Diagnostics>;
   createDiagnosticsReport(): Promise<DiagnosticsReport>;

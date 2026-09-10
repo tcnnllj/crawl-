@@ -2,13 +2,13 @@
 
 > 状态：产品设计基线
 >
-> 更新日期：2026-09-09
+> 更新日期：2026-09-10
 >
-> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS，Phase AI-2 PASS，Phase AI-3 Agent Runtime PASS，Phase AI-4 Analysis / Report Generator PASS，Phase AI-5 Model Settings + Windows Secure Credential Store + Local Agent API PASS。
+> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS，Phase AI-2 PASS，Phase AI-3 Agent Runtime PASS，Phase AI-4 Analysis / Report Generator PASS，Phase AI-5 Model Settings + Windows Secure Credential Store + Local Agent API PASS，Phase AI-6 Desktop AI Workspace PASS。
 
 ## 1. 产品定位
 
-MediaCrawler Desktop 是本地优先的多平台数据采集与分析平台。当前产品已完成 Windows 桌面打包、七平台采集闭环、Result Center、Account Center、Settings、Model Adapter、Tool Registry、内存 Agent Runtime、bounded Analysis/Report，以及本地 Bearer-protected 模型设置 / Agent API。
+MediaCrawler Desktop 是本地优先的多平台采集与分析平台。当前产品已完成 Windows 桌面打包、七平台采集闭环、Result Center、Account Center、Settings、Model Adapter、Tool Registry、内存 Agent Runtime、bounded Analysis/Report、本地 Bearer-protected 模型设置 / Agent API，以及 Desktop AI Workspace。
 
 长期 AI 目标是：用户用自然语言提出研究需求，AI Agent 规划采集、调用受控工具、等待结果、分析 Result Center 数据并生成带来源的报告。
 
@@ -136,7 +136,8 @@ SQLite 当前 schema v8，保存任务、结果索引、非敏感账号状态、
 - Phase AI-2：Tool Registry。
 - Phase AI-3：Agent Runtime（独立内存服务与 mocked 测试，无产品 API/UI 入口）。
 - Phase AI-4：受限 Result Center 分析和带来源 Markdown 报告（内存结果、mocked 测试，无产品 API/UI 入口）。
-- Phase AI-5：非秘密 Model Profile SQLite 配置、当前用户 Windows Credential Manager API Key 存储和受保护的本地 Agent API（无 Desktop AI Workspace、无 Agent/Report 持久化）。
+- Phase AI-5：非秘密 Model Profile SQLite 配置、当前用户 Windows Credential Manager API Key 存储和受保护的本地 Agent API。
+- Phase AI-6：Desktop AI Workspace 与 AI 模型设置 UI；复用现有 `TaskApiClient`、AI-5 API、DesktopRuntime 和 Tauri 安全边界，不新增后端协议、持久化或 WebView 权限。
 
 ## 7. Phase AI-1 Model Adapter
 
@@ -155,7 +156,7 @@ Model Adapter 只做协议翻译：`ToolDefinition` 映射到 provider tool sche
 
 AI-3 补齐了统一 `ModelMessage.tool_calls/tool_result` 对话往返及调用/结果配对校验，供应商格式继续只由 Model Adapter 翻译。只读普通文本和工具调用，忽略 reasoning/thought；带 `thoughtSignature` 的 Gemini 工具响应在执行前返回 `MODEL_RESPONSE_INVALID`，本阶段不保留此元数据，因此不支持需要签名续轮的 Gemini 模型。
 
-当前没有 embeddings、multimodal、retry、provider SDK、Desktop AI Workspace、AgentService、Planner 或云端产品入口。
+AI-1 本身没有引入 embeddings、multimodal、retry、provider SDK、AgentService、Planner 或云端产品入口；Desktop AI Workspace 已在 AI-6 完成。
 
 ## 8. Long Term AI Agent Architecture
 
@@ -290,9 +291,20 @@ generate_report(AnalysisResult, timeoutSeconds?)
 
 `backend/model_settings.py` 是唯一的 Model Profile / credential orchestration 边界。它复用 `ModelProvider`、`ModelConfig` 与 API-key header-safe validation；运行时才将短暂读取的 secret 放入 `SecretStr → ModelConfig → ModelAdapter`。`ModelAdapter`、`ToolRegistry` 和 `AgentRuntime` 不知道 Credential Manager。Connection Test 只发送固定最小文本请求，不执行 Agent 或工具。
 
-本地 API 继续仅监听 loopback，并使用现有 Bearer session token：Model Profile CRUD、credential set/delete、connection test 与 `POST /api/ai/agent/run` 都是本阶段后端入口。每个 Agent request 创建新的 `ModelAdapter`、`ToolRegistry` 和 in-memory `AgentRuntime`，防止 profile 间 adapter/analysis 状态复用；没有 Agent/Report 数据表、运行持久化、自动断线取消或 Desktop AI Workspace。
+本地 API 继续仅监听 loopback，并使用现有 Bearer session token：Model Profile CRUD、credential set/delete、connection test 与 `POST /api/ai/agent/run` 都是本阶段后端入口。每个 Agent request 创建新的 `ModelAdapter`、`ToolRegistry` 和 in-memory `AgentRuntime`，防止 profile 间 adapter/analysis 状态复用；没有 Agent/Report 数据表、运行持久化或自动断线取消。
 
-## 13. Non-goals
+## 13. Phase AI-6 Desktop AI Workspace
+
+状态：**PASS**。Desktop 使用现有 `TaskApiClient` / `HttpTaskApiClient` 为 AI-5 的真实 HTTP 契约增加 Model Profile CRUD、凭据写入/删除、连接测试和单次 Agent 运行；没有新增 `AiApiClient`、直接 `fetch`、WebSocket 或 Desktop backend 生命周期。
+
+- `/#/settings?tab=ai` 提供 Profile 列表、新建、编辑、删除、默认模型、启用状态、凭据状态、凭据更新/删除和连接测试。提供商值与 AI-5 的 `ModelProvider` 一致；模型名是文本输入，不伪造模型发现列表。
+- API Key 仅是受控 `Input.Password` 的当前表单内存值；保存成功后立即清空。页面不读取、显示、持久化、日志化或在错误提示中回显 API Key；只使用后端的 `credentialPresent` 投影。
+- 已有凭据时，Desktop 禁止在 UI 中修改 provider 或 endpoint，并提示先删除 API Key；后端仍为唯一权威。删除 Profile/凭据均需确认。
+- `/#/ai` 只对已启用且有凭据的 Profile 提供选择，默认选择后端 `isDefault`。无可用模型时显示设置入口；单次同步运行只有 idle/running/completed/failed 状态，并禁止重复提交。
+- Agent 输出是 React 转义的预格式化文本，不执行模型返回的 HTML、脚本或链接；不显示 hidden reasoning、chain of thought 或 scratchpad。当前结果只保留在页面内存，后端重启或刷新会丢失。
+- Tauri capability 保持 `core:default`，无 shell、filesystem、opener、sidecar 或 crawler 权限扩张；无新增依赖。
+
+## 14. Non-goals
 
 - 云部署、Docker server、远程 worker 或远程数据库。
 - 本地模型权重管理、GPU 管理、训练、模型文件导入或模型部署。
@@ -300,6 +312,6 @@ generate_report(AnalysisResult, timeoutSeconds?)
 - 绕过现有 TaskService、Scheduler、CrawlerGateway、PlatformAdapter 或 Result Center。
 - 为未来阶段创建空目录、空类或占位 API。
 
-## 14. 设计变更规则
+## 15. 设计变更规则
 
 实现与本文不一致时，必须在同一变更中更新 `SDD.md` 和 `HANDOFF.md`。未进入当前阶段的目录、表和抽象不提前创建。

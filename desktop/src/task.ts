@@ -17,6 +17,61 @@ export type LoginType = "qrcode" | "phone" | "cookie";
 export type SaveOption = "csv" | "json" | "jsonl" | "excel";
 export type AccountStatus = "unknown" | "logged_out" | "verifying" | "waiting_login" | "logged_in" | "expired" | "error";
 
+export const aiModelProviders = ["openai", "qwen", "deepseek", "claude", "gemini", "custom"] as const;
+export type AiModelProvider = (typeof aiModelProviders)[number];
+
+export interface AiModelProfileInput {
+  name: string;
+  provider: AiModelProvider;
+  model: string;
+  baseUrl?: string | null;
+  timeoutSeconds?: number;
+  enabled?: boolean;
+  isDefault?: boolean | null;
+}
+
+export interface AiModelProfile {
+  id: string;
+  name: string;
+  provider: AiModelProvider;
+  model: string;
+  baseUrl: string | null;
+  timeoutSeconds: number;
+  enabled: boolean;
+  credentialPresent: boolean;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiModelCredentialStatus {
+  credentialPresent: boolean;
+}
+
+export interface AiModelConnectionResult {
+  provider: AiModelProvider;
+  model: string;
+  success: boolean;
+  latencyMs: number | null;
+  errorCode: string | null;
+}
+
+export interface AgentRunRequest {
+  prompt: string;
+  modelProfileId: string;
+  maxSteps?: number;
+  timeoutSeconds?: number;
+}
+
+export interface AgentRunResponse {
+  text: string;
+  status: "completed" | "error";
+  steps: number;
+  toolCallsCount: number;
+  errorCode: string | null;
+  modelErrorCode: string | null;
+}
+
 export interface PlatformSession {
   platform: Platform;
   platformName: string;

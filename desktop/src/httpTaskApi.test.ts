@@ -25,6 +25,34 @@ const response = (body: unknown, status = 200) => Promise.resolve(new Response(J
   headers: { "Content-Type": "application/json" },
 }));
 
+const emptyResponse = (status = 204) => Promise.resolve(new Response(null, { status }));
+
+const aiProfile = {
+  id: "0123456789abcdef0123456789abcdef",
+  name: "本地 OpenAI",
+  provider: "openai",
+  model: "gpt-4o-mini",
+  baseUrl: null,
+  timeoutSeconds: 60,
+  enabled: true,
+  credentialPresent: true,
+  isDefault: true,
+  createdAt: "2026-08-20T00:00:00+00:00",
+  updatedAt: "2026-08-20T00:00:00+00:00",
+} as const;
+
+const aiProfileInput = {
+  name: aiProfile.name,
+  provider: aiProfile.provider,
+  model: aiProfile.model,
+  baseUrl: aiProfile.baseUrl,
+  timeoutSeconds: aiProfile.timeoutSeconds,
+  enabled: aiProfile.enabled,
+  isDefault: aiProfile.isDefault,
+} as const;
+
+const aiSecret = "ai6-desktop-secret-DO-NOT-LEAK";
+
 describe("HttpTaskApiClient", () => {
   it("maps HTTP tasks, authentication, and persisted logs", async () => {
     const fetcher = vi.fn<typeof fetch>()
@@ -146,6 +174,70 @@ describe("HttpTaskApiClient", () => {
       ["http://127.0.0.1:8765/api/diagnostics/report", "POST"],
     ]);
     expect(fetcher.mock.calls.every((call) => new Headers(call[1]?.headers).get("Authorization") === "Bearer session-secret")).toBe(true);
+  });
+
+  it("uses authenticated AI profile, credential, connection, and agent routes without leaking a credential", async () => {
+    const connection = { provider: "openai", model: aiProfile.model, success: true, latencyMs: 18, errorCode: null };
+    const agent = { text: "安全的最终答复", status: "completed", steps: 2, toolCallsCount: 1, errorCode: null, modelErrorCode: null };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => response([aiProfile]))
+      .mockImplementationOnce(() => response(aiProfile))
+      .mockImplementationOnce(() => response(aiProfile))
+      .mockImplementationOnce(() => response({ ...aiProfile, name: "更新后的模型" }))
+      .mockImplementationOnce(() => emptyResponse())
+      .mockImplementationOnce(() => response({ credentialPresent: true }))
+      .mockImplementationOnce(() => response({ credentialPresent: false }))
+      .mockImplementationOnce(() => response(connection))
+      .mockImplementationOnce(() => response(agent));
+    const client = new HttpTaskApiClient({ baseUrl: "http://127.0.0.1:8765", token: "session-secret" }, fetcher);
+
+    const models = await client.listAiModels();
+    expect(models).toEqual([aiProfile]);
+    expect(await client.getAiModel(aiProfile.id)).toEqual(aiProfile);
+    await client.createAiModel(aiProfileInput);
+    await client.updateAiModel(aiProfile.id, { ...aiProfileInput, name: "更新后的模型" });
+    await client.deleteAiModel(aiProfile.id);
+    expect(await client.setAiModelCredential(aiProfile.id, aiSecret)).toEqual({ credentialPresent: true });
+    expect(await client.deleteAiModelCredential(aiProfile.id)).toEqual({ credentialPresent: false });
+    expect(await client.testAiModel(aiProfile.id)).toEqual(connection);
+    expect(await client.runAiAgent({ prompt: "分析公开讨论趋势", modelProfileId: aiProfile.id })).toEqual(agent);
+
+    expect(fetcher.mock.calls.map((call) => [String(call[0]), call[1]?.method ?? "GET"])).toEqual([
+      ["http://127.0.0.1:8765/api/ai/models", "GET"],
+      [`http://127.0.0.1:8765/api/ai/models/${aiProfile.id}`, "GET"],
+      ["http://127.0.0.1:8765/api/ai/models", "POST"],
+      [`http://127.0.0.1:8765/api/ai/models/${aiProfile.id}`, "PUT"],
+      [`http://127.0.0.1:8765/api/ai/models/${aiProfile.id}`, "DELETE"],
+      [`http://127.0.0.1:8765/api/ai/models/${aiProfile.id}/credential`, "PUT"],
+      [`http://127.0.0.1:8765/api/ai/models/${aiProfile.id}/credential`, "DELETE"],
+      [`http://127.0.0.1:8765/api/ai/models/${aiProfile.id}/test`, "POST"],
+      ["http://127.0.0.1:8765/api/ai/agent/run", "POST"],
+    ]);
+    expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toEqual(aiProfileInput);
+    expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toEqual({ ...aiProfileInput, name: "更新后的模型" });
+    expect(JSON.parse(String(fetcher.mock.calls[5][1]?.body))).toEqual({ credential: aiSecret });
+    expect(JSON.parse(String(fetcher.mock.calls[8][1]?.body))).toEqual({ prompt: "分析公开讨论趋势", modelProfileId: aiProfile.id });
+    expect(fetcher.mock.calls.every((call) => new Headers(call[1]?.headers).get("Authorization") === "Bearer session-secret")).toBe(true);
+
+    const outsideCredentialRequest = fetcher.mock.calls
+      .filter((_, index) => index !== 5)
+      .map((call) => JSON.stringify(call))
+      .join("\n");
+    expect(outsideCredentialRequest).not.toContain(aiSecret);
+    expect(JSON.stringify(models)).not.toContain(aiSecret);
+  });
+
+  it("keeps AI API failures safe and stable", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(() => response({
+      error: { code: "MODEL_PROFILE_CREDENTIAL_REQUIRES_RESET", message: "请先删除已保存的 API Key，再修改提供商或 Endpoint。" },
+    }, 409));
+    const client = new HttpTaskApiClient({ baseUrl: "http://127.0.0.1:8765", token: "session-secret" }, fetcher);
+
+    await expect(client.updateAiModel(aiProfile.id, aiProfileInput)).rejects.toMatchObject({
+      code: "MODEL_PROFILE_CREDENTIAL_REQUIRES_RESET",
+      status: 409,
+    });
+    expect(JSON.stringify(fetcher.mock.calls)).not.toContain(aiSecret);
   });
 
   it("uses WebSocket subprotocol auth, reconnects from a fresh snapshot, and cleans up", async () => {

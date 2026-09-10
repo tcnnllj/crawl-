@@ -3,6 +3,7 @@ import {
   DatabaseOutlined,
   HomeOutlined,
   PlusCircleOutlined,
+  RobotOutlined,
   SettingOutlined,
   TeamOutlined,
   UnorderedListOutlined,
@@ -11,7 +12,7 @@ import { App as AntApp, ConfigProvider, Layout, Menu, theme as antTheme, Typogra
 import { useEffect, useRef, useState } from "react";
 import { HashRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { DesktopRuntime } from "./desktopRuntime";
-import { AccountsPage, DashboardPage, NewTaskPage, ResultsPage, SettingsPage, TaskDetailPage, TasksPage } from "./pages";
+import { AccountsPage, AiWorkspacePage, DashboardPage, NewTaskPage, ResultsPage, SettingsPage, TaskDetailPage, TasksPage } from "./pages";
 import type { AppSettings } from "./task";
 import type { TaskApiClient } from "./taskApi";
 import { TaskApiProvider, useTaskApi } from "./taskApi";
@@ -68,6 +69,7 @@ function AppShell({ settings, onSettingsSaved }: { settings: AppSettings | null;
             <Route path="/tasks/:id" element={<TaskDetailPage />} />
             <Route path="/results" element={<ResultsPage />} />
             <Route path="/accounts" element={<AccountsPage />} />
+            <Route path="/ai" element={<AiWorkspacePage />} />
             <Route path="/settings" element={<SettingsPage onSaved={onSettingsSaved} />} />
           </Routes>
         </Layout.Content>
@@ -82,5 +84,6 @@ const navItems = [
   { key: "/tasks", icon: <UnorderedListOutlined />, label: "任务" },
   { key: "/results", icon: <BarChartOutlined />, label: "结果中心" },
   { key: "/accounts", icon: <TeamOutlined />, label: "账号" },
+  { key: "/ai", icon: <RobotOutlined />, label: "AI 工作区" },
   { key: "/settings", icon: <SettingOutlined />, label: "设置" },
 ];

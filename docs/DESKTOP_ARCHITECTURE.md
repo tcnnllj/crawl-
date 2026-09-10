@@ -26,13 +26,14 @@ desktop/
 /#/results           Result Center preview, search, export, and folder access
 /#/accounts          Platform session verification and managed login controls
 /#/settings          Local settings, Environment Doctor, and diagnostics report
+/#/ai                One-shot natural-language Agent workspace
 ```
 
 The UI is Simplified Chinese. Status labels are centralized and mirror all backend states: `pending`, `queued`, `starting`, `waiting_login`, `running`, `stopping`, `completed`, `failed`, and `cancelled`.
 
 ## Task client boundary
 
-Components obtain `TaskApiClient` from `TaskApiProvider`. The interface covers health, platforms, accounts, tasks, results, settings, diagnostics, logs, and event subscription. Components contain no `fetch`, `WebSocket`, Python, SQLite, or CLI knowledge.
+Components obtain `TaskApiClient` from `TaskApiProvider`. The interface covers health, platforms, accounts, tasks, results, settings, diagnostics, AI model profiles/credentials/connection tests/Agent runs, logs, and event subscription. Components contain no `fetch`, `WebSocket`, Python, SQLite, or CLI knowledge.
 
 `MockTaskApiClient` remains available for browser development and unit tests. Tauri uses `HttpTaskApiClient`, which owns fetch/WebSocket transport, authentication, error mapping, finite reconnect, and cleanup. Leaving task detail unsubscribes its listener.
 
@@ -40,10 +41,12 @@ The frontend domain mirrors the camelCase API responses. Persisted raw log lines
 
 ## Security boundary
 
-The frontend only knows projected product-domain data. It has no crawler argv, Cookie/token input, proxy credential input, shell command editor, Python process access, or direct filesystem access. Fetch, WebSocket, authentication, settings persistence, diagnostics, and process control remain inside the concrete task client and desktop runtime.
+The frontend only knows projected product-domain data. It has no crawler argv, Cookie/token input, proxy credential input, shell command editor, Python process access, or direct filesystem access. AI API key input is a password field held only in the active form state and cleared on a successful credential request; profile projections expose only `credentialPresent`. The UI never renders a model result as HTML: Agent/report text is React-escaped preformatted text. Fetch, WebSocket, authentication, settings persistence, diagnostics, and process control remain inside the concrete task client and desktop runtime.
 
 ## Runtime integration
 
 `DesktopRuntime` selects Mock in a normal browser and real local API in Tauri. It withholds the application routes until the Rust host reports Backend readiness, then provides `HttpTaskApiClient` through the existing provider. Backend exit replaces the task UI with a diagnostic/retry screen; a successful restart remounts pages so they reload SQLite state. App settings are loaded through the same client before applying theme/start behavior; saving refreshes the live theme without direct storage access.
+
+AI Workspace is also remounted by this recovery path. It has no independent backend lifecycle, progress protocol, or persistence: a restarted backend or browser refresh discards the in-memory one-shot Agent result and reloads model profiles through the shared client.
 
 Phase 12.4 has passed. Production uses the bundled sidecar/runtime, stores writable data in AppLocalData, and runs the real local Backend under Rust lifecycle ownership. Normal browser development and unit tests still use Mock by default.
