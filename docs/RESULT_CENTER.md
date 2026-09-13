@@ -1,6 +1,6 @@
 # Result Center
 
-Result Center indexes each crawler run's output without moving or rewriting upstream files. SQLite owns task/result attribution; the matched result files remain the record authority. Development normally reads `../MediaCrawler-main/data/<platform>/`; production reads the AppLocalData result root.
+Result Center indexes each crawler run's output without moving or rewriting upstream files. SQLite owns task/result attribution; matched result files remain the record authority. Settings selects an owned `MediaCrawlerDesktop` result root; production defaults to AppLocalData. Legacy indexed roots remain readable. Development engine/output-root consistency is still tracked as R13 in [Deep Review](DEEP_REVIEW_2026-09-13.md).
 
 ## Attribution
 
@@ -15,7 +15,7 @@ Result Center was introduced in SQLite schema v2; the current product schema is 
 - `task_results`: one summary per task, including task/result status and discovery error;
 - `result_files`: indexed file, dataset type, format, metadata, record range, and parse-error count.
 
-Exports are new sanitized files under `data/tasks/<task-id>/exports/`; raw crawler result files are never copied, moved, deleted, or modified. Export creation validates the task directory, `exports` directory, temporary file, and final target against the owned task root before and after directory creation/write/replace, including Windows reparse/junction checks.
+Exports are new sanitized files under `<effective-data-root>/tasks/<task-id>/exports/`; export does not modify raw crawler files. Creation validates the task directory, `exports`, temporary file and final target at directory creation/write/replace boundaries, including Windows reparse/junction checks. Root ownership and the remaining TOCTOU window are documented in [SDD](../SDD.md).
 
 ## Formats
 
@@ -28,15 +28,7 @@ Preview defaults to 50 records and the API caps a page at 200. Search is a case-
 
 ## API and Desktop
 
-Authenticated endpoints:
-
-```text
-GET  /api/results
-GET  /api/tasks/{task-id}/results
-GET  /api/tasks/{task-id}/results/{dataset-id}/records?offset=0&limit=50&q=
-POST /api/tasks/{task-id}/results/{dataset-id}/export
-POST /api/tasks/{task-id}/results/open-folder
-```
+Authenticated result endpoints are listed in [API Control Plane](API_CONTROL_PLANE.md).
 
 The Desktop Result Center provides task summaries, content/comment tabs, server-side pagination/search, a normalized/raw drawer, JSON/JSONL/CSV export, and a Windows folder action. Task detail links to the matching result. Missing files and discovery/parse/export errors use stable result error codes.
 
@@ -44,11 +36,11 @@ For the in-memory Agent loop, the allowlisted `get_task_status` tool can wait fo
 
 ## Security and limits
 
-Dataset IDs are repository lookups, never paths. Folder opening accepts only indexed directories below trusted result roots; exports accept only a repository-known task directory below product `data/tasks`. Controlled file paths share canonical containment and reparse checks. API preview and export recursively redact exact credential fields and separated sign/signature suffixes, URL tokens, and proxy credentials without treating ordinary words such as `design` or `assignment` as secrets.
+Dataset IDs are repository lookups, never paths. Folder opening accepts only indexed directories below trusted result roots; exports accept only a repository-known task directory below a registered data root's `tasks` directory. Controlled paths share canonical containment and reparse checks. Preview and export recursively redact exact credential fields, separated sign/signature suffixes, URL tokens and proxy credentials without treating ordinary words such as `design` or `assignment` as secrets.
 
 Data clearing requires application ownership, not just path trust. User-selected storage parents get a `MediaCrawlerDesktop` child root with `.mediacrawler-owner.json`; legacy or unowned platform-like directories are preserved and counted in the clear plan instead of recursively deleted.
 
-The product scheduler prevents concurrent crawler tasks, but an unrelated external process writing the same upstream file during a run cannot be distinguished by a before/after range. There is no file watcher or historical import. JSON preview is document-sized; add a streaming JSON parser only if measured result sizes require it. No dependency was added.
+The scheduler prevents concurrent crawler tasks, but before/after ranges cannot distinguish unrelated external writes or prove historical file content is unchanged (R04 remains OPEN for versioned Evidence). There is no file watcher or historical import; JSON preview remains document-sized.
 
 ## Real Desktop smoke — 2026-08-23
 
