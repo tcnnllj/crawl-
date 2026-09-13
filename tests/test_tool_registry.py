@@ -1,9 +1,12 @@
 import asyncio
 import ast
 import json
+import time
 
 import pytest
 
+from backend.result import ResultStatus
+from backend.platforms import list_platforms
 from backend.tool_registry import ToolCall, ToolRegistry, ToolRegistryError
 from tests.test_results import make_result_service, make_task
 from tests.test_tasks import FakeEngine, make_service, wait_for
@@ -23,6 +26,7 @@ def test_registered_tool_list_and_exact_allowlist(tmp_path):
         "platform_search",
         "platform_detail",
         "platform_comments",
+        "get_task_status",
         "query_results",
         "analyze_dataset",
         "generate_report",
@@ -31,6 +35,33 @@ def test_registered_tool_list_and_exact_allowlist(tmp_path):
     with pytest.raises(ToolRegistryError) as error:
         registry.get("Platform_Search")
     assert error.value.code == "TOOL_NOT_FOUND"
+
+
+def test_platform_tool_schemas_use_the_authoritative_platform_registry(tmp_path):
+    service, _ = make_service(tmp_path)
+    registry = ToolRegistry(service)
+
+    for name, crawler_type, needs_comments in (
+        ("platform_search", "search", False),
+        ("platform_detail", "detail", False),
+        ("platform_comments", "detail", True),
+    ):
+        expected = [
+            definition for definition in list_platforms()
+            if crawler_type in definition.crawler_types
+            and (not needs_comments or definition.comments)
+        ]
+        platform = registry.get(name).input_schema["properties"]["platform"]
+        assert platform["enum"] == [definition.id for definition in expected]
+        assert all(definition.display_name in platform["description"] for definition in expected)
+        assert "not a backend outage" in platform["description"]
+
+    max_items = registry.get("platform_search").input_schema["properties"]["maxItems"]
+    assert "Omit it" in max_items["description"]
+    assert "bili >= 20" in max_items["description"]
+    assert "xhs >= 1" in max_items["description"]
+    task_id = registry.get("get_task_status").input_schema["properties"]["taskId"]
+    assert "Do not invent IDs" in task_id["description"]
 
 
 @pytest.mark.parametrize(
@@ -133,6 +164,98 @@ def test_query_results_is_paginated_sanitized_and_bounded(tmp_path):
     assert page.data["items"][0]["normalized"]["id"] == "1"
     assert secret not in json.dumps(page.data, ensure_ascii=False)
     assert ToolRegistry.MAX_DATA_CHARS
+
+
+def test_task_status_wait_is_bounded_and_reveals_only_result_metadata():
+    class ResultService:
+        def get_task_result(self, task_id):
+            assert task_id == "task-safe"
+            return type("Result", (), {
+                "status": ResultStatus.AVAILABLE,
+                "files": [type("Dataset", (), {
+                    "id": "dataset-safe", "dataset_type": "contents",
+                    "format": "jsonl", "record_count": 1,
+                })()],
+            })()
+
+    class Service:
+        result_service = ResultService()
+
+        def __init__(self):
+            self.calls = 0
+
+        async def get_task(self, task_id):
+            self.calls += 1
+            return type("Task", (), {
+                "id": task_id,
+                "platform": "xhs",
+                "crawler_type": "search",
+                "status": TaskStatus.RUNNING if self.calls == 1 else TaskStatus.COMPLETED,
+                "error_code": None,
+                "error_message": None,
+            })()
+
+    service = Service()
+    result = asyncio.run(ToolRegistry(service).execute(call(
+        "get_task_status", {"taskId": "task-safe", "waitSeconds": 0.01}
+    )))
+
+    assert result.success is True
+    assert service.calls == 2
+    assert result.data == {
+        "taskId": "task-safe", "platform": "xhs", "crawlerType": "search",
+        "status": "completed", "errorCode": None, "errorMessage": None,
+        "resultReady": True, "resultStatus": "available",
+        "datasets": [{
+            "datasetId": "dataset-safe", "type": "contents", "format": "jsonl",
+            "recordCount": 1,
+        }],
+    }
+
+
+def test_task_status_result_lookup_does_not_block_cancellation():
+    class ResultService:
+        def get_task_result(self, _task_id):
+            time.sleep(0.2)
+            return None
+
+    class Service:
+        result_service = ResultService()
+
+        async def get_task(self, task_id):
+            return type("Task", (), {
+                "id": task_id,
+                "platform": "xhs",
+                "crawler_type": "search",
+                "status": TaskStatus.COMPLETED,
+                "error_code": None,
+                "error_message": None,
+            })()
+
+    async def scenario():
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(
+                ToolRegistry(Service()).execute(call("get_task_status", {"taskId": "task-safe"})),
+                timeout=0.05,
+            )
+
+    asyncio.run(scenario())
+
+
+def test_unknown_task_status_id_is_invalid_arguments_not_a_service_failure():
+    class Service:
+        result_service = object()
+
+        async def get_task(self, _task_id):
+            raise KeyError("not exposed")
+
+    result = asyncio.run(ToolRegistry(Service()).execute(call(
+        "get_task_status", {"taskId": "guessed-id", "waitSeconds": 0}
+    )))
+
+    assert (result.success, result.error_code, result.error_message) == (
+        False, "TOOL_INVALID_ARGUMENTS", "Task ID must come from a platform tool or the user."
+    )
 
 
 def test_handler_error_is_safe_and_cancelled_error_propagates(tmp_path):

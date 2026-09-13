@@ -16,6 +16,7 @@ const PORT: u16 = 8765;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_DIAGNOSTICS: usize = 100;
+const READY_PREFIX: &str = "MEDIACRAWLER_READY:";
 
 #[derive(Clone, Copy)]
 enum BackendStatus {
@@ -40,6 +41,7 @@ struct BackendState {
     child: Option<Child>,
     status: BackendStatus,
     token: String,
+    readiness_token: Option<String>,
     diagnostics: VecDeque<String>,
     shutting_down: bool,
 }
@@ -152,6 +154,7 @@ impl BackendRuntime {
                 child: None,
                 status: BackendStatus::Disconnected,
                 token: session_token()?,
+                readiness_token: None,
                 diagnostics: VecDeque::with_capacity(MAX_DIAGNOSTICS),
                 shutting_down: false,
             })),
@@ -162,12 +165,15 @@ impl BackendRuntime {
     fn start(&self) -> Result<(), String> {
         {
             let state = self.inner.lock().expect("backend state poisoned");
-            if matches!(state.status, BackendStatus::Starting | BackendStatus::Ready) {
+            if start_is_owned(&state) {
                 return Ok(());
             }
         }
         if TcpStream::connect_timeout(&address(), Duration::from_millis(150)).is_ok() {
             let mut state = self.inner.lock().expect("backend state poisoned");
+            if start_is_owned(&state) {
+                return Ok(());
+            }
             state.status = BackendStatus::Error;
             append_diagnostic(&mut state, "端口 8765 已被其他进程占用。".into());
             return Err("端口 8765 已被占用。".into());
@@ -180,16 +186,15 @@ impl BackendRuntime {
         });
         if !self.launch.executable.is_file() || !engine_marker.is_file() {
             let mut state = self.inner.lock().expect("backend state poisoned");
+            if start_is_owned(&state) {
+                return Ok(());
+            }
             state.status = BackendStatus::Error;
             append_diagnostic(&mut state, "本地服务或爬虫资源缺失。".into());
             return Err("本地服务或爬虫资源缺失。".into());
         }
-        let token = self
-            .inner
-            .lock()
-            .expect("backend state poisoned")
-            .token
-            .clone();
+        let token = session_token()?;
+        let readiness_token = session_token()?;
         let mut command = Command::new(&self.launch.executable);
         command
             .args(&self.launch.arguments)
@@ -197,6 +202,7 @@ impl BackendRuntime {
             .env("MEDIACRAWLER_API_HOST", HOST)
             .env("MEDIACRAWLER_API_PORT", PORT.to_string())
             .env("MEDIACRAWLER_API_TOKEN", &token)
+            .env("MEDIACRAWLER_READY_TOKEN", &readiness_token)
             .env("PYTHONUTF8", "1")
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .stdin(Stdio::null())
@@ -211,51 +217,62 @@ impl BackendRuntime {
             command.creation_flags(0x08000000);
         }
 
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                let mut state = self.inner.lock().expect("backend state poisoned");
-                state.status = BackendStatus::Error;
-                append_diagnostic(&mut state, format!("本地服务启动失败：{error}"));
-                return Err("无法启动本地服务。".into());
-            }
-        };
-        if let Some(stdout) = child.stdout.take() {
-            read_output(stdout, self.inner.clone());
-        }
-        if let Some(stderr) = child.stderr.take() {
-            read_output(stderr, self.inner.clone());
-        }
-        {
+        // Hold this lock through spawn and child registration so simultaneous restart requests
+        // cannot leave an unowned sidecar behind.
+        let (stdout, stderr, child_id) = {
             let mut state = self.inner.lock().expect("backend state poisoned");
+            if !reserve_start(&mut state, token, readiness_token.clone()) {
+                return Ok(());
+            }
+            let mut child = match command.spawn() {
+                Ok(child) => child,
+                Err(error) => {
+                    state.readiness_token = None;
+                    state.status = BackendStatus::Error;
+                    append_diagnostic(&mut state, format!("本地服务启动失败：{error}"));
+                    return Err("无法启动本地服务。".into());
+                }
+            };
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
+            let child_id = child.id();
             state.child = Some(child);
-            state.status = BackendStatus::Starting;
-            state.shutting_down = false;
             append_diagnostic(&mut state, "正在启动本地服务。".into());
+            (stdout, stderr, child_id)
+        };
+        if let Some(stdout) = stdout {
+            read_output(stdout, self.inner.clone(), Some(readiness_token));
         }
-        self.monitor();
+        if let Some(stderr) = stderr {
+            read_output(stderr, self.inner.clone(), None);
+        }
+        self.monitor(child_id);
         Ok(())
     }
 
-    fn monitor(&self) {
+    fn monitor(&self, child_id: u32) {
         let inner = self.inner.clone();
         thread::spawn(move || {
             let deadline = Instant::now() + STARTUP_TIMEOUT;
             loop {
-                if child_exited(&inner) {
+                if child_exited(&inner, Some(child_id)) {
                     return;
                 }
-                if health_ready() {
-                    let mut state = inner.lock().expect("backend state poisoned");
-                    state.status = BackendStatus::Ready;
-                    append_diagnostic(&mut state, "本地服务已就绪。".into());
+                if matches!(
+                    inner.lock().expect("backend state poisoned").status,
+                    BackendStatus::Ready
+                ) {
                     break;
                 }
                 if Instant::now() >= deadline {
                     let mut state = inner.lock().expect("backend state poisoned");
+                    if current_child_id(&state) != Some(child_id) {
+                        return;
+                    }
                     if let Some(child) = state.child.as_mut() {
                         force_kill(child);
                     }
+                    state.readiness_token = None;
                     state.status = BackendStatus::Error;
                     append_diagnostic(&mut state, "本地服务启动超时。".into());
                     return;
@@ -263,7 +280,7 @@ impl BackendRuntime {
                 thread::sleep(Duration::from_millis(200));
             }
             loop {
-                if child_exited(&inner) {
+                if child_exited(&inner, Some(child_id)) {
                     return;
                 }
                 thread::sleep(Duration::from_millis(300));
@@ -275,10 +292,8 @@ impl BackendRuntime {
         let (token, ready) = {
             let mut state = self.inner.lock().expect("backend state poisoned");
             state.shutting_down = true;
-            (
-                state.token.clone(),
-                matches!(state.status, BackendStatus::Ready),
-            )
+            let ready = matches!(state.status, BackendStatus::Ready) && child_running(&mut state);
+            (state.token.clone(), ready)
         };
         if ready {
             let _ = http_request("POST", "/api/shutdown", Some(&token));
@@ -290,7 +305,7 @@ impl BackendRuntime {
                 Duration::ZERO
             };
         while Instant::now() < deadline {
-            if child_exited(&self.inner) {
+            if child_exited(&self.inner, None) {
                 self.finish_stop(false);
                 return false;
             }
@@ -316,6 +331,7 @@ impl BackendRuntime {
     fn finish_stop(&self, forced: bool) {
         let mut state = self.inner.lock().expect("backend state poisoned");
         state.child.take();
+        state.readiness_token = None;
         state.status = BackendStatus::Disconnected;
         if forced {
             append_diagnostic(&mut state, "本地服务已强制停止。".into());
@@ -328,11 +344,12 @@ impl BackendRuntime {
     }
 
     fn snapshot(&self) -> BackendSnapshot {
-        let state = self.inner.lock().expect("backend state poisoned");
+        let mut state = self.inner.lock().expect("backend state poisoned");
+        let ready = matches!(state.status, BackendStatus::Ready) && child_running(&mut state);
         BackendSnapshot {
             status: state.status.as_str().into(),
             base_url: format!("http://{HOST}:{PORT}"),
-            token: matches!(state.status, BackendStatus::Ready).then(|| state.token.clone()),
+            token: ready.then(|| state.token.clone()),
             diagnostics: state.diagnostics.iter().cloned().collect(),
         }
     }
@@ -347,11 +364,37 @@ impl BackendRuntime {
     }
 }
 
-fn child_exited(inner: &Arc<Mutex<BackendState>>) -> bool {
+fn start_is_owned(state: &BackendState) -> bool {
+    matches!(state.status, BackendStatus::Starting | BackendStatus::Ready)
+}
+
+fn reserve_start(state: &mut BackendState, token: String, readiness_token: String) -> bool {
+    if start_is_owned(state) {
+        return false;
+    }
+    state.token = token;
+    state.readiness_token = Some(readiness_token);
+    state.status = BackendStatus::Starting;
+    state.shutting_down = false;
+    true
+}
+
+fn current_child_id(state: &BackendState) -> Option<u32> {
+    state.child.as_ref().map(|child| child.id())
+}
+
+fn child_exited(inner: &Arc<Mutex<BackendState>>, expected_child_id: Option<u32>) -> bool {
     let mut state = inner.lock().expect("backend state poisoned");
+    if expected_child_id.is_some() && current_child_id(&state) != expected_child_id {
+        return true;
+    }
+    !child_running(&mut state)
+}
+
+fn child_running(state: &mut BackendState) -> bool {
     let result = match state.child.as_mut() {
         Some(child) => child.try_wait(),
-        None => return true,
+        None => return false,
     };
     match result {
         Ok(Some(status)) => {
@@ -360,14 +403,16 @@ fn child_exited(inner: &Arc<Mutex<BackendState>>) -> bool {
             } else {
                 BackendStatus::Error
             };
-            append_diagnostic(&mut state, format!("本地服务已退出：{status}"));
-            true
+            state.readiness_token = None;
+            append_diagnostic(state, format!("本地服务已退出：{status}"));
+            false
         }
-        Ok(None) => false,
+        Ok(None) => true,
         Err(error) => {
             state.status = BackendStatus::Error;
-            append_diagnostic(&mut state, format!("无法读取本地服务状态：{error}"));
-            true
+            state.readiness_token = None;
+            append_diagnostic(state, format!("无法读取本地服务状态：{error}"));
+            false
         }
     }
 }
@@ -381,12 +426,44 @@ fn append_diagnostic(state: &mut BackendState, message: String) {
         .push_back(message.replace(&state.token, "***"));
 }
 
-fn read_output<R: Read + Send + 'static>(output: R, inner: Arc<Mutex<BackendState>>) {
+fn read_output<R: Read + Send + 'static>(
+    output: R,
+    inner: Arc<Mutex<BackendState>>,
+    readiness_token: Option<String>,
+) {
     thread::spawn(move || {
-        for line in BufReader::new(output).lines().map_while(Result::ok) {
-            append_diagnostic(&mut inner.lock().expect("backend state poisoned"), line);
+        let mut reader = BufReader::new(output);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {
+                    if let (Some(readiness_token), Ok(line)) =
+                        (readiness_token.as_deref(), std::str::from_utf8(&line))
+                    {
+                        accept_readiness(
+                            &mut inner.lock().expect("backend state poisoned"),
+                            line.trim_end_matches(['\r', '\n']),
+                            readiness_token,
+                        );
+                    }
+                }
+            }
         }
     });
+}
+
+fn accept_readiness(state: &mut BackendState, line: &str, readiness_token: &str) {
+    if !matches!(state.status, BackendStatus::Starting)
+        || state.readiness_token.as_deref() != Some(readiness_token)
+        || line.strip_prefix(READY_PREFIX) != Some(readiness_token)
+    {
+        return;
+    }
+    state.readiness_token = None;
+    state.status = BackendStatus::Ready;
+    append_diagnostic(state, "本地服务已就绪。".into());
 }
 
 #[cfg(windows)]
@@ -411,13 +488,6 @@ fn force_kill(child: &mut Child) {
 
 fn address() -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], PORT))
-}
-
-fn health_ready() -> bool {
-    http_request("GET", "/api/health", None).is_ok_and(|response| {
-        response.starts_with("HTTP/1.1 200")
-            && response.contains("\"service\":\"mediacrawler-desktop\"")
-    })
 }
 
 fn http_request(method: &str, path: &str, token: Option<&str>) -> std::io::Result<String> {
@@ -516,9 +586,21 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        append_diagnostic, prepare_data_layout, session_token, BackendState, BackendStatus,
+        accept_readiness, append_diagnostic, prepare_data_layout, reserve_start, session_token,
+        BackendState, BackendStatus, READY_PREFIX,
     };
     use std::collections::VecDeque;
+
+    fn state(status: BackendStatus) -> BackendState {
+        BackendState {
+            child: None,
+            status,
+            token: "session-secret".into(),
+            readiness_token: Some("ready-secret".into()),
+            diagnostics: VecDeque::new(),
+            shutting_down: false,
+        }
+    }
 
     #[test]
     fn token_is_random_hex() {
@@ -531,15 +613,58 @@ mod tests {
 
     #[test]
     fn diagnostics_redact_session_token() {
-        let mut state = BackendState {
-            child: None,
-            status: BackendStatus::Ready,
-            token: "session-secret".into(),
-            diagnostics: VecDeque::new(),
-            shutting_down: false,
-        };
+        let mut state = state(BackendStatus::Ready);
         append_diagnostic(&mut state, "Authorization: session-secret".into());
         assert_eq!(state.diagnostics.pop_front().unwrap(), "Authorization: ***");
+    }
+
+    #[test]
+    fn start_reservation_keeps_the_first_owned_child_tokens() {
+        let mut state = state(BackendStatus::Disconnected);
+        state.readiness_token = None;
+        assert!(reserve_start(
+            &mut state,
+            "first-session".into(),
+            "first-ready".into(),
+        ));
+        assert!(!reserve_start(
+            &mut state,
+            "second-session".into(),
+            "second-ready".into(),
+        ));
+        assert_eq!(state.token, "first-session");
+        assert_eq!(state.readiness_token.as_deref(), Some("first-ready"));
+        assert!(matches!(state.status, BackendStatus::Starting));
+    }
+
+    #[test]
+    fn readiness_requires_the_current_child_secret_and_drops_raw_output() {
+        let mut state = state(BackendStatus::Starting);
+        accept_readiness(&mut state, "untrusted output", "ready-secret");
+        accept_readiness(
+            &mut state,
+            &format!("{READY_PREFIX}wrong-secret"),
+            "ready-secret",
+        );
+        assert!(matches!(state.status, BackendStatus::Starting));
+        assert!(state.diagnostics.is_empty());
+
+        accept_readiness(
+            &mut state,
+            &format!("{READY_PREFIX}ready-secret"),
+            "ready-secret",
+        );
+        assert!(matches!(state.status, BackendStatus::Ready));
+        assert_eq!(state.diagnostics.as_slices().0, ["本地服务已就绪。"]);
+
+        state.status = BackendStatus::Starting;
+        state.readiness_token = Some("new-secret".into());
+        accept_readiness(
+            &mut state,
+            &format!("{READY_PREFIX}ready-secret"),
+            "ready-secret",
+        );
+        assert!(matches!(state.status, BackendStatus::Starting));
     }
 
     #[test]

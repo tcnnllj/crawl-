@@ -2,9 +2,9 @@
 
 ## Development startup
 
-In development Tauri mode the Rust host generates a 256-bit session token, starts the product `.venv` Python with `-m backend.api` and an explicit product working directory, and passes the loopback host, fixed port, and token only through child environment variables. Rust owns that Backend process tree; it never invokes MediaCrawler CLI and never kills processes by name or port.
+In development Tauri mode the Rust host serializes child startup through its owned-state lock, generates a fresh 256-bit session token and a separate one-time readiness token for each child, starts the product `.venv` Python with `-m backend.api` and an explicit product working directory, and passes the loopback host and tokens only through child environment variables. Rust owns that Backend process tree; it never invokes MediaCrawler CLI and never kills processes by name or port.
 
-The React runtime initially shows a local-service startup screen. Rust polls `GET /api/health` every 200 ms for at most 10 seconds and accepts only `service=mediacrawler-desktop`. Port 8765 being occupied, process exit, spawn failure, or readiness timeout becomes an error screen with bounded redacted diagnostics and a restart action. Browser-only Vite defaults to the in-memory mock client; Tauri defaults to the real client.
+The React runtime initially shows a local-service startup screen. The child emits an opaque `MEDIACRAWLER_READY` marker only after Uvicorn starts; Rust accepts it only from its current child stdout when it matches the fresh one-time readiness token. A process merely occupying port 8765 cannot make Rust expose the Bearer session token. Child stdout/stderr are drained but never copied into diagnostics. Port 8765 being occupied, process exit, spawn failure, or readiness timeout becomes an error screen with bounded fixed diagnostics and a restart action; transient status-read failures continue polling. Browser-only Vite defaults to the in-memory mock client; Tauri defaults to the real client.
 
 ## Production startup
 
@@ -18,7 +18,7 @@ Task events use `ws://127.0.0.1:8765/api/tasks/<id>/events` with `mediacrawler` 
 
 ## Shutdown
 
-Closing the Tauri window is intercepted. Rust sends authenticated `POST /api/shutdown`, waits up to eight seconds, and only then kills its owned PID tree if necessary. Uvicorn exits through its normal lifespan so `TaskService.shutdown()` stops the active crawler path. Backend stdout/stderr diagnostics are bounded to 100 lines and replace the session token before entering memory.
+Closing the Tauri window is intercepted. Rust sends authenticated `POST /api/shutdown` only after the current owned child has proved ready, waits up to eight seconds, and only then kills its owned PID tree if necessary. Uvicorn exits through its normal lifespan so `TaskService.shutdown()` stops the active crawler path. Backend stdout/stderr are drained without entering diagnostics; fixed host diagnostics remain bounded to 100 lines and redact the session token.
 
 ## Security and development boundary
 

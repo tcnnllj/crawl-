@@ -2,9 +2,9 @@
 
 > 状态：产品设计基线
 >
-> 更新日期：2026-09-10
+> 更新日期：2026-09-13
 >
-> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS，Phase AI-2 PASS，Phase AI-3 Agent Runtime PASS，Phase AI-4 Analysis / Report Generator PASS，Phase AI-5 Model Settings + Windows Secure Credential Store + Local Agent API PASS，Phase AI-6 Desktop AI Workspace PASS。
+> 当前进度：Phase 12.4 PASS，Phase 13 PASS，Phase AI-1 PASS，Phase AI-2 PASS，Phase AI-3 Agent Runtime PASS，Phase AI-4 Analysis / Report Generator PASS，Phase AI-5 Model Settings + Windows Secure Credential Store + Local Agent API PASS，Phase AI-6 Desktop AI Workspace PASS；AI-7 最小安全加固、模型可见工具契约修复、全量回归与 installer build 已完成并作为 V1 源码快照提交，但真实模型/平台与 clean-install 验收尚未完成。V2 产品需求已形成执行方案，尚未实现。
 
 ## 1. 产品定位
 
@@ -206,6 +206,7 @@ ToolResult: call_id, tool_name, success, data, error_code, error_message
 platform_search()
 platform_detail()
 platform_comments()
+get_task_status()
 query_results()
 analyze_dataset()
 generate_report()
@@ -214,6 +215,9 @@ generate_report()
 验收边界：
 
 - `platform_*` 只能通过 `TaskService` 创建/启动任务。
+- 三个 `platform_*` 的模型可见 `platform` enum/名称直接派生自现有 `PlatformRegistry`，不维护第二份平台列表；`platform_search.maxItems` 同时说明当前平台的最小值。Registry/`CrawlerRequest` 仍是实际执行时的唯一校验权威。
+- `get_task_status()` 只能通过 `TaskService` 查询状态并在总等待上限内轮询；终态时只经 `ResultService` 返回脱敏 dataset metadata，不读取 SQLite、不检查进程、不控制 crawler。
+- `get_task_status.taskId` 应来自 `platform_*` 的返回值或用户明确提供的 ID，不能用猜测 ID 作健康检查；不存在的 ID 归为 `TOOL_INVALID_ARGUMENTS`，不泄露底层异常。
 - `query_results()` 只能通过 `ResultService` 查询任务归属数据。
 - `analyze_dataset()` 和 `generate_report()` 由 AI-4 实现；它们只经 `AnalysisService → ResultService` 处理 task/dataset 明确归属的脱敏数据。
 - 工具输入必须校验 allowlist、平台能力、crawler type、数量范围和任务归属。
@@ -248,18 +252,18 @@ AgentResponse: text, status, steps, tool_calls_count, error_code?, model_error_c
 
 - `max_steps` 只接受整数 1..20，每轮最多 8 个 ToolCall；整批数量和重复调用 ID 在任何工具执行前检查。
 - 工具严格串行，仅经 `ToolRegistry.execute()` 做 allowlist/schema/handler 校验；每次模型调用只发送 Registry 的 `ToolDefinition`。
-- `platform_search/detail/comments` 仍然只创建并排队现有任务，返回 `taskId/status`，不意味着采集完成。已排队任务的生命周期继续由 TaskService 管理。
-- `query_results` 仍要求已有 `taskId/datasetId`，默认 20 条、最多 50 条，继续使用 ResultService 归属校验和 Registry 50,000 字符结果上限；本阶段不新增等待任务或发现 dataset 的工具。
+- `platform_search/detail/comments` 仍然只创建并排队现有任务，返回 `taskId/status`，不意味着采集完成。`get_task_status(taskId, waitSeconds?)` 是唯一等待桥接：最多等待 120 秒、固定轮询、传播取消，且只在终态返回 Result Center 已归属的 dataset ID/type/format/count；已排队任务的生命周期继续由 TaskService 管理。
+- `query_results` 仍要求已有 `taskId/datasetId`，默认 20 条、最多 50 条，继续使用 ResultService 归属校验和 Registry 50,000 字符结果上限。
 - Runtime 在有 ResultService 时将其 Model Adapter 绑定到 Registry 的内存 `AnalysisService`；`analyze_dataset` 和 `generate_report` 不改变现有 loop、也不创建第二个 Agent loop。
 - 整次运行使用同一个单调时钟 deadline，默认 300 秒、可配置范围 `(0, 600]`；等待模型/工具时传播取消。现有同步 handler 不能被 asyncio 抢占，返回后立即检查 deadline，不继续执行后续调用；Runtime 不创建线程或管理 crawler 进程。
 - `CancelledError` 直接向上传播到调用方/现有工具取消路径。取消 Agent 不自动撤回此前已排队任务，不引入第二套任务所有权或 stop 语义。
 - 上下文上限为 200,000 个 JSON 字符（`ensure_ascii=False`、紧凑分隔符，计入工具定义和消息的统一契约序列化）；每次追加后和模型调用前检查。最终文本另限 200,000 字符。这是字符预算，不估算 token，不引入 tokenizer。
-- prompt、普通 assistant text、工具回传复用 `redact_text/sanitize_recursive`；工具失败只回传安全错误码和静态消息，不回显异常、traceback 或 provider body。
+- prompt、普通 assistant text、工具回传复用 `redact_text/sanitize_recursive`；Model Adapter 也会按当前配置的精确 credential 再次清理 provider-controlled text/ToolCall data。工具失败只回传安全错误码和静态消息；对平台参数和 taskId 有固定的纠正提示，但不回显异常、traceback 或 provider body。
 - 未知/无效/unavailable/handler 失败作为 ToolResult 交回模型，允许下一轮纠正；模型错误终止运行，仅保留 allowlisted 子码。
 
 稳定 Runtime 错误：`AGENT_REQUEST_INVALID`（请求构造异常）、`AGENT_MODEL_ERROR`、`AGENT_STEP_LIMIT`、`AGENT_TOOL_CALL_LIMIT`、`AGENT_CONTEXT_LIMIT`、`AGENT_TIMEOUT`、`AGENT_ERROR`。运行错误返回 `status=error`、空文本和已开始的调用计数；成功返回 `status=completed`。
 
-AI-5 已提供只绑定现有本地 Bearer session 的 HTTP Agent API；仍没有 AI UI、durable Agent Task、conversation persistence、完整 Planner 或云端入口。
+AI-5 已提供只绑定现有本地 Bearer session 的 HTTP Agent API；AI-6 已提供单次 Desktop AI Workspace。当前仍没有 durable Agent Task、conversation persistence、完整 Planner 或云端入口。
 
 ## 11. Phase AI-4 Analysis / Report Generator
 
@@ -300,7 +304,7 @@ generate_report(AnalysisResult, timeoutSeconds?)
 - `/#/settings?tab=ai` 提供 Profile 列表、新建、编辑、删除、默认模型、启用状态、凭据状态、凭据更新/删除和连接测试。提供商值与 AI-5 的 `ModelProvider` 一致；模型名是文本输入，不伪造模型发现列表。
 - API Key 仅是受控 `Input.Password` 的当前表单内存值；保存成功后立即清空。页面不读取、显示、持久化、日志化或在错误提示中回显 API Key；只使用后端的 `credentialPresent` 投影。
 - 已有凭据时，Desktop 禁止在 UI 中修改 provider 或 endpoint，并提示先删除 API Key；后端仍为唯一权威。删除 Profile/凭据均需确认。
-- `/#/ai` 只对已启用且有凭据的 Profile 提供选择，默认选择后端 `isDefault`。无可用模型时显示设置入口；单次同步运行只有 idle/running/completed/failed 状态，并禁止重复提交。
+- `/#/ai` 对已启用的 Profile 提供选择，默认选择后端 `isDefault`；Custom Endpoint 在服务端允许时可没有凭据，其他 provider 仍要求凭据。无可用模型时显示设置入口；单次同步运行只有 idle/running/completed/failed 状态，并禁止重复提交。
 - Agent 输出是 React 转义的预格式化文本，不执行模型返回的 HTML、脚本或链接；不显示 hidden reasoning、chain of thought 或 scratchpad。当前结果只保留在页面内存，后端重启或刷新会丢失。
 - Tauri capability 保持 `core:default`，无 shell、filesystem、opener、sidecar 或 crawler 权限扩张；无新增依赖。
 
@@ -312,6 +316,12 @@ generate_report(AnalysisResult, timeoutSeconds?)
 - 绕过现有 TaskService、Scheduler、CrawlerGateway、PlatformAdapter 或 Result Center。
 - 为未来阶段创建空目录、空类或占位 API。
 
-## 15. 设计变更规则
+## 15. V2 Planning Snapshot
+
+V2 需求已整理到 `docs/DEEP_REVIEW_2026-09-13.md`。计划范围包括：模型调用只保留 API 入口、普通用户界面隐藏模型名称与 endpoint、多平台多消息源自适应权重、视频内容解析、AI-only 爬取、可替换可勾选爬虫引擎，以及面向新手的前端精简。
+
+这些能力尚未进入产品代码。实现时必须继续沿用本 SDD 的安全边界：模型凭据不落明文，AI 不绕过 TaskService / Scheduler / CrawlerGateway / PlatformAdapter / Result Center，证据和权重必须可审计，视频解析必须保留来源、时间戳和覆盖率。
+
+## 16. 设计变更规则
 
 实现与本文不一致时，必须在同一变更中更新 `SDD.md` 和 `HANDOFF.md`。未进入当前阶段的目录、表和抽象不提前创建。

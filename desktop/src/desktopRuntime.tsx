@@ -46,6 +46,7 @@ export function DesktopRuntime({ children }: { children: ReactNode }) {
     ? { status: "ready", baseUrl: "Mock", token: null, diagnostics: [] }
     : { status: "starting", baseUrl: "http://127.0.0.1:8765", token: null, diagnostics: [] });
   const [client, setClient] = useState<TaskApiClient | null>(() => mode === "mock" ? new MockTaskApiClient() : null);
+  const [pollGeneration, setPollGeneration] = useState(0);
   const clientKey = useRef("");
 
   useEffect(() => {
@@ -63,6 +64,7 @@ export function DesktopRuntime({ children }: { children: ReactNode }) {
             setClient(new HttpTaskApiClient({ baseUrl: next.baseUrl, token: next.token }));
           }
         } else {
+          clientKey.current = "";
           setClient(null);
         }
         setSnapshot(next.status === "ready" && !next.token
@@ -70,7 +72,9 @@ export function DesktopRuntime({ children }: { children: ReactNode }) {
           : next);
         timer = window.setTimeout(refresh, next.status === "ready" ? 1_000 : 200);
       } catch {
-        if (active) setSnapshot((current) => ({ ...current, status: "error", diagnostics: ["无法读取桌面运行时状态。"] }));
+        if (!active) return;
+        setSnapshot((current) => ({ ...current, status: "error", diagnostics: ["无法读取桌面运行时状态。"] }));
+        timer = window.setTimeout(refresh, 200);
       }
     };
     void refresh();
@@ -78,9 +82,10 @@ export function DesktopRuntime({ children }: { children: ReactNode }) {
       active = false;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [mode]);
+  }, [mode, pollGeneration]);
 
   const retry = async () => {
+    clientKey.current = "";
     setClient(null);
     setSnapshot((current) => ({ ...current, status: "starting" }));
     try {
@@ -91,6 +96,8 @@ export function DesktopRuntime({ children }: { children: ReactNode }) {
         status: "error",
         diagnostics: [...current.diagnostics, error instanceof Error ? error.message : String(error)],
       }));
+    } finally {
+      setPollGeneration((generation) => generation + 1);
     }
   };
 

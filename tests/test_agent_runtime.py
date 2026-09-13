@@ -157,6 +157,35 @@ def test_failed_tool_result_returns_to_model_without_expanding_allowlist(call, e
     assert tasks.created == []
 
 
+def test_failed_platform_and_task_status_calls_receive_safe_recovery_guidance():
+    class StatusTaskService(FakeTaskService):
+        def __init__(self):
+            super().__init__()
+            self.result_service = object()
+
+        async def get_task(self, _task_id):
+            raise KeyError("not exposed")
+
+    model = FakeModel(
+        completion(calls=[
+            tool_call(arguments={"platform": "twitter", "keywords": "stocks"}, call_id="search"),
+            tool_call("get_task_status", {"taskId": "guessed-id", "waitSeconds": 0}, "status"),
+        ]),
+        completion("I need a supported platform and a real task ID."),
+    )
+
+    result = asyncio.run(AgentRuntime(model, ToolRegistry(StatusTaskService())).run(
+        AgentRequest(prompt="Check markets.")
+    ))
+
+    assert result.status == "completed"
+    returned = [message.tool_result for message in model.requests[1].messages if message.role == "tool"]
+    assert [(item.tool_name, item.error_code, item.error_message) for item in returned] == [
+        ("platform_search", "TOOL_INVALID_ARGUMENTS", "Use only the platform IDs and input constraints in this tool's schema."),
+        ("get_task_status", "TOOL_INVALID_ARGUMENTS", "Use a taskId returned by a platform tool or explicitly supplied by the user; this is not a health check."),
+    ]
+
+
 def test_query_results_keeps_pagination_and_sanitizes_returned_records():
     class FakeResultService:
         def get_records(self, *arguments):
@@ -180,6 +209,29 @@ def test_query_results_keeps_pagination_and_sanitizes_returned_records():
     assert returned.data["total"] == 3
     assert returned.data["items"][0]["normalized"]["id"] == "record-2"
     assert "record-secret" not in model.requests[1].model_dump_json()
+
+
+def test_sync_result_reads_do_not_hold_the_agent_deadline():
+    class SlowResultService:
+        def get_records(self, *_arguments):
+            time.sleep(0.2)
+            return [], 0
+
+    registry = ToolRegistry(FakeTaskService(), SlowResultService())
+    model = FakeModel(completion(calls=[tool_call("query_results", {
+        "taskId": "task-0", "datasetId": "dataset-0",
+    })]))
+
+    async def scenario():
+        started = time.monotonic()
+        result = await AgentRuntime(model, registry).run(
+            AgentRequest(prompt="Read.", timeout_seconds=0.05)
+        )
+        return result, time.monotonic() - started
+
+    result, elapsed = asyncio.run(scenario())
+    assert result.error_code == "AGENT_TIMEOUT"
+    assert elapsed < 0.15
 
 
 @pytest.mark.parametrize("stable_error", [False, True])

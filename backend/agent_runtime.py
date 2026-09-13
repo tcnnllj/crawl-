@@ -56,6 +56,15 @@ _TOOL_ERROR_CODES = frozenset({
 })
 
 
+def _safe_tool_error_message(call: ToolCall, error_code: str | None) -> str:
+    if error_code == "TOOL_INVALID_ARGUMENTS":
+        if call.name in {"platform_search", "platform_detail", "platform_comments"}:
+            return "Use only the platform IDs and input constraints in this tool's schema."
+        if call.name == "get_task_status":
+            return "Use a taskId returned by a platform tool or explicitly supplied by the user; this is not a health check."
+    return "Tool call failed."
+
+
 async def _checkpoint(deadline: float) -> None:
     await asyncio.sleep(0)
     if asyncio.get_running_loop().time() >= deadline:
@@ -127,10 +136,10 @@ class AgentRuntime:
                         role="assistant", content=redact_text(response.text), tool_calls=safe_calls
                     ))
                     self._check_context(messages, tools)
-                    for call, safe_call in zip(response.tool_calls, safe_calls):
+                    for safe_call in safe_calls:
                         await _checkpoint(deadline)
                         tool_calls_count += 1
-                        result = await self.registry.execute(call)
+                        result = await self.registry.execute(safe_call)
                         await _checkpoint(deadline)
                         # Correlation comes from the call, never from handler output.
                         if result.success:
@@ -143,7 +152,7 @@ class AgentRuntime:
                                 callId=safe_call.id, toolName=safe_call.name, success=False,
                                 errorCode=(result.error_code if result.error_code in _TOOL_ERROR_CODES
                                            else "TOOL_EXECUTION_FAILED"),
-                                errorMessage="Tool call failed.",
+                                errorMessage=_safe_tool_error_message(safe_call, result.error_code),
                             )
                         messages.append(ModelMessage(role="tool", tool_result=safe_result))
                         self._check_context(messages, tools)

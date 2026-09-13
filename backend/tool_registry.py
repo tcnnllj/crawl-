@@ -6,7 +6,9 @@ from typing import Any, Awaitable, Callable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .contract import CrawlerRequest, sanitize_recursive
-from .result import ResultError
+from .platforms import list_platforms
+from .result import ResultError, ResultNotFoundError
+from .task import TERMINAL_STATUSES
 from .task_service import TaskService
 
 
@@ -85,6 +87,19 @@ class _QueryResultsInput(BaseModel):
     query: str = Field("", max_length=200)
 
 
+class _TaskStatusInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    task_id: str = Field(
+        alias="taskId", min_length=1, max_length=128,
+        description=(
+            "Use a taskId returned by a platform tool or explicitly supplied by the user. "
+            "Do not invent IDs or use this tool as a backend health check."
+        ),
+    )
+    wait_seconds: float = Field(30, alias="waitSeconds", ge=0, le=120)
+
+
 class _AnalyzeDatasetInput(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
@@ -116,6 +131,7 @@ class _RegisteredTool:
 
 class ToolRegistry:
     MAX_DATA_CHARS = 50_000
+    TASK_STATUS_POLL_SECONDS = 1
 
     def __init__(self, task_service: TaskService, result_service=None, analysis_service=None):
         self.task_service = task_service
@@ -123,19 +139,46 @@ class ToolRegistry:
         self.analysis_service = analysis_service
         self._tools: dict[str, _RegisteredTool] = {}
         self.register(
-            _definition("platform_search", "Create and queue a platform search task.", _PlatformSearchInput),
+            _definition(
+                "platform_search",
+                "Create and queue a search on a supported platform. The platform schema lists the only "
+                "valid IDs; this product does not search arbitrary external sites. Returns taskId, which "
+                "can be passed to get_task_status to wait for results. A request outside that list is an "
+                "unsupported scope, not a backend outage.",
+                _PlatformSearchInput,
+            ),
             _PlatformSearchInput,
             self._platform_search,
         )
         self.register(
-            _definition("platform_detail", "Create and queue a platform detail task.", _PlatformDetailInput),
+            _definition(
+                "platform_detail",
+                "Create and queue a detail task on a supported platform. Use only the platform IDs in "
+                "the schema. Returns taskId, which can be passed to get_task_status.",
+                _PlatformDetailInput,
+            ),
             _PlatformDetailInput,
             self._platform_detail,
         )
         self.register(
-            _definition("platform_comments", "Create and queue a platform comment task.", _PlatformCommentsInput),
+            _definition(
+                "platform_comments",
+                "Create and queue a comment task on a supported platform. Use only the platform IDs in "
+                "the schema. Returns taskId, which can be passed to get_task_status.",
+                _PlatformCommentsInput,
+            ),
             _PlatformCommentsInput,
             self._platform_comments,
+        )
+        self.register(
+            _definition(
+                "get_task_status",
+                "Wait a bounded time for one task created by a platform tool (or explicitly supplied by "
+                "the user) and discover its sanitized result datasets. It is not a backend health check.",
+                _TaskStatusInput,
+            ),
+            _TaskStatusInput,
+            self._get_task_status,
         )
         self.register(
             _definition("query_results", "Read one sanitized, paginated Result Center dataset.", _QueryResultsInput),
@@ -286,11 +329,36 @@ class ToolRegistry:
         )
         return _task(await self.task_service.create_task(request, auto_start=True))
 
-    def _query_results(self, value: _QueryResultsInput) -> dict:
+    async def _get_task_status(self, value: _TaskStatusInput) -> dict:
         if self.result_service is None:
             raise ToolRegistryError("TOOL_UNAVAILABLE", "Result service is unavailable.")
-        records, total = self.result_service.get_records(
-            value.task_id, value.dataset_id, value.offset, value.limit, value.query
+        deadline = asyncio.get_running_loop().time() + value.wait_seconds
+        while True:
+            try:
+                task = await self.task_service.get_task(value.task_id)
+            except KeyError:
+                raise ToolRegistryError(
+                    "TOOL_INVALID_ARGUMENTS", "Task ID must come from a platform tool or the user."
+                ) from None
+            result = None
+            if task.status in TERMINAL_STATUSES:
+                try:
+                    result = await asyncio.to_thread(self.result_service.get_task_result, task.id)
+                except ResultNotFoundError:
+                    pass
+            if result is not None or asyncio.get_running_loop().time() >= deadline:
+                return _task_status(task, result)
+            await asyncio.sleep(min(
+                self.TASK_STATUS_POLL_SECONDS,
+                deadline - asyncio.get_running_loop().time(),
+            ))
+
+    async def _query_results(self, value: _QueryResultsInput) -> dict:
+        if self.result_service is None:
+            raise ToolRegistryError("TOOL_UNAVAILABLE", "Result service is unavailable.")
+        records, total = await asyncio.to_thread(
+            self.result_service.get_records,
+            value.task_id, value.dataset_id, value.offset, value.limit, value.query,
         )
         return {
             "taskId": value.task_id,
@@ -325,10 +393,37 @@ class ToolRegistry:
 
 
 def _definition(name: str, description: str, model: type[BaseModel]) -> ToolDefinition:
+    schema = model.model_json_schema(by_alias=True)
+    if name in {"platform_search", "platform_detail", "platform_comments"}:
+        crawler_type = "search" if name == "platform_search" else "detail"
+        platforms = [
+            definition
+            for definition in list_platforms()
+            if crawler_type in definition.crawler_types
+            and (name != "platform_comments" or definition.comments)
+        ]
+        platform_names = ", ".join(
+            f"{definition.id} ({definition.display_name})" for definition in platforms
+        )
+        schema["properties"]["platform"].update(
+            enum=[definition.id for definition in platforms],
+            description=(
+                f"Use only one supported platform ID: {platform_names}. Requests outside this list are "
+                "unsupported, not a backend outage."
+            ),
+        )
+        if name == "platform_search":
+            minimums = "; ".join(
+                f"{definition.id} >= {definition.search_min_items}" for definition in platforms
+            )
+            schema["properties"]["maxItems"]["description"] = (
+                "Optional. Omit it to use the selected platform default. If supplied, use 1..200 and "
+                f"respect these platform minimums: {minimums}."
+            )
     return ToolDefinition(
         name=name,
         description=description,
-        inputSchema=model.model_json_schema(by_alias=True),
+        inputSchema=schema,
     )
 
 
@@ -341,6 +436,23 @@ def _task(task) -> dict:
         "errorCode": task.error_code,
         "errorMessage": task.error_message,
     }
+
+
+def _task_status(task, result=None) -> dict:
+    data = _task(task)
+    data["resultReady"] = result is not None
+    if result is not None:
+        data["resultStatus"] = result.status.value
+        data["datasets"] = [
+            {
+                "datasetId": dataset.id,
+                "type": dataset.dataset_type,
+                "format": dataset.format,
+                "recordCount": dataset.record_count,
+            }
+            for dataset in result.files
+        ]
+    return data
 
 
 def _bounded(value: Any, max_chars: int) -> Any:

@@ -7,8 +7,11 @@ import pytest
 
 from backend.analysis_service import AnalysisRequest, AnalysisService, AnalysisServiceError
 from backend.model_adapter import ModelAdapterError, ModelProvider, ModelRequest, ModelResponse, ModelUsage
+from backend.task import TaskStatus
+from backend.task_service import TaskService
 from backend.tool_registry import ToolCall, ToolRegistry
-from tests.test_results import make_result_service, make_task
+from tests.test_results import WritingEngine, make_result_service, make_task
+from tests.test_tasks import wait_for
 
 
 class FakeModel:
@@ -304,6 +307,77 @@ def test_registry_and_agent_complete_query_analyze_report_without_crawler(tmp_pa
     assert (result.status, result.text, result.tool_calls_count) == ("completed", "Report complete.", 3)
     assert registry.get("analyze_dataset").description.startswith("Analyze one bounded")
     assert registry.get("generate_report").description.startswith("Generate a sourced")
+
+
+def test_agent_can_discover_a_new_task_dataset_and_complete_the_controlled_flow(tmp_path):
+    result_service, repository, engine_root = make_result_service(tmp_path)
+    output = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-10.jsonl"
+    engine = WritingEngine(output)
+    task_service = TaskService(repository, engine, tmp_path / "data", result_service=result_service)
+    async def complete_search(request):
+        task_id = request.messages[-1].tool_result.data["taskId"]
+        await wait_for(task_service, task_id, TaskStatus.RUNNING)
+        engine.finish()
+        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[
+            ToolCall(id="status", name="get_task_status", arguments={"taskId": task_id, "waitSeconds": 1}),
+        ])
+
+    def query_call(request):
+        status = request.messages[-1].tool_result.data
+        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[
+            ToolCall(id="query", name="query_results", arguments={
+                "taskId": status["taskId"], "datasetId": status["datasets"][0]["datasetId"],
+            }),
+        ])
+
+    def analysis_call(request):
+        page = request.messages[-1].tool_result.data
+        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[
+            ToolCall(id="analysis", name="analyze_dataset", arguments={
+                "taskId": page["taskId"], "datasetId": page["datasetId"],
+                "analysisGoal": "Summarize the public signal.",
+            }),
+        ])
+
+    def report_call(request):
+        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[
+            ToolCall(id="report", name="generate_report", arguments={
+                "analysis": request.messages[-1].tool_result.data,
+            }),
+        ])
+
+    model = FakeModel(
+        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[
+            ToolCall(id="search", name="platform_search", arguments={"platform": "xhs", "keywords": "AI"}),
+        ]),
+        complete_search,
+        query_call,
+        analysis_call,
+        response(analysis_payload("AI")),
+        report_call,
+        response(report_payload("AI")),
+        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="Report complete."),
+    )
+    registry = ToolRegistry(task_service, result_service)
+    registry.TASK_STATUS_POLL_SECONDS = 0.01
+    from backend.agent_runtime import AgentRequest, AgentRuntime
+
+    async def scenario():
+        try:
+            return await AgentRuntime(model, registry).run(
+                AgentRequest(prompt="Collect a small public AI sample and report it.", timeout_seconds=5)
+            )
+        finally:
+            await task_service.shutdown()
+
+    result = asyncio.run(scenario())
+
+    assert (result.status, result.text, result.tool_calls_count) == ("completed", "Report complete.", 5)
+    status = model.requests[2].messages[-1].tool_result.data
+    report = model.requests[-1].messages[-1].tool_result.data
+    assert status["resultReady"] is True and len(status["datasets"]) == 1
+    assert report["sources"][0]["taskId"] == status["taskId"]
+    assert report["sources"][0]["datasetId"] == status["datasets"][0]["datasetId"]
 
 
 def test_analysis_service_has_no_forbidden_boundaries_or_file_access():

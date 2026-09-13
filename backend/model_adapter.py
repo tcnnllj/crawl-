@@ -18,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+from .contract import redact_text, sanitize_recursive
 from .tool_registry import ToolCall, ToolDefinition, ToolResult
 
 
@@ -374,33 +375,52 @@ class ModelAdapter:
             raise ModelAdapterError(
                 "MODEL_RESPONSE_INVALID", "Model service returned no text content."
             )
+        secret = self.config.api_key.get_secret_value() if self.config.api_key else ""
         return ModelResponse(
             provider=self.config.provider,
-            model=str(data.get("model") or data.get("modelVersion") or self.config.model),
-            text=text,
-            finish_reason=reason,
+            model=_redact_provider_value(
+                str(data.get("model") or data.get("modelVersion") or self.config.model), secret
+            ),
+            text=_redact_provider_value(text, secret),
+            finish_reason=_redact_provider_value(reason, secret) if isinstance(reason, str) else reason,
             usage=usage,
-            tool_calls=tool_calls,
+            tool_calls=[
+                ToolCall.model_validate(_redact_provider_value(call.model_dump(mode="json"), secret))
+                for call in tool_calls
+            ],
         )
 
     def _parse_stream_event(self, event: dict) -> ModelChunk | None:
         try:
+            secret = self.config.api_key.get_secret_value() if self.config.api_key else ""
             if self.config.provider is ModelProvider.CLAUDE:
                 if event.get("type") == "content_block_delta":
-                    return ModelChunk(text=event.get("delta", {}).get("text", ""))
+                    return ModelChunk(text=_redact_provider_value(event.get("delta", {}).get("text", ""), secret))
                 if event.get("type") == "message_delta":
-                    return ModelChunk(finish_reason=event.get("delta", {}).get("stop_reason"))
+                    reason = event.get("delta", {}).get("stop_reason")
+                    return ModelChunk(
+                        finish_reason=_redact_provider_value(reason, secret)
+                        if isinstance(reason, str) else reason
+                    )
                 return None
             if self.config.provider is ModelProvider.GEMINI:
                 candidate = event.get("candidates", [{}])[0]
+                reason = candidate.get("finishReason")
                 return ModelChunk(
-                    text=_content_text(candidate.get("content", {}).get("parts", [])),
-                    finish_reason=candidate.get("finishReason"),
+                    text=_redact_provider_value(
+                        _content_text(candidate.get("content", {}).get("parts", [])), secret
+                    ),
+                    finish_reason=_redact_provider_value(reason, secret)
+                    if isinstance(reason, str) else reason,
                 )
             choice = event.get("choices", [{}])[0]
+            reason = choice.get("finish_reason")
             return ModelChunk(
-                text=_content_text(choice.get("delta", {}).get("content")),
-                finish_reason=choice.get("finish_reason"),
+                text=_redact_provider_value(
+                    _content_text(choice.get("delta", {}).get("content")), secret
+                ),
+                finish_reason=_redact_provider_value(reason, secret)
+                if isinstance(reason, str) else reason,
             )
         except (AttributeError, IndexError, TypeError, ValidationError, ValueError):
             raise ModelAdapterError(
@@ -480,6 +500,21 @@ def _content_text(content) -> str:
         and not part.get("thought")
         and part.get("type", "text") == "text"
     )
+
+
+def _redact_provider_value(value, secret: str):
+    """Keep a configured credential out of provider-controlled text and tool data."""
+    if isinstance(value, str):
+        safe = redact_text(value)
+        return safe.replace(secret, "***") if secret else safe
+    if isinstance(value, dict):
+        return {
+            _redact_provider_value(str(key), secret): _redact_provider_value(item, secret)
+            for key, item in sanitize_recursive(value).items()
+        }
+    if isinstance(value, list):
+        return [_redact_provider_value(item, secret) for item in sanitize_recursive(value)]
+    return value
 
 
 def _openai_message(message: ModelMessage) -> dict:

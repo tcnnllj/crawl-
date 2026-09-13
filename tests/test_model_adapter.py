@@ -267,6 +267,38 @@ def test_openai_compatible_tool_definition_mapping_and_call_parsing(provider):
     asyncio.run(scenario())
 
 
+def test_provider_response_scrubs_the_configured_key_from_text_and_tool_arguments():
+    async def scenario():
+        secret = "adapter-exact-secret"
+
+        async def handler(_request):
+            return httpx.Response(200, json={
+                "choices": [{
+                    "message": {
+                        "content": f"The key is {secret}",
+                        "tool_calls": [{
+                            "id": "call-1", "type": "function",
+                            "function": {
+                                "name": "platform_search",
+                                "arguments": json.dumps({"platform": "xhs", "keywords": secret}),
+                            },
+                        }],
+                    },
+                }],
+            })
+
+        response = await ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key=secret),
+            httpx.MockTransport(handler),
+        ).complete(ModelRequest(messages=[ModelMessage(role="user", content="Search")]))
+
+        assert secret not in response.model_dump_json()
+        assert response.text == "The key is ***"
+        assert response.tool_calls[0].arguments == {"platform": "xhs", "keywords": "***"}
+
+    asyncio.run(scenario())
+
+
 def test_custom_endpoint_uses_openai_protocol_without_required_key():
     async def scenario():
         async def handler(http_request):

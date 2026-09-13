@@ -184,7 +184,9 @@ class AnalysisService:
             raise AnalysisServiceError("REPORT_MODEL_ERROR") from None
 
     async def _analyze(self, request: AnalysisRequest) -> AnalysisResult:
-        records, total = self._read_records(request)
+        # ponytail: read-only Result Center work can finish after cancellation; add a cooperative
+        # iterator only if measured lingering reads become material.
+        records, total = await asyncio.to_thread(self._read_records, request)
         warnings: list[str] = []
         if total == 0:
             result = AnalysisResult(

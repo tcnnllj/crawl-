@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from backend.api import create_app, main
+from backend.api import _serve_with_readiness, create_app, main
 from backend.events import TaskEvent, TaskEventBroker, TaskEventType
 from backend.task import CrawlerTask, TaskStatus, utc_now
 from backend.task_repository import SQLiteTaskRepository
@@ -127,6 +127,38 @@ def test_runner_rejects_non_loopback(monkeypatch):
     monkeypatch.setenv("MEDIACRAWLER_API_HOST", "0.0.0.0")
     with pytest.raises(RuntimeError, match="loopback"):
         main()
+
+
+def test_runner_emits_readiness_only_after_the_server_starts(capsys):
+    async def run():
+        entered = asyncio.Event()
+        allow_start = asyncio.Event()
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class Server:
+            started = False
+
+            async def serve(self):
+                entered.set()
+                await allow_start.wait()
+                self.started = True
+                started.set()
+                await release.wait()
+
+        server = Server()
+        task = asyncio.create_task(_serve_with_readiness(server, "ready-secret"))
+        await entered.wait()
+        await asyncio.sleep(0.02)
+        assert capsys.readouterr().out == ""
+        allow_start.set()
+        await started.wait()
+        await asyncio.sleep(0.02)
+        assert capsys.readouterr().out == "MEDIACRAWLER_READY:ready-secret\n"
+        release.set()
+        await task
+
+    asyncio.run(run())
 
 
 def test_task_crud_order_and_secret_omission(tmp_path):

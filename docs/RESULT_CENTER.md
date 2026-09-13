@@ -10,7 +10,7 @@ Only files matching the task platform, crawler type, and requested format are ca
 
 ## Storage
 
-Result Center was introduced in SQLite schema v2; the current product schema is v7. Its result tables are:
+Result Center was introduced in SQLite schema v2; the current product schema is v8. Its result tables are:
 
 - `task_results`: one summary per task, including task/result status and discovery error;
 - `result_files`: indexed file, dataset type, format, metadata, record range, and parse-error count.
@@ -39,6 +39,8 @@ POST /api/tasks/{task-id}/results/open-folder
 ```
 
 The Desktop Result Center provides task summaries, content/comment tabs, server-side pagination/search, a normalized/raw drawer, JSON/JSONL/CSV export, and a Windows folder action. Task detail links to the matching result. Missing files and discovery/parse/export errors use stable result error codes.
+
+For the in-memory Agent loop, the allowlisted `get_task_status` tool can wait for a task through `TaskService` and reveal only sanitized dataset metadata (`datasetId`, type, format, record count). `query_results` and `analyze_dataset` still enforce the same task/dataset ownership through `ResultService`; the status tool never returns paths, raw records, or another task's data.
 
 ## Security and limits
 

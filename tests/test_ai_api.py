@@ -1,12 +1,14 @@
+import asyncio
 import json
 import sqlite3
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
 from backend.api import create_app
 from backend.credential_store import FakeCredentialStore
-from backend.model_adapter import ModelAdapterError, ModelProvider, ModelResponse
+from backend.model_adapter import ModelAdapter, ModelAdapterError, ModelProvider, ModelResponse
 from backend.task_repository import SQLiteTaskRepository
 from backend.task_service import TaskService
 from backend.tool_registry import ToolCall
@@ -230,3 +232,95 @@ def test_agent_api_rejects_missing_disabled_or_uncredentialed_profiles(tmp_path)
             json={"prompt": "Hello", "modelProfileId": missing["id"], "maxSteps": 0},
         )
         assert (invalid.status_code, invalid.json()["error"]["code"]) == (400, "INVALID_INPUT")
+
+
+def test_agent_api_never_returns_or_persists_a_provider_echoed_credential(tmp_path):
+    calls = 0
+
+    def adapter_factory(config):
+        async def handler(_request):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return httpx.Response(200, json={"choices": [{"message": {
+                    "content": "",
+                    "tool_calls": [{
+                        "id": "call-1", "type": "function",
+                        "function": {
+                            "name": "platform_search",
+                            "arguments": json.dumps({"platform": "xhs", "keywords": SECRET}),
+                        },
+                    }],
+                }}]})
+            return httpx.Response(200, json={"choices": [{"message": {
+                "content": f"Summary: {SECRET}",
+            }}]})
+
+        return ModelAdapter(config, httpx.MockTransport(handler))
+
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    service = TaskService(repository, FakeEngine(), tmp_path / "data")
+    service.data_root.mkdir()
+    store = FakeCredentialStore()
+    client = TestClient(create_app(
+        service, TOKEN, credential_store=store, model_adapter_factory=adapter_factory,
+    ))
+    with client:
+        profile = create_profile(client)
+        set_credential(client, profile["id"])
+        response = client.post("/api/ai/agent/run", headers=AUTH, json={
+            "prompt": "Search public data.", "modelProfileId": profile["id"],
+        })
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
+    assert SECRET not in response.text
+    assert SECRET.encode() not in repository.path.read_bytes()
+
+
+def test_agent_api_rejects_an_overlapping_request(tmp_path):
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    service = TaskService(repository, FakeEngine(), tmp_path / "data")
+    service.data_root.mkdir()
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class BlockingModel:
+        async def complete(self, _request):
+            entered.set()
+            await release.wait()
+            return model_response("First request completed.")
+
+    app = create_app(
+        service,
+        TOKEN,
+        credential_store=FakeCredentialStore(),
+        model_adapter_factory=lambda _config: BlockingModel(),
+    )
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            created = await client.post("/api/ai/models", headers=AUTH, json=profile_payload())
+            assert created.status_code == 200
+            profile_id = created.json()["id"]
+            credential = await client.put(
+                f"/api/ai/models/{profile_id}/credential", headers=AUTH, json={"credential": SECRET},
+            )
+            assert credential.status_code == 200
+
+            first_request = asyncio.create_task(client.post("/api/ai/agent/run", headers=AUTH, json={
+                "prompt": "Wait for the concurrent request.", "modelProfileId": profile_id,
+            }))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=2)
+                overlapping = await client.post("/api/ai/agent/run", headers=AUTH, json={
+                    "prompt": "Do not start a second run.", "modelProfileId": profile_id,
+                })
+                assert (overlapping.status_code, overlapping.json()["error"]["code"]) == (409, "AGENT_BUSY")
+            finally:
+                release.set()
+            completed = await asyncio.wait_for(first_request, timeout=2)
+            assert completed.status_code == 200
+
+    asyncio.run(scenario())

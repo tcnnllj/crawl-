@@ -325,6 +325,7 @@ def create_app(
     )
     api_token = token or os.environ.get("MEDIACRAWLER_API_TOKEN") or secrets.token_urlsafe(32)
     broker = TaskEventBroker()
+    agent_run_lock = asyncio.Lock()
 
     def publish(event_type: str, task_id: str, timestamp: datetime, data: dict) -> None:
         broker.publish(TaskEvent(TaskEventType(event_type), task_id, timestamp, data))
@@ -519,18 +520,21 @@ def create_app(
         dependencies=[Depends(require_token)],
     )
     async def run_agent(request: AgentRunRequest):
-        config = model_settings.resolve_model_config(request.model_profile_id)
-        runtime_request: dict[str, Any] = {"prompt": request.prompt}
-        if request.max_steps is not None:
-            runtime_request["max_steps"] = request.max_steps
-        if request.timeout_seconds is not None:
-            runtime_request["timeout_seconds"] = request.timeout_seconds
-        # A per-run registry prevents one profile's adapter binding from crossing into another run.
-        runtime = AgentRuntime(
-            model_settings.make_model_adapter(config),
-            ToolRegistry(service, service.result_service),
-        )
-        return AgentRunResponse.from_agent_response(await runtime.run(AgentRequest(**runtime_request)))
+        if agent_run_lock.locked():
+            raise APIError(409, "AGENT_BUSY", "Another AI request is already running.")
+        async with agent_run_lock:
+            config = model_settings.resolve_model_config(request.model_profile_id)
+            runtime_request: dict[str, Any] = {"prompt": request.prompt}
+            if request.max_steps is not None:
+                runtime_request["max_steps"] = request.max_steps
+            if request.timeout_seconds is not None:
+                runtime_request["timeout_seconds"] = request.timeout_seconds
+            # A per-run registry prevents one profile's adapter binding from crossing into another run.
+            runtime = AgentRuntime(
+                model_settings.make_model_adapter(config),
+                ToolRegistry(service, service.result_service),
+            )
+            return AgentRunResponse.from_agent_response(await runtime.run(AgentRequest(**runtime_request)))
 
     @app.post("/api/data/clear", dependencies=[Depends(require_token)])
     async def clear_data():
@@ -746,6 +750,15 @@ def create_app(
     return app
 
 
+async def _serve_with_readiness(server: uvicorn.Server, readiness_token: str | None) -> None:
+    serve_task = asyncio.create_task(server.serve())
+    while not server.started and not serve_task.done():
+        await asyncio.sleep(0.01)
+    if server.started and readiness_token:
+        print(f"MEDIACRAWLER_READY:{readiness_token}", flush=True)
+    await serve_task
+
+
 def main() -> None:
     host = os.environ.get("MEDIACRAWLER_API_HOST", "127.0.0.1")
     if host not in {"127.0.0.1", "localhost", "::1"}:
@@ -758,7 +771,7 @@ def main() -> None:
 
     app = create_app(shutdown_callback=request_shutdown)
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, access_log=False))
-    asyncio.run(server.serve())
+    asyncio.run(_serve_with_readiness(server, os.environ.get("MEDIACRAWLER_READY_TOKEN")))
 
 
 if __name__ == "__main__":

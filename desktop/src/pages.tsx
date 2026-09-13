@@ -686,10 +686,10 @@ export function AiModelSettings() {
         message.success("模型配置已保存");
       } else {
         await api.createAiModel(input);
-        message.success("模型配置已创建，请继续设置 API Key");
+        message.success(input.provider === "custom" ? "模型配置已创建" : "模型配置已创建，请继续设置 API Key");
       }
       closeEditor();
-      await refreshProfiles();
+      void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)));
     } catch (reason) {
       message.error(safeAiError(reason));
     } finally {
@@ -709,7 +709,7 @@ export function AiModelSettings() {
       setCredential("");
       setEditing({ ...editing, credentialPresent: true });
       message.success("API Key 已安全保存");
-      await refreshProfiles();
+      void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)));
     } catch (reason) {
       message.error(safeAiError(reason));
     } finally {
@@ -730,7 +730,7 @@ export function AiModelSettings() {
         setCredential("");
         setEditing((current) => current?.id === profile.id ? { ...current, credentialPresent: false } : current);
         message.success("API Key 已删除");
-        await refreshProfiles();
+        void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)));
       } catch (reason) {
         message.error(safeAiError(reason));
         throw reason;
@@ -751,7 +751,7 @@ export function AiModelSettings() {
       try {
         await api.deleteAiModel(profile.id);
         message.success("模型配置已删除");
-        await refreshProfiles();
+        void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)));
       } catch (reason) {
         message.error(safeAiError(reason));
         throw reason;
@@ -766,7 +766,7 @@ export function AiModelSettings() {
     try {
       await api.updateAiModel(profile.id, profileInput(profile, { isDefault: true }));
       message.success("已设为默认模型");
-      await refreshProfiles();
+      void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)));
     } catch (reason) {
       message.error(safeAiError(reason));
     } finally {
@@ -865,7 +865,7 @@ type AgentRunState =
   | { status: "idle" }
   | { status: "running" }
   | { status: "completed"; response: AgentRunResponse }
-  | { status: "failed"; response?: AgentRunResponse; error: string };
+  | { status: "failed"; response?: AgentRunResponse; error: string; retryable: boolean };
 
 export function AiWorkspacePage() {
   const api = useTaskApi();
@@ -917,7 +917,7 @@ export function AiWorkspacePage() {
       return;
     }
     if (!modelProfileId) {
-      setRunState({ status: "failed", error: "请先选择已配置 API Key 且已启用的模型。" });
+      setRunState({ status: "failed", error: "请先选择已启用的模型。", retryable: false });
       return;
     }
     setPromptError(null);
@@ -928,10 +928,15 @@ export function AiWorkspacePage() {
       if (response.status === "completed" && !response.errorCode && !response.modelErrorCode) {
         setRunState({ status: "completed", response });
       } else {
-        setRunState({ status: "failed", response, error: safeAiErrorCode(response.modelErrorCode ?? response.errorCode) });
+        setRunState({
+          status: "failed",
+          response,
+          error: safeAiErrorCode(response.modelErrorCode ?? response.errorCode),
+          retryable: response.toolCallsCount === 0,
+        });
       }
     } catch (reason) {
-      setRunState({ status: "failed", error: safeAiError(reason) });
+      setRunState({ status: "failed", error: safeAiError(reason), retryable: false });
     } finally {
       running.current = false;
     }
@@ -939,7 +944,7 @@ export function AiWorkspacePage() {
 
   const available = availableAiProfiles(profiles);
   if (loading) return <LoadingBlock />;
-  return <Page title="AI 工作区" subtitle="选择已配置模型，输入自然语言研究需求并查看本次执行结果">
+  return <Page title="AI 工作区" subtitle="选择已启用模型，输入自然语言研究需求并查看本次执行结果">
     {loadError && <Alert className="status-alert" type="error" showIcon title="AI 模型加载失败" description={loadError} action={<Button size="small" onClick={() => void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)))}>重试</Button>} />}
     <Card>
       {!available.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请先配置 AI 模型">
@@ -958,7 +963,16 @@ export function AiWorkspacePage() {
       </>}
     </Card>
     {runState.status === "running" && <Alert className="section-card" type="info" showIcon title="AI 正在处理…" description="当前 Agent API 为同步调用；完成后将在此显示最终结果。" />}
-    {runState.status === "failed" && <Alert className="section-card" type="error" showIcon title="AI 执行失败" description={runState.error} action={<Button size="small" onClick={() => void runAgent()}>再次运行</Button>} />}
+    {runState.status === "failed" && <Alert
+      className="section-card"
+      type="error"
+      showIcon
+      title="AI 执行失败"
+      description={<>{runState.error}{!runState.retryable && <><br />本次请求可能仍在后端完成；为避免创建重复采集任务，请先到任务列表确认后再提交新的需求。</>}</>}
+      action={runState.retryable
+        ? <Button size="small" onClick={() => void runAgent()}>再次运行</Button>
+        : <Button size="small" onClick={() => navigate("/tasks")}>查看任务</Button>}
+    />}
     {runState.status === "completed" && <Card className="section-card" title="AI 执行结果" extra={<Tag color="success">已完成</Tag>}>
       <Descriptions size="small" column={2} items={[
         { key: "status", label: "状态", children: "已完成" },
@@ -972,7 +986,7 @@ export function AiWorkspacePage() {
 }
 
 function availableAiProfiles(profiles: AiModelProfile[]) {
-  return profiles.filter((profile) => profile.enabled && profile.credentialPresent);
+  return profiles.filter((profile) => profile.enabled && (profile.credentialPresent || profile.provider === "custom"));
 }
 
 function profileInput(profile: AiModelProfile, changes: Partial<AiModelProfileInput> = {}): AiModelProfileInput {
@@ -1054,6 +1068,7 @@ function safeAiErrorCode(code: string | null | undefined): string {
     AGENT_TOOL_CALL_LIMIT: "单个执行步骤的工具调用过多，请缩小需求范围后重试。",
     AGENT_MODEL_ERROR: "模型调用失败，请检查模型配置后重试。",
     AGENT_REQUEST_INVALID: "研究需求或运行参数无效，请调整后重试。",
+    AGENT_BUSY: "已有 AI 请求正在执行，请等待当前请求完成后再试。",
     AGENT_ERROR: "AI 执行未完成，请稍后重试。",
     TOOL_NOT_FOUND: "所需工具当前不可用，请稍后重试。",
     TOOL_INVALID_ARGUMENTS: "AI 工具请求无效，请调整需求后重试。",

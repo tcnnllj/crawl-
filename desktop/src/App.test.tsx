@@ -302,6 +302,25 @@ describe("desktop app", () => {
     expect(screen.queryByText("可删除模型")).not.toBeInTheDocument();
   });
 
+  it("keeps a saved model successful when the follow-up refresh fails", async () => {
+    const client = new MockTaskApiClient([], false);
+    const initialList = client.listAiModels.bind(client);
+    vi.spyOn(client, "listAiModels")
+      .mockImplementationOnce(initialList)
+      .mockRejectedValueOnce(new ApiError("MODEL_PROFILE_READ_FAILED", "provider detail must remain hidden"));
+    const update = vi.spyOn(client, "updateAiModel");
+    renderAiModelSettings(client);
+
+    await screen.findByText("Mock OpenAI");
+    fireEvent.click(within(cardFor("Mock OpenAI")).getByRole("button", { name: "编辑 / 密钥" }));
+    fireEvent.change(await screen.findByLabelText("配置名称"), { target: { value: "刷新失败仍已保存" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存模型" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(await screen.findByText("模型配置加载失败")).toBeInTheDocument();
+    expect(screen.queryByText("provider detail must remain hidden")).not.toBeInTheDocument();
+  });
+
   it("uses a password field and clears the API key after save or delete without leaking it", async () => {
     const client = new MockTaskApiClient([], false);
     const setCredential = vi.spyOn(client, "setAiModelCredential");
@@ -380,7 +399,7 @@ describe("desktop app", () => {
     expect(screen.queryByText(/chain of thought|推理过程/i)).not.toBeInTheDocument();
   });
 
-  it("shows the empty model state and allows an explicit retry after a safe AI failure", async () => {
+  it("shows the empty model state and sends an uncertain AI outcome to the task list", async () => {
     window.location.hash = "#/ai";
     const noModels = new MockTaskApiClient([], false);
     vi.spyOn(noModels, "listAiModels").mockResolvedValue([]);
@@ -392,20 +411,80 @@ describe("desktop app", () => {
 
     const client = new MockTaskApiClient([], false);
     const runAgent = vi.spyOn(client, "runAiAgent")
-      .mockRejectedValueOnce(new ApiError("BACKEND_UNAVAILABLE", "provider detail must remain hidden"))
-      .mockRejectedValueOnce(new ApiError("AGENT_TIMEOUT", "provider detail must remain hidden"))
-      .mockResolvedValueOnce({ text: "重试成功", status: "completed", steps: 1, toolCallsCount: 0, errorCode: null, modelErrorCode: null });
+      .mockRejectedValueOnce(new ApiError("BACKEND_UNAVAILABLE", "provider detail must remain hidden"));
     render(<App client={client} />);
+    await screen.findByText("Mock OpenAI（默认） · gpt-4o-mini");
     fireEvent.change(await screen.findByLabelText("研究需求"), { target: { value: "请总结" } });
     fireEvent.click(screen.getByRole("button", { name: "运行 AI" }));
-    expect(await screen.findByText("无法连接本地服务，请确认应用后端正在运行。")).toBeInTheDocument();
+    await waitFor(() => expect(runAgent).toHaveBeenCalledTimes(1));
+    const uncertainAlert = (await screen.findByText("AI 执行失败")).closest(".ant-alert");
+    if (!(uncertainAlert instanceof HTMLElement)) throw new Error("AI failure alert is missing");
+    expect(uncertainAlert).toHaveTextContent("无法连接本地服务，请确认应用后端正在运行。");
     expect(screen.queryByText("provider detail must remain hidden")).not.toBeInTheDocument();
+    expect(uncertainAlert).toHaveTextContent("本次请求可能仍在后端完成；为避免创建重复采集任务，请先到任务列表确认后再提交新的需求。");
+    expect(screen.queryByRole("button", { name: "再次运行" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "查看任务" }));
+    expect(await screen.findByText("查看和控制采集任务")).toBeInTheDocument();
+    expect(runAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows an explicit retry only after a definitive response without tool calls", async () => {
+    window.location.hash = "#/ai";
+    const client = new MockTaskApiClient([], false);
+    const runAgent = vi.spyOn(client, "runAiAgent")
+      .mockResolvedValueOnce({ text: "", status: "error", steps: 1, toolCallsCount: 0, errorCode: "AGENT_TIMEOUT", modelErrorCode: null })
+      .mockResolvedValueOnce({ text: "重试成功", status: "completed", steps: 1, toolCallsCount: 0, errorCode: null, modelErrorCode: null });
+    render(<App client={client} />);
+
+    await screen.findByText("Mock OpenAI（默认） · gpt-4o-mini");
+    fireEvent.change(await screen.findByLabelText("研究需求"), { target: { value: "请总结" } });
+    fireEvent.click(screen.getByRole("button", { name: "运行 AI" }));
+    await waitFor(() => expect(runAgent).toHaveBeenCalledTimes(1));
+    const retryAlert = (await screen.findByText("AI 执行失败")).closest(".ant-alert");
+    if (!(retryAlert instanceof HTMLElement)) throw new Error("AI failure alert is missing");
+    expect(retryAlert).toHaveTextContent("AI 执行超时，请缩小需求范围后重试。");
+    expect(screen.queryByRole("button", { name: "查看任务" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "再次运行" }));
     await waitFor(() => expect(runAgent).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText("AI 执行超时，请缩小需求范围后重试。")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "再次运行" }));
-    await waitFor(() => expect(runAgent).toHaveBeenCalledTimes(3));
     expect(await screen.findByText("重试成功")).toBeInTheDocument();
+  });
+
+  it("does not offer a retry after an AI response already used tools", async () => {
+    window.location.hash = "#/ai";
+    const client = new MockTaskApiClient([], false);
+    vi.spyOn(client, "runAiAgent").mockResolvedValueOnce({
+      text: "", status: "error", steps: 2, toolCallsCount: 1, errorCode: "AGENT_TIMEOUT", modelErrorCode: null,
+    });
+    render(<App client={client} />);
+
+    await screen.findByText("Mock OpenAI（默认） · gpt-4o-mini");
+    fireEvent.change(await screen.findByLabelText("研究需求"), { target: { value: "请总结" } });
+    fireEvent.click(screen.getByRole("button", { name: "运行 AI" }));
+    const usedToolsAlert = (await screen.findByText("AI 执行失败")).closest(".ant-alert");
+    if (!(usedToolsAlert instanceof HTMLElement)) throw new Error("AI failure alert is missing");
+    expect(usedToolsAlert).toHaveTextContent("AI 执行超时，请缩小需求范围后重试。");
+    expect(screen.queryByRole("button", { name: "再次运行" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "查看任务" })).toBeInTheDocument();
+  });
+
+  it("allows an enabled custom model without a stored API key", async () => {
+    window.location.hash = "#/ai";
+    const client = new MockTaskApiClient([], false);
+    const custom = await client.createAiModel({
+      name: "Custom 无密钥",
+      provider: "custom",
+      model: "local-model",
+      baseUrl: "http://127.0.0.1:8080/v1",
+      enabled: true,
+      isDefault: true,
+    });
+    const runAgent = vi.spyOn(client, "runAiAgent");
+    render(<App client={client} />);
+
+    expect(await screen.findByText("Custom 无密钥（默认） · local-model")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("研究需求"), { target: { value: "请总结" } });
+    fireEvent.click(screen.getByRole("button", { name: "运行 AI" }));
+    await waitFor(() => expect(runAgent).toHaveBeenCalledWith({ prompt: "请总结", modelProfileId: custom.id }));
   });
 
   it("starts and stops a task through the detail controls", async () => {
