@@ -322,6 +322,26 @@ V2 需求已整理到 `docs/DEEP_REVIEW_2026-09-13.md`。计划范围包括：�
 
 这些能力尚未进入产品代码。实现时必须继续沿用本 SDD 的安全边界：模型凭据不落明文，AI 不绕过 TaskService / Scheduler / CrawlerGateway / PlatformAdapter / Result Center，证据和权重必须可审计，视频解析必须保留来源、时间戳和覆盖率。
 
+### V2-0 Contract Freeze
+
+CURRENT IMPLEMENTED BASELINE:
+
+- Product is a local-first desktop crawler and analysis workbench. It has Task, Result Center, Account Center, Settings, Model Profiles, one-shot in-memory Agent runs, and seven verified platform adapters.
+- New crawler work still persists as `CrawlerTask`; there is no durable Research database, Evidence table, Engine Registry, or persistent Report entity.
+- Result Center still indexes current crawler output ranges. It can preserve legacy/unowned files during clear, but it does not yet prove immutable historical Evidence content.
+- Model Settings still expose provider/model/endpoint fields to the technical settings UI.
+
+V2 TARGET:
+
+- Product positioning: a local multi-source AI research tool.
+- Target user flow: `Research -> AI planning -> platform/engine collection -> Evidence -> Analysis -> Report`.
+- Future Research: all new user-initiated collection belongs to a Research. V2-0 does not create Research tables.
+- Future Evidence: reports cite versioned Evidence. V2-0 does not create Evidence tables and leaves R04 open for N09.
+- Future Engine: Platform (`xhs`, `bili`, `dy`, `ks`, `wb`, `tieba`, `zhihu`) and Engine are separate concepts. V2-0 does not implement an Engine Registry.
+- Future model connection: ordinary users should see service provider + API Key; model/endpoint/protocol move internal later. V2-0 does not migrate the Model Settings UI.
+
+V2-0 closes only the foundation safety/runtime items R01, R02, R03, and R05. R04, R06, and the remaining review debt stay open for their planned later stages.
+
 ## 16. 设计变更规则
 
 实现与本文不一致时，必须在同一变更中更新 `SDD.md` 和 `HANDOFF.md`。未进入当前阶段的目录、表和抽象不提前创建。

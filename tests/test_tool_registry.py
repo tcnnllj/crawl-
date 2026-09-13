@@ -4,11 +4,18 @@ import json
 import time
 
 import pytest
+from fastapi.testclient import TestClient
 
+from backend.api import create_app
+from backend.contract import CrawlerRequest
 from backend.result import ResultStatus
 from backend.platforms import list_platforms
+from backend.settings import SettingsUpdate
+from backend.task_repository import SQLiteTaskRepository
 from backend.tool_registry import ToolCall, ToolRegistry, ToolRegistryError
+from backend.task_service import TaskBusyError
 from tests.test_results import make_result_service, make_task
+from tests.test_settings import AUTH, TOKEN, update_payload
 from tests.test_tasks import FakeEngine, make_service, wait_for
 from backend.task import TaskStatus
 from backend.task_service import TaskService
@@ -115,6 +122,106 @@ def test_platform_search_success_uses_task_service_and_scheduler(tmp_path):
         await service.shutdown()
 
     asyncio.run(scenario())
+
+
+def test_http_tool_and_direct_task_defaults_are_consistent(tmp_path):
+    def configured(name):
+        root = tmp_path / name
+        task_root = root / "task-data"
+        result_root = root / "result-data"
+        task_root.mkdir(parents=True)
+        result_root.mkdir()
+        repository = SQLiteTaskRepository(root / "app.db")
+        engine = FakeEngine()
+        service = TaskService(repository, engine, root / "data")
+        app = create_app(service, TOKEN)
+        app.state.settings_service.update(SettingsUpdate(**update_payload(task_root, result_root)))
+        return repository, engine, service, app
+
+    http_repository, _, http_service, http_app = configured("http")
+    with TestClient(http_app) as client:
+        assert client.put(
+            "/api/settings", headers=AUTH,
+            json=update_payload(tmp_path / "http" / "task-data", tmp_path / "http" / "result-data")
+        ).status_code == 200
+        http_task = client.post(
+            "/api/tasks",
+            headers=AUTH,
+            json={"platform": "xhs", "crawlerType": "search", "input": "same"},
+        ).json()
+    http_config = http_repository.get(http_task["id"]).configuration
+
+    direct_repository, _, direct_service, _ = configured("direct")
+
+    async def direct_scenario():
+        direct = await direct_service.create_task(
+            CrawlerRequest(platform="xhs", crawlerType="search", input="same")
+        )
+        await direct_service.shutdown()
+        return direct_repository.get(direct.id).configuration
+
+    direct_config = asyncio.run(direct_scenario())
+
+    tool_repository, engine, tool_service, _ = configured("tool")
+
+    async def tool_scenario():
+        tool = await ToolRegistry(tool_service).execute(call(
+            "platform_search", {"platform": "xhs", "keywords": "same"}
+        ))
+        assert tool.success is True
+        tool_task = await tool_service.get_task(tool.data["taskId"])
+        await wait_for(tool_service, tool_task.id, TaskStatus.RUNNING)
+        engine.finish(0)
+        await wait_for(tool_service, tool_task.id, TaskStatus.COMPLETED)
+        await tool_service.shutdown()
+        return tool_repository.get(tool_task.id).configuration
+
+    tool_config = asyncio.run(tool_scenario())
+
+    configs = [http_config, direct_config, tool_config]
+    keys = ("proxyMode", "proxyUrl", "browserMode", "maxItems", "comments", "subComments")
+    assert [{key: config[key] for key in keys} for config in configs] == [
+        {
+            "proxyMode": "manual",
+            "proxyUrl": "http://proxy.example:8080",
+            "browserMode": "existing",
+            "maxItems": 42,
+            "comments": True,
+            "subComments": False,
+        }
+    ] * 3
+
+
+def test_account_busy_rejects_api_tool_and_direct_start_consistently(tmp_path):
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    service = TaskService(repository, FakeEngine(), tmp_path / "data")
+    client = TestClient(create_app(service, TOKEN))
+
+    with client:
+        task = client.post(
+            "/api/tasks",
+            headers=AUTH,
+            json={"platform": "xhs", "crawlerType": "search", "input": "busy"},
+        ).json()
+        client.app.state.account_service._busy = True
+        response = client.post(f"/api/tasks/{task['id']}/start", headers=AUTH)
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "ACCOUNT_BUSY"
+
+        tool = asyncio.run(ToolRegistry(service).execute(call(
+            "platform_search", {"platform": "xhs", "keywords": "busy"}
+        )))
+        assert tool.success is False
+        assert tool.error_code == "TOOL_BUSY"
+
+        async def direct():
+            created = await service.create_task(
+                CrawlerRequest(platform="xhs", crawlerType="search", input="direct-busy")
+            )
+            with pytest.raises(TaskBusyError):
+                await service.start_task(created.id)
+
+        asyncio.run(direct())
 
 
 def test_platform_detail_and_comments_validate_platform_capabilities(tmp_path):

@@ -15,7 +15,7 @@ Result Center was introduced in SQLite schema v2; the current product schema is 
 - `task_results`: one summary per task, including task/result status and discovery error;
 - `result_files`: indexed file, dataset type, format, metadata, record range, and parse-error count.
 
-Exports are new sanitized files under `data/tasks/<task-id>/exports/`; raw crawler result files are never copied, moved, deleted, or modified.
+Exports are new sanitized files under `data/tasks/<task-id>/exports/`; raw crawler result files are never copied, moved, deleted, or modified. Export creation validates the task directory, `exports` directory, temporary file, and final target against the owned task root before and after directory creation/write/replace, including Windows reparse/junction checks.
 
 ## Formats
 
@@ -44,7 +44,9 @@ For the in-memory Agent loop, the allowlisted `get_task_status` tool can wait fo
 
 ## Security and limits
 
-Dataset IDs are repository lookups, never paths. Folder opening accepts only indexed directories below trusted result roots; exports accept only a repository-known task directory below product `data/tasks`. API preview and export recursively redact exact credential fields and separated sign/signature suffixes, URL tokens, and proxy credentials without treating ordinary words such as `design` or `assignment` as secrets.
+Dataset IDs are repository lookups, never paths. Folder opening accepts only indexed directories below trusted result roots; exports accept only a repository-known task directory below product `data/tasks`. Controlled file paths share canonical containment and reparse checks. API preview and export recursively redact exact credential fields and separated sign/signature suffixes, URL tokens, and proxy credentials without treating ordinary words such as `design` or `assignment` as secrets.
+
+Data clearing requires application ownership, not just path trust. User-selected storage parents get a `MediaCrawlerDesktop` child root with `.mediacrawler-owner.json`; legacy or unowned platform-like directories are preserved and counted in the clear plan instead of recursively deleted.
 
 The product scheduler prevents concurrent crawler tasks, but an unrelated external process writing the same upstream file during a run cannot be distinguished by a before/after range. There is no file watcher or historical import. JSON preview is document-sized; add a streaming JSON parser only if measured result sizes require it. No dependency was added.
 

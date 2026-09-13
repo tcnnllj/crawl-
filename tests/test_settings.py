@@ -58,11 +58,11 @@ def test_settings_migrate_persist_and_apply_without_moving_history(tmp_path):
         assert saved.json()["data"]["dataDirectory"] == str(next_root.resolve())
         assert saved.json()["data"]["resultsDirectory"] == str(results_root.resolve())
         assert saved.json()["advanced"]["backendPort"] == 8765
-        assert service.data_root == next_root.resolve()
-        assert client.app.state.settings_service.resolver.result_root == results_root.resolve()
+        assert service.data_root == next_root.resolve() / "MediaCrawlerDesktop"
+        assert client.app.state.settings_service.resolver.result_root == results_root.resolve() / "MediaCrawlerDesktop"
         task = client.post("/api/tasks", headers=AUTH, json={"platform": "xhs", "crawlerType": "search", "input": "defaults"}).json()
         persisted = repository.get(task["id"])
-        assert persisted.output_directory.is_relative_to(next_root / "tasks")
+        assert persisted.output_directory.is_relative_to(next_root / "MediaCrawlerDesktop" / "tasks")
         expected = {
             "maxItems": 42,
             "comments": True,
@@ -106,7 +106,7 @@ def test_result_directory_change_waits_for_non_terminal_tasks(tmp_path):
         )
         assert blocked.status_code == 409
         assert blocked.json()["error"]["code"] == "DATA_BUSY"
-        assert settings.resolver.result_root == current_root.resolve()
+        assert settings.resolver.result_root == current_root.resolve() / "MediaCrawlerDesktop"
         client.post(f"/api/tasks/{task['id']}/stop", headers=AUTH)
         for _ in range(100):
             task = client.get(f"/api/tasks/{task['id']}", headers=AUTH).json()
@@ -117,7 +117,7 @@ def test_result_directory_change_waits_for_non_terminal_tasks(tmp_path):
             "/api/settings", headers=AUTH, json=update_payload(tmp_path / "data", next_root)
         )
         assert saved.status_code == 200
-        assert settings.resolver.result_root == next_root.resolve()
+        assert settings.resolver.result_root == next_root.resolve() / "MediaCrawlerDesktop"
 
 
 def test_settings_reject_invalid_directory_proxy_credentials_and_port(tmp_path):
@@ -224,7 +224,7 @@ def test_clear_data_removes_tasks_logs_exports_and_results_but_keeps_settings(tm
         profile = profiles_root / "cdp_ks_user_data_dir" / "Local State"
         profile.parent.mkdir(parents=True)
         profile.write_text("keep", encoding="utf-8")
-        raw = results_root / "kuaishou" / "jsonl" / "search_contents.jsonl"
+        raw = results_root / "MediaCrawlerDesktop" / "kuaishou" / "jsonl" / "search_contents.jsonl"
         raw.parent.mkdir(parents=True)
         raw.write_text("{}\n", encoding="utf-8")
         old_raw = old_results_root / "kuaishou" / "jsonl" / "old.jsonl"
@@ -246,12 +246,17 @@ def test_clear_data_removes_tasks_logs_exports_and_results_but_keeps_settings(tm
                     str(old_raw), old_raw.stat().st_size, task["createdAt"], 0, 1, 0,
                 ),
             )
+            connection.execute(
+                "INSERT OR IGNORE INTO storage_roots (kind, path, trusted) VALUES ('results', ?, 0)",
+                (str(old_results_root.resolve()),),
+            )
 
         cleared = client.post("/api/data/clear", headers=AUTH)
         assert cleared.status_code == 200, cleared.json()
         assert cleared.json()["tasks"] == 1
-        assert not output.exists() and not (results_root / "kuaishou").exists()
-        assert not (tmp_path / "old-results" / "kuaishou").exists()
+        assert cleared.json()["preserved"] == 1
+        assert not output.exists() and not (results_root / "MediaCrawlerDesktop" / "kuaishou").exists()
+        assert (tmp_path / "old-results" / "kuaishou").exists()
         assert profile.read_text(encoding="utf-8") == "keep"
         assert client.get("/api/tasks", headers=AUTH).json() == []
         assert client.get("/api/settings", headers=AUTH).json()["data"]["resultsDirectory"] == str(results_root)
@@ -260,6 +265,45 @@ def test_clear_data_removes_tasks_logs_exports_and_results_but_keeps_settings(tm
         assert connection.execute("SELECT COUNT(*) FROM task_results").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM result_files").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM account_sessions").fetchone()[0] == 1
+
+
+def test_clear_data_preserves_unowned_platform_directory_with_zero_tasks(tmp_path):
+    client, _, _, _ = setup_settings(tmp_path)
+    task_root = tmp_path / "task-data"
+    results_root = tmp_path / "crawler-results"
+    task_root.mkdir()
+    results_root.mkdir()
+    manual = results_root / "xhs" / "user.txt"
+    manual.parent.mkdir()
+    manual.write_text("keep", encoding="utf-8")
+
+    with client:
+        assert client.put(
+            "/api/settings", headers=AUTH, json=update_payload(task_root, results_root)
+        ).status_code == 200
+        cleared = client.post("/api/data/clear", headers=AUTH)
+
+    assert cleared.status_code == 200
+    assert manual.read_text(encoding="utf-8") == "keep"
+
+
+def test_clear_data_rejects_malformed_owned_marker(tmp_path):
+    client, _, _, _ = setup_settings(tmp_path)
+    task_root = tmp_path / "task-data"
+    results_root = tmp_path / "crawler-results"
+    task_root.mkdir()
+    owned = results_root / "MediaCrawlerDesktop"
+    owned.mkdir(parents=True)
+    (owned / ".mediacrawler-owner.json").write_text("{not-json", encoding="utf-8")
+
+    with client:
+        assert client.put(
+            "/api/settings", headers=AUTH, json=update_payload(task_root, results_root)
+        ).status_code == 200
+        response = client.post("/api/data/clear", headers=AUTH)
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "DATA_CLEAR_UNSAFE"
 
 
 def test_clear_data_remembers_historical_roots_after_restart(tmp_path):
@@ -310,17 +354,17 @@ def test_clear_data_remembers_historical_roots_after_restart(tmp_path):
     restarted_service = TaskService(restarted_repository, FakeEngine(), tmp_path / "data")
     restarted = TestClient(create_app(restarted_service, TOKEN))
     with restarted:
-        blocked = restarted.post("/api/data/clear", headers=AUTH)
-        assert blocked.status_code == 500
-        assert blocked.json()["error"]["code"] == "DATA_CLEAR_UNSAFE"
-        assert Path(task["outputDirectory"]).exists() and raw.is_file()
-
         with sqlite3.connect(repository.path) as connection:
             inferred = set(connection.execute(
                 "SELECT kind, path, trusted FROM storage_roots WHERE trusted=0"
             ))
-        assert ("data", str(old_tasks.resolve()), 0) in inferred
+        assert ("data", str((old_tasks / "MediaCrawlerDesktop").resolve()), 0) in inferred
         assert ("results", str(old_results.resolve()), 0) in inferred
+
+        blocked = restarted.post("/api/data/clear", headers=AUTH)
+        assert blocked.status_code == 200
+        assert blocked.json()["preserved"] >= 1
+        assert Path(task["outputDirectory"]).exists() and raw.is_file()
 
         assert restarted.put(
             "/api/settings", headers=AUTH, json=update_payload(old_tasks, old_results)
@@ -336,12 +380,12 @@ def test_clear_data_remembers_historical_roots_after_restart(tmp_path):
         assert restarted.post("/api/data/clear", headers=AUTH).status_code == 200
         assert unrelated.is_file()
 
-    assert not Path(task["outputDirectory"]).exists()
-    assert not raw.parent.exists()
+    assert Path(task["outputDirectory"]).exists()
+    assert raw.parent.exists()
     with sqlite3.connect(repository.path) as connection:
         assert set(connection.execute("SELECT kind, path, trusted FROM storage_roots")) == {
-            ("data", str(current_tasks.resolve()), 1),
-            ("results", str(current_results.resolve()), 1),
+            ("data", str((current_tasks / "MediaCrawlerDesktop").resolve()), 1),
+            ("results", str((current_results / "MediaCrawlerDesktop").resolve()), 1),
         }
 
 
@@ -354,11 +398,17 @@ def test_clear_data_rejects_result_symlink_escape(tmp_path):
         directory.mkdir()
     sentinel = outside / "keep.txt"
     sentinel.write_text("keep", encoding="utf-8")
+    owned = results_root / "MediaCrawlerDesktop"
+    owned.mkdir()
+    (owned / ".mediacrawler-owner.json").write_text(
+        json.dumps({"productId": "mediacrawler-desktop", "formatVersion": 1, "rootId": "x" * 32}),
+        encoding="utf-8",
+    )
     try:
-        (results_root / "kuaishou").symlink_to(outside, target_is_directory=True)
+        (owned / "kuaishou").symlink_to(outside, target_is_directory=True)
     except OSError as exc:
         completed = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(results_root / "kuaishou"), str(outside)],
+            ["cmd", "/c", "mklink", "/J", str(owned / "kuaishou"), str(outside)],
             capture_output=True,
             text=True,
         )
@@ -412,8 +462,8 @@ def test_migrated_drive_root_is_untrusted_and_never_deleted(tmp_path):
     restarted = TestClient(create_app(restarted_service, TOKEN))
     with restarted:
         response = restarted.post("/api/data/clear", headers=AUTH)
-    assert response.status_code == 500
-    assert response.json()["error"]["code"] == "DATA_CLEAR_UNSAFE"
+    assert response.status_code == 200
+    assert response.json()["preserved"] >= 1
 
 
 def test_malformed_historical_paths_do_not_break_schema_migration(tmp_path):

@@ -26,8 +26,8 @@ AI_4_STATUS: PASS
 AI_5_STATUS: PASS
 AI_6_STATUS: PASS
 AI_7_STATUS: SOURCE_SNAPSHOT — product hardening, model-visible tool-contract fix, full regression, and installer rebuild PASS; real gates NOT_RUN
-CURRENT_PHASE: V1 AI-7 snapshot + V2 implementation planning
-NEXT_ALLOWED_WORK: implement V2 plan, while keeping real-model, real-platform, and clean-install AI-7 verification explicit
+CURRENT_PHASE: V2-0 Contract Freeze + Safety / Runtime Consistency Foundation
+NEXT_ALLOWED_WORK: V2-1 API Simplification / Internal Model Routing; keep real-model, real-platform, and clean-install AI-7 verification explicit
 PLATFORM_TARGETS: xhs, bili, dy, ks, wb, tieba, zhihu
 MODEL_ADAPTER_TARGETS: OpenAI Compatible, Qwen, DeepSeek, Claude, Gemini, Custom Endpoint
 UPSTREAM: E:\crawl\MediaCrawler-main
@@ -44,6 +44,8 @@ UPSTREAM: E:\crawl\MediaCrawler-main
 
 ## 当前状态
 
+- V2-0 已冻结当前实现基线与 V2 target 的边界：当前仍是 Task/Result Center/one-shot Agent；Research、Evidence、Engine Registry 和普通用户模型连接简化都是后续目标，不在本阶段提前实现。
+- V2-0 已修复 R01/R02/R03/R05：用户选择的数据/结果目录现在由 `MediaCrawlerDesktop` owned 子目录和 `.mediacrawler-owner.json` 标记证明应用所有权；历史/未拥有目录清理时保留；导出和 indexed folder 操作使用统一 reparse/canonical containment 检查；TaskService 统一默认设置、代理、browser mode 与 account busy；scheduler 将 SQLite 作为权威状态，task.json/log/result capture 失败不拖死 worker，SQLite 写失败进入 degraded。
 - 既有 Windows installer verification 已 PASS；安装版真实 Result Center preview/export、AppLocalData、sidecar readiness、清理均通过。AI-7 的 clean-install AI 验收尚未执行。
 - 七平台真实 Search 闭环已 PASS：XHS、Bilibili、Douyin、Kuaishou、Weibo、Tieba、Zhihu。
 - 七平台继续通过 `PlatformRegistry / PlatformAdapter → TaskService → Scheduler → CrawlerGateway → Result Center` 执行。
@@ -83,7 +85,7 @@ User natural language request
 当前已完成：
 
 ```text
-V1 AI-7 snapshot — 最小产品加固与受控全链路回归已提交；真实验证和 V2 实现待完成
+V2-0 foundation — 契约冻结、文件所有权/路径安全、任务入口一致性和 scheduler 可靠性已完成；真实平台/模型 gates 未运行
 ```
 
 AI-5 延续 AI-4 / AI-3 的受控 Agent Loop 和原有 allowlist：

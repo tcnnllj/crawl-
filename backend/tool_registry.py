@@ -9,7 +9,7 @@ from .contract import CrawlerRequest, sanitize_recursive
 from .platforms import list_platforms
 from .result import ResultError, ResultNotFoundError
 from .task import TERMINAL_STATUSES
-from .task_service import TaskService
+from .task_service import TaskBusyError, TaskService
 
 
 class ToolDefinition(BaseModel):
@@ -264,6 +264,14 @@ class ToolRegistry:
                 errorCode="TOOL_EXECUTION_FAILED",
                 errorMessage="Tool execution failed.",
             )
+        except TaskBusyError:
+            return ToolResult(
+                callId=call.id,
+                toolName=call.name,
+                success=False,
+                errorCode="TOOL_BUSY",
+                errorMessage="Crawler is currently busy.",
+            )
         except Exception as exc:
             if getattr(exc, "code", None) in {
                 "ANALYSIS_INVALID_INPUT", "ANALYSIS_DATA_TOO_LARGE", "ANALYSIS_MODEL_ERROR",
@@ -289,42 +297,44 @@ class ToolRegistry:
             raise ToolRegistryError("TOOL_NOT_FOUND", "Tool is not registered.") from exc
 
     async def _platform_search(self, value: _PlatformSearchInput) -> dict:
-        data = value.model_dump(by_alias=True, exclude_none=True)
         request_data = dict(
-            platform=data["platform"],
+            platform=value.platform,
             crawlerType="search",
-            input=data["keywords"],
-            comments=data["comments"],
-            subComments=data["subComments"],
+            input=value.keywords,
             saveOption="jsonl",
         )
-        if "maxItems" in data:
-            request_data["maxItems"] = data["maxItems"]
+        if "max_items" in value.model_fields_set:
+            request_data["maxItems"] = value.max_items
+        if "comments" in value.model_fields_set:
+            request_data["comments"] = value.comments
+        if "sub_comments" in value.model_fields_set:
+            request_data["subComments"] = value.sub_comments
         request = CrawlerRequest(**request_data)
         return _task(await self.task_service.create_task(request, auto_start=True))
 
     async def _platform_detail(self, value: _PlatformDetailInput) -> dict:
-        data = value.model_dump(by_alias=True)
-        request = CrawlerRequest(
-            platform=data["platform"],
+        request_data = dict(
+            platform=value.platform,
             crawlerType="detail",
-            input=data["contentId"],
+            input=value.content_id,
             maxItems=1,
-            comments=data["comments"],
-            subComments=data["subComments"],
             saveOption="jsonl",
         )
+        if "comments" in value.model_fields_set:
+            request_data["comments"] = value.comments
+        if "sub_comments" in value.model_fields_set:
+            request_data["subComments"] = value.sub_comments
+        request = CrawlerRequest(**request_data)
         return _task(await self.task_service.create_task(request, auto_start=True))
 
     async def _platform_comments(self, value: _PlatformCommentsInput) -> dict:
-        data = value.model_dump(by_alias=True)
         request = CrawlerRequest(
-            platform=data["platform"],
+            platform=value.platform,
             crawlerType="detail",
-            input=data["contentId"],
+            input=value.content_id,
             maxItems=1,
             comments=True,
-            subComments=data["subComments"],
+            subComments=value.sub_comments,
             saveOption="jsonl",
         )
         return _task(await self.task_service.create_task(request, auto_start=True))

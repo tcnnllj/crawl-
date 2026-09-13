@@ -2,6 +2,7 @@ import asyncio
 import csv
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 from datetime import datetime, timezone
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from backend.api import create_app
 from backend.contract import CrawlerRequest
-from backend.result import ResultFile, ResultFileMissingError, ResultParseError, ResultStatus, TaskResult
+from backend.result import ResultExportError, ResultFile, ResultFileMissingError, ResultParseError, ResultStatus, TaskResult
 from backend.result_repository import SQLiteResultRepository
 from backend.result_service import ResultService
 from backend.task import CrawlerTask, TaskStatus, utc_now
@@ -79,6 +80,22 @@ class WritingEngine(FakeEngine):
         with self.output.open("a", encoding="utf-8") as file:
             file.write(json.dumps(record) + "\n")
         return await super().start(config, log_sink)
+
+
+def make_directory_link(link, target):
+    try:
+        link.symlink_to(target, target_is_directory=True)
+        return
+    except OSError as exc:
+        if os.name != "nt":
+            pytest.skip(f"directory links are unavailable: {exc}")
+        completed = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            capture_output=True,
+            text=True,
+        )
+        if completed.returncode:
+            pytest.skip(f"directory links are unavailable: {exc}; {completed.stderr}")
 
 
 def test_task_attribution_is_incremental_sanitized_and_persistent(tmp_path):
@@ -210,6 +227,43 @@ def test_csv_export_preserves_fields_added_after_the_first_record(tmp_path):
     assert rows[0]["optional"] == "" and rows[1]["optional"] == "kept"
     assert rows[0]["title"].startswith("'=")
     assert rows[1]["'+formula"] == "'@unsafe"
+
+
+def test_export_rejects_exports_directory_junction_escape(tmp_path):
+    service, repository, engine_root = make_result_service(tmp_path)
+    task = make_task(repository, tmp_path)
+    path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-13.jsonl"
+    service.begin_capture(task)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"note_id": "safe"}) + "\n", encoding="utf-8")
+    result = service.finish_capture(task)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    make_directory_link(task.output_directory / "exports", outside)
+
+    with pytest.raises(ResultExportError):
+        service.export(task.id, result.files[0].id, "jsonl")
+
+    assert list(outside.iterdir()) == []
+
+
+def test_export_rejects_task_directory_junction_escape(tmp_path):
+    service, repository, engine_root = make_result_service(tmp_path)
+    task = make_task(repository, tmp_path)
+    path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-14.jsonl"
+    service.begin_capture(task)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"note_id": "safe"}) + "\n", encoding="utf-8")
+    result = service.finish_capture(task)
+    outside = tmp_path / "outside-task"
+    outside.mkdir()
+    shutil.rmtree(task.output_directory)
+    make_directory_link(task.output_directory, outside)
+
+    with pytest.raises(ResultExportError):
+        service.export(task.id, result.files[0].id, "json")
+
+    assert list(outside.iterdir()) == []
 
 
 @pytest.mark.parametrize("save", ["json", "csv"])

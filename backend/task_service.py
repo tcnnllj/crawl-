@@ -23,6 +23,16 @@ class CrawlerEngine(Protocol):
 
 
 TaskEventSink = Callable[[str, str, datetime, dict], None]
+TaskBusyCheck = Callable[[], bool]
+TaskDefaultsResolver = Callable[[CrawlerRequest], None]
+
+
+class TaskBusyError(RuntimeError):
+    code = "ACCOUNT_BUSY"
+
+
+class SchedulerDegradedError(RuntimeError):
+    pass
 
 
 class TaskScheduler:
@@ -42,12 +52,24 @@ class TaskScheduler:
         self._active_task_id: str | None = None
         self._runtime_configs: dict[str, CrawlerRequest] = {}
         self._shutting_down = False
+        self._health = "stopped"
+        self._last_error_code: str | None = None
+        self._last_error_message: str | None = None
         self.event_sink = event_sink
         self.result_service = result_service
 
     @property
     def is_running(self) -> bool:
         return bool(self._worker and not self._worker.done())
+
+    @property
+    def health(self) -> dict[str, str | None]:
+        state = "running" if self.is_running else self._health
+        return {
+            "status": state,
+            "lastErrorCode": self._last_error_code,
+            "lastErrorMessage": self._last_error_message,
+        }
 
     @property
     def active_task_id(self) -> str | None:
@@ -76,9 +98,14 @@ class TaskScheduler:
             self._publish("FAILED", task, data)
 
     async def start(self) -> None:
-        if self._worker:
+        if self._worker and not self._worker.done():
+            return
+        if self._worker and self._worker.done() and self._health == "running":
+            self._record_error("WORKER_STOPPED", "Scheduler worker stopped unexpectedly.", degraded=False)
+        if self._health == "degraded":
             return
         self._recover()
+        self._health = "running"
         self._worker = asyncio.create_task(self._run())
         if self.repository.oldest_queued():
             self._event.set()
@@ -93,9 +120,22 @@ class TaskScheduler:
         self._event.set()
 
     def _save(self, task: CrawlerTask) -> None:
-        self.repository.update(task)
-        self.snapshot(task)
+        try:
+            self.repository.update(task)
+        except Exception as exc:
+            self._record_error("SQLITE_WRITE_FAILED", redact_text(str(exc)), degraded=True)
+            raise SchedulerDegradedError("authoritative task state could not be saved") from exc
+        try:
+            self.snapshot(task)
+        except Exception as exc:
+            self._record_error("SNAPSHOT_WRITE_FAILED", redact_text(str(exc)), degraded=False)
         self.publish_status(task)
+
+    def _record_error(self, code: str, message: str, degraded: bool) -> None:
+        self._last_error_code = code
+        self._last_error_message = redact_text(message)
+        if degraded:
+            self._health = "degraded"
 
     def _recover(self) -> None:
         for task in self.repository.get_active_tasks():
@@ -115,8 +155,14 @@ class TaskScheduler:
             await self._event.wait()
             self._event.clear()
             while not self._shutting_down and (task := self.repository.oldest_queued()):
-                await self._execute(task)
+                try:
+                    await self._execute(task)
+                except Exception as exc:
+                    if self._health != "degraded":
+                        self._record_error("SCHEDULER_DEGRADED", str(exc), degraded=True)
+                    return
             if self._shutting_down:
+                self._health = "stopped"
                 return
 
     def _configuration(self, task: CrawlerTask) -> CrawlerRequest:
@@ -129,10 +175,16 @@ class TaskScheduler:
 
         def write(line: LogLine) -> None:
             message = redact_text(line.text)
-            with log_path.open("a", encoding="utf-8") as file:
-                file.write(f"{line.timestamp.isoformat()} {line.source.upper()} {message}\n")
-            if event := parser.feed(message):
-                self._apply_runtime_event(task.id, event)
+            try:
+                with log_path.open("a", encoding="utf-8") as file:
+                    file.write(f"{line.timestamp.isoformat()} {line.source.upper()} {message}\n")
+            except Exception as exc:
+                self._record_error("LOG_WRITE_FAILED", str(exc), degraded=False)
+            try:
+                if event := parser.feed(message):
+                    self._apply_runtime_event(task.id, event)
+            except Exception as exc:
+                self._record_error("RUNTIME_EVENT_FAILED", str(exc), degraded=False)
             if self.event_sink:
                 try:
                     self.event_sink(
@@ -165,8 +217,11 @@ class TaskScheduler:
             task.transition_to(TaskStatus.STARTING)
             self._save(task)
             if self.result_service:
-                self.result_service.begin_capture(task)
-                capture_started = True
+                try:
+                    self.result_service.begin_capture(task)
+                    capture_started = True
+                except Exception as exc:
+                    self._record_error("RESULT_CAPTURE_FAILED", str(exc), degraded=False)
             run = await self.engine.start(self._configuration(task), self._log_sink(task, parser))
             task = self.repository.get(task.id)
             task.run_id, task.pid = run.id, run.pid
@@ -199,6 +254,8 @@ class TaskScheduler:
                     task.error_message = f"Crawler exited with code {result.exit_code}."
             self._save(task)
         except Exception as exc:
+            if isinstance(exc, SchedulerDegradedError):
+                raise
             task = self.repository.get(task.id)
             if task.status not in TERMINAL_STATUSES:
                 if task.status == TaskStatus.STOPPING:
@@ -217,7 +274,7 @@ class TaskScheduler:
                     if finished.status in TERMINAL_STATUSES:
                         self.result_service.finish_capture(finished)
                 except Exception:
-                    pass
+                    self._record_error("RESULT_CAPTURE_FAILED", "Result capture failed.", degraded=False)
             self._runtime_configs.pop(task.id, None)
             self._active_task_id = None
 
@@ -266,6 +323,14 @@ class TaskService:
         self.scheduler = TaskScheduler(repository, engine, self._write_snapshot, event_sink, result_service)
         self._started = False
         self._accepting = True
+        self._busy_check: TaskBusyCheck = lambda: False
+        self._defaults_resolver: TaskDefaultsResolver | None = None
+
+    def set_busy_check(self, busy_check: TaskBusyCheck | None) -> None:
+        self._busy_check = busy_check or (lambda: False)
+
+    def set_defaults_resolver(self, resolver: TaskDefaultsResolver | None) -> None:
+        self._defaults_resolver = resolver
 
     async def _ensure_started(self) -> None:
         if not self._started:
@@ -300,6 +365,10 @@ class TaskService:
     async def create_task(self, request: CrawlerRequest, auto_start: bool = False) -> CrawlerTask:
         if not self._accepting:
             raise RuntimeError("task service is shutting down")
+        if auto_start and self._busy_check():
+            raise TaskBusyError("An account operation is currently running.")
+        if self._defaults_resolver:
+            self._defaults_resolver(request)
         request = get_platform_adapter(request.platform).create_task(request)
         await self._ensure_started()
         now = utc_now()
@@ -318,7 +387,10 @@ class TaskService:
             output_directory=output_directory,
         )
         self.repository.create(task)
-        self._write_snapshot(task)
+        try:
+            self._write_snapshot(task)
+        except Exception as exc:
+            self.scheduler._record_error("SNAPSHOT_WRITE_FAILED", redact_text(str(exc)), degraded=False)
         self.scheduler.publish_status(task)
         self.scheduler.remember_config(task.id, request)
         if auto_start:
@@ -331,6 +403,8 @@ class TaskService:
         await self._ensure_started()
         task = self.repository.get(task_id)
         if task.status == TaskStatus.PENDING:
+            if self._busy_check():
+                raise TaskBusyError("An account operation is currently running.")
             task.transition_to(TaskStatus.QUEUED)
             if task.configuration.get("requiresRuntimeSecret") and not self.scheduler.has_runtime_config(task.id):
                 task.transition_to(TaskStatus.FAILED)

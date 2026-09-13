@@ -17,7 +17,7 @@ STARTING|WAITING_LOGIN|RUNNING → STOPPING → CANCELLED
 
 ## Persistence
 
-`SQLiteTaskRepository` uses short standard-library `sqlite3` connections and atomic transactions. The default database is `data/app.db`; the current product schema is `PRAGMA user_version=7`. SQLite is authoritative. `data/tasks/<task-id>/task.json` is only a redacted diagnostic snapshot, not a second state authority.
+`SQLiteTaskRepository` uses short standard-library `sqlite3` connections and atomic transactions. The default database is `data/app.db`; the current product schema is `PRAGMA user_version=8`. SQLite is authoritative. `data/tasks/<task-id>/task.json` is only a redacted diagnostic snapshot, not a second state authority. Snapshot write failures are recorded as scheduler diagnostics and do not prevent SQLite terminal status from being saved.
 
 Runtime-only credentials, including cookies, stay in current service memory. SQLite and snapshots store `***` plus `requiresRuntimeSecret`; queued or restarted tasks that need missing runtime secrets fail with `MISSING_RUNTIME_SECRET`.
 
@@ -33,10 +33,11 @@ Normal shutdown cancels the active task and preserves queued tasks. Startup mark
 
 `data/tasks/<task-id>/logs/crawler.log` receives a sink installed before process launch, with UTC timestamp and `STDOUT`/`STDERR` source. The persistence boundary redacts again before append.
 
-State persistence and log append emit best-effort API/WebSocket events. Event delivery never replaces SQLite or the task log as authority and never blocks scheduler progress.
+State persistence and log append emit best-effort API/WebSocket events. Event delivery, task snapshot writes, task log appends, and Result Center capture diagnostics never replace SQLite as authority and never block scheduler progress. If an authoritative SQLite task-state write fails, the scheduler enters `degraded` and does not launch more queued tasks until the process is restarted/recovered.
 
 ## Limitations
 
 - `task.json` is diagnostic only.
 - Retry remains unimplemented.
 - A task-log append error does not crash the crawler; SQLite task state remains authoritative.
+- Scheduler health is exposed through the local health API as `schedulerHealth.status` plus a safe last error code/message.

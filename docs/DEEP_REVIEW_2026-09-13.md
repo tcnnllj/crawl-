@@ -43,11 +43,11 @@
 
 | 编号 | 优先级 | 问题 | 证据类型 |
 | --- | --- | --- | --- |
-| R01 | P1 | 清理数据会删除自选根目录中应用未创建的同名平台目录 | 已复现 |
-| R02 | P1 | exports junction 可使导出写到可信根外 | 已复现 |
-| R03 | P1 | AI 创建任务未应用全局代理等设置，账号 busy 规则也不一致 | 已复现 |
+| R01 | P1 | 清理数据会删除自选根目录中应用未创建的同名平台目录 | CLOSED — V2-0 |
+| R02 | P1 | exports junction 可使导出写到可信根外 | CLOSED — V2-0 |
+| R03 | P1 | AI 创建任务未应用全局代理等设置，账号 busy 规则也不一致 | CLOSED — V2-0 |
 | R04 | P1 | 原路径文件替换后，历史任务仍读取新内容并显示可用 | 已复现 |
-| R05 | P1 | 快照写失败可终止唯一调度 worker，后续任务持续排队 | 已复现 |
+| R05 | P1 | 快照写失败可终止唯一调度 worker，后续任务持续排队 | CLOSED — V2-0 |
 | R06 | P1 | 已校验的来源与报告未作为权威产物交付到最终界面 | 静态确认，部分契约已复现 |
 | R07 | P2 | 预览、导出和结果捕获同步阻塞控制面，分页扫描完整数据 | 已测量 |
 | R08 | P2 | 模型因长度限制中断，Agent 仍返回 completed | 已复现 |
@@ -59,6 +59,27 @@
 | R14 | P2 | 新建任务缺少提交期间保护 | 静态确认 |
 | R15 | P2 | WebSocket 重连次数累计耗尽后静默停止恢复 | 静态确认 |
 | R16 | P2，接入流式 UI 前修复 | API Key 跨 SSE 片段时可绕过逐片段精确脱敏 | MockTransport 已复现；当前工作区使用 complete |
+
+**V2-0 Review Debt Ledger**
+
+| 编号 | 状态 | planned close stage | verification |
+| --- | --- | --- | --- |
+| R01 | CLOSED — V2-0 | N01 | `tests/test_settings.py` 覆盖 zero-task unowned preserve、owned root deletion、mixed owned/unowned、historical root preserve、malformed/replaced marker safe fail、partial deletion failure |
+| R02 | CLOSED — V2-0 | N01 | `tests/test_results.py` 覆盖 normal export、exports junction escape、task ancestor junction escape、indexed folder containment；`tests/test_settings.py` 覆盖 deletion reparse behavior |
+| R03 | CLOSED — V2-0 | N02 | `tests/test_tool_registry.py` 比较 HTTP / ToolRegistry / direct TaskService effective config，并覆盖 account busy 一致拒绝 |
+| R04 | OPEN | N09 Versioned Evidence | Not fixed in V2-0; historical content replacement remains future Evidence work |
+| R05 | CLOSED — V2-0 | N02 | `tests/test_tasks.py` 覆盖 snapshot fault, log fault, SQLite degraded, worker deterministic restart behavior |
+| R06 | OPEN | N15 Sourced Report Delivery | Not fixed in V2-0 |
+| R07 | OPEN | N18 Performance Baseline | Not fixed in V2-0 |
+| R08 | OPEN | N04 Model finish reason/resource budget | Not fixed in V2-0 |
+| R09 | OPEN | N16 Research UI state | Not fixed in V2-0 |
+| R10 | OPEN | N15 Report limitations | Not fixed in V2-0 |
+| R11 | OPEN | N10/N15 analysis payload/report contract | Not fixed in V2-0 |
+| R12 | OPEN | N15 export/report flow | Not fixed in V2-0 |
+| R13 | OPEN | N06 engine/output consistency | Not fixed in V2-0 |
+| R14 | OPEN | N16 AI-only create/idempotency | Not fixed in V2-0 |
+| R15 | OPEN | N16 UI recovery | Not fixed in V2-0 |
+| R16 | OPEN | N04 streaming redaction boundary | Not fixed in V2-0 |
 
 **R01 · 清理目录需要验证“应用所有权”**
 
@@ -313,7 +334,7 @@ ModelAdapter.complete 目前先完整读取响应体，解析发生在其局部 
 <a id="v2-plan"></a>
 **需求增补 V2 · API 自动接入、多源加权研究、视频理解与可替换引擎**
 
-增补日期：2026-09-13。依据本次用户的五项明确需求制定。以下是下一阶段的产品目标、实现方案和执行表；本次仅更新报告，尚未实现功能。原 R01–R16 的审查结论保留，未被标为已修复。对于后续开发顺序，以本增补的 N00–N19 执行表为准，取代前文的初版 A–D 排期。
+增补日期：2026-09-13。依据本次用户的五项明确需求制定。以下是下一阶段的产品目标、实现方案和执行表。V2-0 已关闭 R01/R02/R03/R05；其余 V2 能力仍是目标，不写成已实现。原 R01–R16 的审查结论保留用于追溯。对于后续开发顺序，以本增补的 N00–N19 执行表为准，取代前文的初版 A–D 排期。
 
 **V2 的产品定义与需求映射**
 

@@ -44,7 +44,7 @@ from .model_settings import (
 from .settings import SettingsError, SettingsService, SettingsUpdate
 from .task import CrawlerTask, TaskStateError
 from .task_repository import SQLiteTaskRepository, TaskNotFoundError
-from .task_service import TaskService
+from .task_service import TaskBusyError, TaskService
 from .tool_registry import ToolRegistry
 
 
@@ -317,6 +317,8 @@ def create_app(
         accounts,
         getattr(getattr(service.engine, "gateway", None), "resolver", None),
     )
+    service.set_busy_check(lambda: bool(accounts.is_busy))
+    service.set_defaults_resolver(settings.apply_task_defaults)
     model_settings = model_settings_service or ModelSettingsService(
         service.repository.path,
         store,
@@ -391,6 +393,13 @@ def create_app(
             status_code=409,
         )
 
+    @app.exception_handler(TaskBusyError)
+    async def task_busy_handler(_request: Request, exc: TaskBusyError):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}},
+            status_code=409,
+        )
+
     @app.exception_handler(ResultError)
     async def result_error_handler(_request: Request, exc: ResultError):
         status = {
@@ -441,6 +450,7 @@ def create_app(
             "service": "mediacrawler-desktop",
             "apiVersion": "1",
             "scheduler": "running" if service.scheduler.is_running else "stopped",
+            "schedulerHealth": service.scheduler.health,
             "activeTaskId": service.scheduler.active_task_id,
         }
 
@@ -611,7 +621,6 @@ def create_app(
 
     @app.post("/api/tasks", response_model=TaskResponse, dependencies=[Depends(require_token)])
     async def create_task(request: CrawlerRequest):
-        settings.apply_task_defaults(request)
         return TaskResponse.from_task(await service.create_task(request))
 
     @app.get("/api/tasks", response_model=list[TaskResponse], dependencies=[Depends(require_token)])
@@ -624,11 +633,9 @@ def create_app(
 
     @app.post("/api/tasks/{task_id}/start", response_model=TaskResponse, dependencies=[Depends(require_token)])
     async def start_task(task_id: str):
-        if accounts.is_busy:
-            raise APIError(409, "ACCOUNT_BUSY", "An account operation is currently running.")
         try:
             return TaskResponse.from_task(await service.start_task(task_id))
-        except (TaskNotFoundError, TaskStateError):
+        except (TaskNotFoundError, TaskStateError, TaskBusyError):
             raise
         except Exception as exc:
             raise APIError(500, "TASK_START_FAILED", "Task could not start.") from exc

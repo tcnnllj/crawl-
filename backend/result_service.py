@@ -10,6 +10,7 @@ from typing import Any, Callable, Iterator
 from uuid import uuid4
 
 from .contract import redact_text, sanitize_recursive
+from .path_safety import PathSafetyError, assert_contained_without_reparse, ensure_directory, ensure_file_target
 from .platforms import get_platform_adapter
 from .result import (
     ResultDiscoveryError,
@@ -252,12 +253,13 @@ class ResultService:
         task = self.task_repository.get(task_id)
         temporary: Path | None = None
         try:
-            directory = task.output_directory.resolve() / "exports"
-            if not any(directory.is_relative_to(root / "tasks") for root in self.data_roots):
+            task_root = self._task_root(task)
+            directory = ensure_directory(task_root, task.output_directory / "exports", create=True)
+            if not directory.is_relative_to(task_root):
                 raise ResultExportError("export directory is outside the product task directory")
-            directory.mkdir(parents=True, exist_ok=True)
             target = directory / f"{task.platform}_{file.dataset_type}_{uuid4().hex[:8]}.{output_format}"
             temporary = target.with_suffix(target.suffix + ".tmp")
+            ensure_file_target(task_root, temporary)
             fieldnames = None
             if output_format == "csv":
                 fieldnames = list(dict.fromkeys(
@@ -266,10 +268,16 @@ class ResultService:
             count = self._write_export(
                 temporary, self._task_records(file), output_format, fieldnames
             )
+            ensure_file_target(task_root, temporary)
+            ensure_directory(task_root, directory)
+            ensure_file_target(task_root, target)
             temporary.replace(target)
+            ensure_file_target(task_root, target)
             return target, count
         except (ResultFileMissingError, ResultParseError, ResultExportError):
             raise
+        except PathSafetyError as exc:
+            raise ResultExportError(str(exc)) from exc
         except Exception as exc:
             raise ResultExportError(redact_text(str(exc))) from exc
         finally:
@@ -329,6 +337,17 @@ class ResultService:
         self._folder_opener(directory)
         return directory
 
+    def _task_root(self, task: CrawlerTask) -> Path:
+        for root in self.data_roots:
+            task_root = (root / "tasks").resolve()
+            try:
+                directory = assert_contained_without_reparse(task_root, task.output_directory)
+            except PathSafetyError:
+                continue
+            if directory.name == task.id:
+                return task_root
+        raise ResultExportError("export directory is outside the product task directory")
+
     def _indexed_path(self, file: ResultFile) -> Path:
         try:
             path = file.path.resolve()
@@ -346,6 +365,13 @@ class ResultService:
         if not path.is_file() or not any(path.is_relative_to(directory) for directory in allowed):
             self.repository.mark_missing(file.task_id)
             raise ResultFileMissingError("Indexed result file is outside a trusted result directory.")
+        for directory in allowed:
+            if path.is_relative_to(directory):
+                try:
+                    assert_contained_without_reparse(directory, path)
+                except PathSafetyError:
+                    self.repository.mark_missing(file.task_id)
+                    raise ResultFileMissingError("Indexed result file is outside a trusted result directory.")
         return path
 
     @staticmethod

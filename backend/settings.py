@@ -11,11 +11,13 @@ import threading
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from uuid import uuid4
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .contract import CrawlerRequest, redact_text, validate_proxy_url
+from .path_safety import PathSafetyError, assert_contained_without_reparse
 from .platforms import get_platform_adapter, list_platforms
 from .runtime import RuntimeResolver
 from .task_service import TaskService
@@ -76,6 +78,10 @@ class SettingsUpdate(_SettingsModel):
 
 
 class SettingsService:
+    PRODUCT_ID = "mediacrawler-desktop"
+    OWNED_DIRECTORY = "MediaCrawlerDesktop"
+    OWNER_MARKER = ".mediacrawler-owner.json"
+
     def __init__(
         self,
         database: Path,
@@ -320,8 +326,10 @@ class SettingsService:
 
     def _apply(self, settings: SettingsUpdate) -> None:
         try:
-            data_root = self._validate_directory(settings.data.data_directory)
-            results_root = self._validate_directory(settings.data.results_directory)
+            data_parent = self._validate_directory(settings.data.data_directory)
+            results_parent = self._validate_directory(settings.data.results_directory)
+            data_root = self._ensure_owned_root(data_parent)
+            results_root = self._ensure_owned_root(results_parent)
         except SettingsError:
             return
         self.task_service.data_root = data_root
@@ -348,51 +356,112 @@ class SettingsService:
         self.resolver.set_result_root(results_root)
         logging.getLogger().setLevel(settings.advanced.debug_log_level.upper())
 
-    def clear_data(self) -> dict[str, int]:
-        if (
-            self.task_service.scheduler.active_task_id
-            or self.task_service.repository.oldest_queued()
-            or bool(getattr(self.accounts, "is_busy", False))
-        ):
-            raise SettingsError("DATA_BUSY", "Stop active and queued operations before clearing data.", 409)
+    def _owned_root_for(self, parent: Path) -> Path:
+        return parent if parent.name == self.OWNED_DIRECTORY else parent / self.OWNED_DIRECTORY
 
+    def _ensure_owned_root(self, parent: Path) -> Path:
+        root = self._owned_root_for(parent)
+        root.mkdir(parents=True, exist_ok=True)
+        return self._validate_owned_root(root)
+
+    def _validate_owned_root(self, root: Path) -> Path:
+        try:
+            root = root.resolve()
+        except (OSError, ValueError) as exc:
+            raise SettingsError("DATA_CLEAR_UNSAFE", "Owned data root is invalid.", 500) from exc
+        marker = root / self.OWNER_MARKER
+        if marker.exists():
+            try:
+                data = json.loads(marker.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise SettingsError("DATA_CLEAR_UNSAFE", "Owned data marker is invalid.", 500) from exc
+            if (
+                data.get("productId") != self.PRODUCT_ID
+                or data.get("formatVersion") != 1
+                or not isinstance(data.get("rootId"), str)
+                or len(data["rootId"]) < 16
+            ):
+                raise SettingsError("DATA_CLEAR_UNSAFE", "Owned data marker is invalid.", 500)
+            return root
+        marker.write_text(
+            json.dumps(
+                {
+                    "productId": self.PRODUCT_ID,
+                    "formatVersion": 1,
+                    "rootId": uuid4().hex,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return root
+
+    def _known_root_contains(self, path: Path, roots: set[Path], expected_parts: tuple[str, ...] = ()) -> bool:
+        return any(
+            path.is_relative_to(root)
+            and all(part in path.parts for part in expected_parts)
+            for root in roots
+        )
+
+    def _clear_data_plan(self) -> dict[str, object]:
         settings = self.get()
-        current_data_root = self._validate_directory(settings.data.data_directory)
-        current_results_root = self._validate_directory(settings.data.results_directory)
+        current_data_parent = self._validate_directory(settings.data.data_directory)
+        current_results_parent = self._validate_directory(settings.data.results_directory)
+        current_data_root = self._ensure_owned_root(current_data_parent)
+        current_results_root = self._ensure_owned_root(current_results_parent)
+        trusted_data_roots = {self._validate_owned_root(root) for root in self._trusted_data_roots}
+        trusted_result_roots = {self._validate_owned_root(root) for root in self._trusted_result_roots}
+        trusted_data_roots.add(current_data_root)
+        trusted_result_roots.add(current_results_root)
+
+        known_data_roots = set(self._data_roots)
+        known_result_roots = set(self._result_roots)
         with self._connect() as connection:
+            for row in connection.execute("SELECT kind, path FROM storage_roots").fetchall():
+                try:
+                    root = Path(row["path"]).resolve()
+                except (OSError, ValueError):
+                    continue
+                if row["kind"] == "data":
+                    known_data_roots.add(root)
+                else:
+                    known_result_roots.add(root)
             tasks = connection.execute("SELECT id, output_directory FROM crawler_tasks").fetchall()
             result_files = connection.execute("SELECT DISTINCT path FROM result_files").fetchall()
 
         targets: set[Path] = set()
+        preserved: set[Path] = set()
         for row in tasks:
-            directory: Path | None = None
             try:
                 directory = Path(row["output_directory"]).resolve()
-                allowed = {
-                    (root / "tasks" / row["id"]).resolve()
-                    for root in self._trusted_data_roots
-                }
-            except (OSError, ValueError):
-                allowed = set()
-            if directory is None or directory not in allowed or not any(
-                directory.is_relative_to(root) for root in self._trusted_data_roots
-            ):
+            except (OSError, ValueError) as exc:
+                raise SettingsError("DATA_CLEAR_UNSAFE", "A task directory path is invalid.", 500) from exc
+            owned_allowed = {
+                (root / "tasks" / row["id"]).resolve()
+                for root in trusted_data_roots
+            }
+            if directory in owned_allowed:
+                targets.add(directory)
+            elif self._known_root_contains(directory, known_data_roots, ("tasks", row["id"])):
+                preserved.add(directory)
+            else:
                 raise SettingsError("DATA_CLEAR_UNSAFE", "A task directory is outside the expected layout.", 500)
-            targets.add(directory)
+
         result_directories = {
             get_platform_adapter(definition.id).result_directory(save_format)
             for definition in list_platforms()
             for save_format in ("jsonl", "excel")
         }
-        allowed_result_directories: set[Path] = set()
-        for root in self._trusted_result_roots:
+        allowed_owned_result_directories: set[Path] = set()
+        for root in trusted_result_roots:
             for directory in result_directories:
                 candidate = (root / directory).resolve()
                 if not candidate.is_relative_to(root):
                     raise SettingsError(
                         "DATA_CLEAR_UNSAFE", "A result directory escapes its trusted root.", 500
                     )
-                allowed_result_directories.add(candidate)
+                allowed_owned_result_directories.add(candidate)
         for row in result_files:
             try:
                 path = Path(row["path"]).resolve()
@@ -401,31 +470,57 @@ class SettingsService:
                     "DATA_CLEAR_UNSAFE", "A result file path is invalid.", 500
                 ) from exc
             directory = next(
-                (candidate for candidate in allowed_result_directories if path.is_relative_to(candidate)),
+                (candidate for candidate in allowed_owned_result_directories if path.is_relative_to(candidate)),
                 None,
             )
-            if directory is None:
+            if directory is not None:
+                targets.add(directory)
+            elif any(path.is_relative_to(root) for root in known_result_roots):
+                preserved.add(path.parent)
+            else:
                 raise SettingsError("DATA_CLEAR_UNSAFE", "A result file is outside known crawler directories.", 500)
-            targets.add(directory)
-        targets.update(allowed_result_directories)
+        targets.update(allowed_owned_result_directories)
+        return {
+            "tasks": tasks,
+            "current_data_root": current_data_root,
+            "current_results_root": current_results_root,
+            "targets": targets,
+            "preserved": preserved,
+            "owned_roots": trusted_data_roots | trusted_result_roots,
+        }
+
+    def clear_data(self) -> dict[str, int]:
+        if (
+            self.task_service.scheduler.active_task_id
+            or self.task_service.repository.oldest_queued()
+            or bool(getattr(self.accounts, "is_busy", False))
+        ):
+            raise SettingsError("DATA_BUSY", "Stop active and queued operations before clearing data.", 409)
+
+        plan = self._clear_data_plan()
+        tasks = plan["tasks"]
+        targets: set[Path] = plan["targets"]  # type: ignore[assignment]
+        preserved: set[Path] = plan["preserved"]  # type: ignore[assignment]
+        current_data_root: Path = plan["current_data_root"]  # type: ignore[assignment]
+        current_results_root: Path = plan["current_results_root"]  # type: ignore[assignment]
+        owned_roots: set[Path] = plan["owned_roots"]  # type: ignore[assignment]
 
         removed = 0
         try:
             for target in sorted(targets, key=lambda path: len(path.parts), reverse=True):
-                resolved = target.resolve()
-                owned_roots = self._trusted_data_roots | self._trusted_result_roots
-                if (
-                    resolved != target
-                    or target.is_symlink()
-                    or not any(target != root and target.is_relative_to(root) for root in owned_roots)
-                ):
+                try:
+                    resolved = assert_contained_without_reparse(
+                        next(root for root in owned_roots if target.is_relative_to(root)),
+                        target,
+                    )
+                except (StopIteration, PathSafetyError):
                     raise SettingsError(
                         "DATA_CLEAR_UNSAFE", "A data path changed outside its trusted root.", 500
                     )
-                if target.is_dir():
-                    shutil.rmtree(target)
+                if resolved.is_dir():
+                    shutil.rmtree(resolved)
                     removed += 1
-                elif target.exists():
+                elif resolved.exists():
                     raise SettingsError(
                         "DATA_CLEAR_UNSAFE", "An owned data directory has an unexpected type.", 500
                     )
@@ -452,7 +547,7 @@ class SettingsService:
             self.task_service.result_service.data_roots = {current_data_root}
             self.task_service.result_service.result_root = current_results_root
             self.task_service.result_service.result_roots = {current_results_root}
-        return {"tasks": len(tasks), "paths": removed}
+        return {"tasks": len(tasks), "paths": removed, "preserved": len(preserved)}
 
     def apply_task_defaults(self, request: CrawlerRequest) -> None:
         settings = self.get()

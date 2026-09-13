@@ -1,5 +1,7 @@
 import asyncio
 import json
+import shutil
+import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -191,6 +193,84 @@ def test_start_failure_advances_queue(tmp_path):
         assert failed.error_code == "CRAWLER_START_FAILED"
         engine.finish(0)
         await wait_for(service, second.id, TaskStatus.COMPLETED)
+        await service.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_snapshot_failure_does_not_kill_worker_or_queue(tmp_path):
+    engine = FakeEngine()
+    engine.fail_start_for.add("A")
+    service, _ = make_service(tmp_path, engine)
+    original_snapshot = service.scheduler.snapshot
+
+    def flaky_snapshot(task):
+        if task.status in {TaskStatus.STARTING, TaskStatus.FAILED}:
+            raise OSError("snapshot locked")
+        original_snapshot(task)
+
+    service.scheduler.snapshot = flaky_snapshot
+
+    async def scenario():
+        first = await service.create_task(CrawlerRequest(platform="xhs", crawlerType="search", input="A"))
+        second = await service.create_task(CrawlerRequest(platform="xhs", crawlerType="search", input="B"))
+        await service.start_task(first.id)
+        await service.start_task(second.id)
+        failed = await wait_for(service, first.id, TaskStatus.FAILED)
+        running = await wait_for(service, second.id, TaskStatus.RUNNING)
+        assert failed.error_code == "CRAWLER_START_FAILED"
+        assert running.status == TaskStatus.RUNNING
+        assert service.scheduler.is_running
+        assert service.scheduler.health["lastErrorCode"] == "SNAPSHOT_WRITE_FAILED"
+        engine.finish(0)
+        await wait_for(service, second.id, TaskStatus.COMPLETED)
+        await service.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_log_append_failure_does_not_fail_task(tmp_path):
+    engine = FakeEngine()
+    service, _ = make_service(tmp_path, engine)
+
+    async def scenario():
+        task = await service.create_task(CrawlerRequest(platform="xhs", crawlerType="search", input="log-fail"))
+        shutil.rmtree(task.output_directory / "logs")
+        (task.output_directory / "logs").write_text("not a directory", encoding="utf-8")
+        await service.start_task(task.id)
+        await wait_for(service, task.id, TaskStatus.RUNNING)
+        assert service.scheduler.health["lastErrorCode"] == "LOG_WRITE_FAILED"
+        engine.finish(0)
+        await wait_for(service, task.id, TaskStatus.COMPLETED)
+        await service.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_sqlite_update_failure_degrades_scheduler_and_starts_no_new_task(tmp_path):
+    engine = FakeEngine()
+    service, repository = make_service(tmp_path, engine)
+    original_update = repository.update
+
+    def fail_starting(task):
+        if task.status == TaskStatus.STARTING:
+            raise sqlite3.OperationalError("database is locked")
+        original_update(task)
+
+    async def scenario():
+        task = await service.create_task(CrawlerRequest(platform="xhs", crawlerType="search", input="db-fail"))
+        repository.update = fail_starting
+        await service.start_task(task.id)
+        for _ in range(200):
+            if service.scheduler.health["status"] == "degraded":
+                break
+            await asyncio.sleep(0.01)
+        assert service.scheduler.health["status"] == "degraded"
+        assert service.scheduler.health["lastErrorCode"] == "SQLITE_WRITE_FAILED"
+        assert not service.scheduler.is_running
+        assert engine.started == []
+        await service.scheduler.start()
+        assert not service.scheduler.is_running
         await service.shutdown()
 
     asyncio.run(scenario())
