@@ -95,7 +95,7 @@ def test_custom_profile_can_be_resolved_without_a_credential(tmp_path):
 
 def test_profile_with_credential_cannot_be_retargeted(tmp_path):
     service, _, _ = setup_service(tmp_path)
-    created = service.create_profile(profile(baseUrl="https://api.example.test/v1/chat/completions"))
+    created = service.create_profile(profile(baseUrl="https://api.openai.com/v1/chat/completions"))
     service.set_credential(created.id, SECRET)
 
     with pytest.raises(ModelSettingsError) as error:

@@ -1,4 +1,4 @@
-import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
+import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type SocketLike = {
@@ -51,6 +51,41 @@ export class HttpTaskApiClient implements TaskApiClient {
 
   updateSettings(settings: SettingsUpdate): Promise<AppSettings> {
     return this.request("/api/settings", { method: "PUT", body: JSON.stringify(settings) });
+  }
+
+  listAiProviders(): Promise<AiProviderPreset[]> {
+    return this.request("/api/ai/providers");
+  }
+
+  listAiConnections(): Promise<AiConnection[]> {
+    return this.request("/api/ai/connections");
+  }
+
+  createAiConnection(input: AiConnectionInput): Promise<AiConnection> {
+    return this.request("/api/ai/connections", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  updateAiConnection(id: string, input: AiConnectionUpdate): Promise<AiConnection> {
+    return this.request(`/api/ai/connections/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) });
+  }
+
+  deleteAiConnection(id: string): Promise<void> {
+    return this.request(`/api/ai/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  setAiConnectionCredential(id: string, credential: string): Promise<AiModelCredentialStatus> {
+    return this.request(`/api/ai/connections/${encodeURIComponent(id)}/credential`, {
+      method: "PUT",
+      body: JSON.stringify({ credential }),
+    });
+  }
+
+  deleteAiConnectionCredential(id: string): Promise<AiModelCredentialStatus> {
+    return this.request(`/api/ai/connections/${encodeURIComponent(id)}/credential`, { method: "DELETE" });
+  }
+
+  testAiConnection(id: string): Promise<AiModelConnectionResult> {
+    return this.request(`/api/ai/connections/${encodeURIComponent(id)}/test`, { method: "POST" }, true, aiRequestTimeoutMs);
   }
 
   listAiModels(): Promise<AiModelProfile[]> {

@@ -35,12 +35,17 @@ from .result_repository import SQLiteResultRepository
 from .result_service import ResultService
 from .model_adapter import ModelAdapter, ModelConfig
 from .model_settings import (
+    ConnectionCreateInput,
+    ConnectionCredentialInput,
+    ConnectionUpdateInput,
     ModelConnectionResult,
+    ModelConnectionResponse,
     ModelProfileInput,
     ModelProfileResponse,
     ModelSettingsError,
     ModelSettingsService,
 )
+from .model_catalog import ProviderPresetResponse
 from .settings import SettingsError, SettingsService, SettingsUpdate
 from .task import CrawlerTask, TaskStateError
 from .task_repository import SQLiteTaskRepository, TaskNotFoundError
@@ -170,7 +175,8 @@ class AgentRunRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid", hide_input_in_errors=True)
 
     prompt: str = Field(min_length=1, max_length=1_000_000, repr=False)
-    model_profile_id: str = Field(alias="modelProfileId", pattern=r"^[0-9a-f]{32}$")
+    model_profile_id: str | None = Field(default=None, alias="modelProfileId", pattern=r"^[0-9a-f]{32}$")
+    connection_id: str | None = Field(default=None, alias="connectionId", pattern=r"^[0-9a-f]{32}$")
     max_steps: int | None = Field(default=None, alias="maxSteps", ge=1, le=20, strict=True)
     timeout_seconds: float | None = Field(default=None, alias="timeoutSeconds", gt=0, le=600)
 
@@ -471,6 +477,66 @@ def create_app(
         return settings.response(settings.update(request))
 
     @app.get(
+        "/api/ai/providers",
+        response_model=list[ProviderPresetResponse],
+        dependencies=[Depends(require_token)],
+    )
+    async def list_ai_providers():
+        return model_settings.list_provider_presets()
+
+    @app.get(
+        "/api/ai/connections",
+        response_model=list[ModelConnectionResponse],
+        dependencies=[Depends(require_token)],
+    )
+    async def list_ai_connections():
+        return model_settings.list_connections()
+
+    @app.post(
+        "/api/ai/connections",
+        response_model=ModelConnectionResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def create_ai_connection(request: ConnectionCreateInput):
+        return model_settings.create_connection(request)
+
+    @app.put(
+        "/api/ai/connections/{connection_id}",
+        response_model=ModelConnectionResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def update_ai_connection(connection_id: str, request: ConnectionUpdateInput):
+        return model_settings.update_connection(connection_id, request)
+
+    @app.delete("/api/ai/connections/{connection_id}", dependencies=[Depends(require_token)], status_code=204)
+    async def delete_ai_connection(connection_id: str):
+        model_settings.delete_profile(connection_id)
+
+    @app.put(
+        "/api/ai/connections/{connection_id}/credential",
+        dependencies=[Depends(require_token)],
+    )
+    async def set_ai_connection_credential(connection_id: str, request: ConnectionCredentialInput):
+        model_settings.set_credential(connection_id, request.credential)
+        return {"credentialPresent": True}
+
+    @app.delete(
+        "/api/ai/connections/{connection_id}/credential",
+        dependencies=[Depends(require_token)],
+    )
+    async def delete_ai_connection_credential(connection_id: str):
+        model_settings.delete_credential(connection_id)
+        return {"credentialPresent": False}
+
+    @app.post(
+        "/api/ai/connections/{connection_id}/test",
+        response_model=ModelConnectionResult,
+        dependencies=[Depends(require_token)],
+    )
+    async def test_ai_connection(connection_id: str):
+        return await model_settings.test_connection(connection_id)
+
+    @app.get(
         "/api/ai/models",
         response_model=list[ModelProfileResponse],
         dependencies=[Depends(require_token)],
@@ -533,7 +599,12 @@ def create_app(
         if agent_run_lock.locked():
             raise APIError(409, "AGENT_BUSY", "Another AI request is already running.")
         async with agent_run_lock:
-            config = model_settings.resolve_model_config(request.model_profile_id)
+            connection_id = request.connection_id or request.model_profile_id
+            config = (
+                model_settings.resolve_model_config(connection_id)
+                if connection_id
+                else model_settings.resolve_default_model_config()
+            )
             runtime_request: dict[str, Any] = {"prompt": request.prompt}
             if request.max_steps is not None:
                 runtime_request["max_steps"] = request.max_steps

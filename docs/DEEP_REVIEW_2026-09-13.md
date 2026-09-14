@@ -599,15 +599,15 @@ SDD 中“无持久研究/报告、多模态未接入、只允许 AI-7 验收”
 
 **十、具体执行表**
 
-状态均为待执行。估算单位为人日，按熟悉项目的开发者计，包含该项局部测试和文档；不包括真实平台等待、外部账号采购、额外新增平台以及候选引擎选型失败后的完整重做。涉及新功能的全量与真实验收在 N18/N19 单列。模块名称为拟实施位置，不表示文件已经创建。
+状态更新至 2026-09-14：N00-N03 已在源码中完成；N04 及之后仍待执行。估算单位为人日，按熟悉项目的开发者计，包含该项局部测试和文档；不包括真实平台等待、外部账号采购、额外新增平台以及候选引擎选型失败后的完整重做。涉及新功能的全量与真实验收在 N18/N19 单列。模块名称为拟实施位置；待执行行中的“拟新增”不表示文件已经创建。
 
 | 编号 | 执行任务与交付物 | 主要改动位置 | 前置依赖 | 人日 | 验收标准 |
 | --- | --- | --- | --- | --- | --- |
 <a id="v2-execution-table"></a>
-| N00 | 冻结 V2 契约、能力矩阵和迁移范围；明确 API 连接、研究、证据、引擎身份 | SDD/HANDOFF、公共契约 | 无 | 1–2 | 五项需求均有接口、界面与验收映射；旧状态与新目标分开 |
-| N01 | 修复应用所有权清理与导出越界；添加删除预览 | settings.py、result_service.py、安全测试 | N00 | 3–5 | 无任务时用户原文件保留；junction 越界失败；目录归属可证明，覆盖 R01/R02 |
-| N02 | 统一任务默认设置/代理/账号互斥、提交幂等和 worker 恢复 | task_service.py、settings.py、account.py、api.py | N00、N01 | 3–4 | AI 和服务入口配置一致；故障不拖死队列；恢复不重复采集，覆盖 R03/R05 |
-| N03 | 内置 API 服务目录与自动模型角色路由，沿用凭据存储并交付最小连接卡 | model_settings.py、model_adapter.py；拟新增 model_catalog/router | N00 | 2–3 | 选服务+Key能运行文本研究；无模型名/Endpoint 必填；Key仅到绑定服务 |
+| N00 | DONE：冻结 V2 契约、能力矩阵和迁移范围；明确 API 连接、研究、证据、引擎身份 | SDD/HANDOFF、公共契约 | 无 | 1–2 | 五项需求均有接口、界面与验收映射；旧状态与新目标分开 |
+| N01 | DONE：修复应用所有权清理与导出越界；添加删除预览 | settings.py、result_service.py、安全测试 | N00 | 3–5 | 无任务时用户原文件保留；junction 越界失败；目录归属可证明，覆盖 R01/R02 |
+| N02 | DONE：统一任务默认设置/代理/账号互斥、提交幂等和 worker 恢复 | task_service.py、settings.py、account.py、api.py | N00、N01 | 3–4 | AI 和服务入口配置一致；故障不拖死队列；恢复不重复采集，覆盖 R03/R05 |
+| N03 | DONE：内置 API 服务目录与自动模型角色路由，沿用凭据存储并交付最小连接卡 | model_settings.py、model_adapter.py、model_catalog.py、model_router.py、Settings/TaskApiClient | N00 | 2–3 | 选服务+Key能运行文本研究；无模型名/Endpoint 必填；Key仅到绑定服务 |
 | N04 | 多模态请求/响应、媒体上传和能力探测契约；修结束原因/资源预算 | model_adapter.py、能力测试 | N03 | 2–3 | 文本、工具、结构化输出及媒体能力分别验证；截断不算完成，覆盖 R08/R16相关边界 |
 | N05 | 持久化 ResearchRun/批次，异步研究 API、预算、取消与恢复 | 拟新增 research_service/repository；api.py、AgentRuntime | N02、N03 | 3–5 | 即时返回researchId；重启恢复；只管理本研究子任务；不整轮重放 |
 | N06 | 引擎注册、能力矩阵、MediaCrawlerAdapter、独立输出和账号引用 | engine.py、runtime.py、platforms.py、account.py；拟新增 engine_registry/adapters | N02 | 3–4 | 旧引擎不回退；dev/release输出一致；选择和版本有快照，覆盖 R13 |

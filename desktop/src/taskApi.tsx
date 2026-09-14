@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react";
-import type { AgentRunRequest, AgentRunResponse, AiModelConnectionResult, AiModelCredentialStatus, AiModelProfile, AiModelProfileInput, AppSettings, CreateTaskRequest, DataClearSummary, Diagnostics, DiagnosticsReport, HealthResponse, PlatformDefinition, PlatformSession, ResultExport, ResultRecordPage, SettingsUpdate, Task, TaskEvent, TaskLog, TaskResult } from "./task";
+import type { AgentRunRequest, AgentRunResponse, AiConnection, AiConnectionInput, AiConnectionUpdate, AiModelConnectionResult, AiModelCredentialStatus, AiModelProfile, AiModelProfileInput, AiProviderPreset, AppSettings, CreateTaskRequest, DataClearSummary, Diagnostics, DiagnosticsReport, HealthResponse, PlatformDefinition, PlatformSession, ResultExport, ResultRecordPage, SettingsUpdate, Task, TaskEvent, TaskLog, TaskResult } from "./task";
 
 export type Unsubscribe = () => void;
 
@@ -8,6 +8,14 @@ export interface TaskApiClient {
   listPlatforms(): Promise<PlatformDefinition[]>;
   getSettings(): Promise<AppSettings>;
   updateSettings(settings: SettingsUpdate): Promise<AppSettings>;
+  listAiProviders(): Promise<AiProviderPreset[]>;
+  listAiConnections(): Promise<AiConnection[]>;
+  createAiConnection(input: AiConnectionInput): Promise<AiConnection>;
+  updateAiConnection(id: string, input: AiConnectionUpdate): Promise<AiConnection>;
+  deleteAiConnection(id: string): Promise<void>;
+  setAiConnectionCredential(id: string, credential: string): Promise<AiModelCredentialStatus>;
+  deleteAiConnectionCredential(id: string): Promise<AiModelCredentialStatus>;
+  testAiConnection(id: string): Promise<AiModelConnectionResult>;
   listAiModels(): Promise<AiModelProfile[]>;
   getAiModel(id: string): Promise<AiModelProfile>;
   createAiModel(input: AiModelProfileInput): Promise<AiModelProfile>;

@@ -1,12 +1,12 @@
 # MediaCrawler Desktop SDD
 
-更新：2026-09-13。本文维护当前设计与 V2 迁移边界；阶段状态和验证记录见 [HANDOFF](HANDOFF.md)，问题与执行计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
+更新：2026-09-14。本文维护当前设计与 V2 迁移边界；阶段状态和验证记录见 [HANDOFF](HANDOFF.md)，问题与执行计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
 
 ## CURRENT IMPLEMENTED BASELINE
 
-当前是本地优先的多平台采集与分析桌面应用，已具备 Task、Result Center、Account Center、Settings、Model Profiles 和单次内存 Agent 工作区。Windows 安装版基础链路、七平台真实 Search 已验证，AI-1 至 AI-6 已完成；AI-7 为源码快照，真实模型/平台 Agent E2E 与 clean-install AI 验收仍未完成。
+当前是本地优先的多平台采集与分析桌面应用，已具备 Task、Result Center、Account Center、Settings、API Connections、内部 Model Catalog/Router 和单次内存 Agent 工作区。Windows 安装版基础链路、七平台真实 Search 已验证，AI-1 至 AI-6 已完成；AI-7 为源码快照，真实模型/平台 Agent E2E 与 clean-install AI 验收仍未完成。
 
-V2-0 已完成契约冻结、数据所有权、路径安全、任务入口一致性和调度故障隔离。当前采集仍持久化为 `CrawlerTask`，结果仍由 Result Center 索引；Research、版本化 Evidence、Engine Registry 和持久 Report 尚未实现。
+V2-0 已完成契约冻结、数据所有权、路径安全、任务入口一致性和调度故障隔离。V2-1 / N03 已完成普通 API 接入简化：用户选择内置服务商并保存 Key，真实模型、Endpoint、协议和角色候选由内部目录/路由管理。当前采集仍持久化为 `CrawlerTask`，结果仍由 Result Center 索引；Research、版本化 Evidence、Engine Registry、多模态能力探测和持久 Report 尚未实现。
 
 ## 架构与边界
 
@@ -46,9 +46,11 @@ ToolRegistry -> TaskService / AnalysisService -> ResultService
 
 工具调用/结果必须配对；不存储 reasoning/thought/signature。带 `thoughtSignature` 的 Gemini 工具响应在执行前返回 `MODEL_RESPONSE_INVALID`，需要签名续轮的模型暂不支持。当前工作区使用非流式调用；跨 SSE 片段的凭据脱敏缺口仍是 R16 OPEN。
 
-[model_settings.py](backend/model_settings.py) 管理非秘密 Profile、默认模型和凭据引用；[credential_store.py](backend/credential_store.py) 使用 stdlib ctypes 访问当前用户 Windows Credential Manager。API Key 仅在那里持久化，运行时短暂读取为 `SecretStr`，不进入 SQLite 或普通文件。Credential target 由服务端 Profile ID 派生，客户端不能指定或读取；有凭据时修改 provider/endpoint 必须先删凭据，删除 Profile 也先删除凭据。
+[model_catalog.py](backend/model_catalog.py) 维护内置服务目录、允许目的域、已验证候选模型、协议和基础能力；[model_router.py](backend/model_router.py) 按 `TEXT_RESEARCH` / `TOOL_AGENT` 角色解析实际模型和 Endpoint。目录当前覆盖 OpenAI、通义千问、DeepSeek、Claude 和 Gemini 的文本/工具候选；N03 不宣称视频、语音、文件上传或结构化报告能力。
 
-当前 `/#/settings?tab=ai` 仍显示 provider/model/endpoint；API Key 表单保存成功即清空，仅回显 `credentialPresent`。Custom Endpoint 在服务端允许时可无 Key，其余 provider 需要凭据。连接测试只发送固定最小文本，不执行工具。
+[model_settings.py](backend/model_settings.py) 管理非秘密 Profile/Connection、默认连接和凭据引用；[credential_store.py](backend/credential_store.py) 使用 stdlib ctypes 访问当前用户 Windows Credential Manager。API Key 仅在那里持久化，运行时短暂读取为 `SecretStr`，不进入 SQLite 或普通文件。Credential target 由服务端 Profile ID 派生，客户端不能指定或读取；内置服务保存凭据前必须匹配目录允许域，旧自定义 Profile 仅作为兼容连接保留。
+
+当前 `/#/settings?tab=ai` 普通界面只显示 API 服务、API Key 状态、连接状态和目录版本；不再编辑模型名、Endpoint、协议或超时。API Key 输入是 password，创建或保存后立即清空；响应仅回显 `credentialPresent`。连接测试只发送固定最小文本，不执行工具；失败只返回安全错误码。
 
 ### 工具与运行
 
@@ -116,10 +118,10 @@ Research -> AI 规划 -> 平台/引擎采集 -> Evidence -> Analysis -> Report
 | Research | 所有用户新发起采集归属 Research，底层复用现有 Task；V2-0 不建 Research 表 |
 | Evidence | 报告引用版本化证据；当前 Result Center 继续运行，R04 留到 N09 |
 | Engine | Platform 与 Engine 分离，未来可替换/勾选 MediaCrawler 和第二真实引擎；当前没有 Engine Registry |
-| Model connection | 普通用户只见服务商 + API Key；model/endpoint/protocol 内部管理，现有 Model Settings UI 尚未迁移 |
+| Model connection | N03 已完成普通“服务商 + API Key”连接；model/endpoint/protocol 内部管理；N04 后才完善多模态/能力状态 |
 | 分析与前端 | 多平台多来源自适应加权、视频解析、可信报告、AI-only 创建和三导航均为后续目标 |
 
-证据和权重必须可审计；视频解析必须保留来源、时间戳和覆盖率。V2-0 仅关闭 R01/R02/R03/R05，其他问题按 [Review Debt 账本及 N00-N19 执行表](docs/DEEP_REVIEW_2026-09-13.md#v2-execution-table) 推进，不提前创建表、空类或占位 API。
+证据和权重必须可审计；视频解析必须保留来源、时间戳和覆盖率。V2-0 关闭 R01/R02/R03/R05；N03 完成 API 接入简化但不关闭 R08/R16。其他问题按 [Review Debt 账本及 N00-N19 执行表](docs/DEEP_REVIEW_2026-09-13.md#v2-execution-table) 推进，不提前创建表、空类或占位 API。
 
 ## 范围与维护
 

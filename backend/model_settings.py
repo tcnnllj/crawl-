@@ -16,6 +16,7 @@ from .credential_store import (
     CredentialStore,
     CredentialStoreError,
 )
+from .model_catalog import ModelRole, ProviderCatalog, ProviderPresetResponse
 from .model_adapter import (
     ModelAdapter,
     ModelAdapterError,
@@ -25,6 +26,7 @@ from .model_adapter import (
     ModelRequest,
     normalize_model_api_key,
 )
+from .model_router import ModelRouter, ModelRouterError, ResolvedModel
 
 
 class ModelSettingsError(RuntimeError):
@@ -36,6 +38,8 @@ class ModelSettingsError(RuntimeError):
         "MODEL_PROFILE_READ_FAILED": "Model profiles could not be read.",
         "MODEL_PROFILE_SAVE_FAILED": "Model profile could not be saved.",
         "MODEL_PROFILE_DELETE_FAILED": "Model profile could not be deleted.",
+        "AI_CONNECTION_REQUIRED": "AI connection is required.",
+        "AI_CONNECTION_UNSUPPORTED": "AI connection is not supported by the current provider catalog.",
         "MODEL_CREDENTIAL_INVALID": "Model credential is invalid.",
         "CREDENTIAL_NOT_FOUND": "Model credential is not configured.",
         "CREDENTIAL_READ_FAILED": "Model credential could not be read.",
@@ -52,6 +56,8 @@ class ModelSettingsError(RuntimeError):
             "MODEL_PROFILE_DISABLED": 409,
             "MODEL_PROFILE_INVALID": 400,
             "MODEL_PROFILE_CREDENTIAL_REQUIRES_RESET": 409,
+            "AI_CONNECTION_REQUIRED": 409,
+            "AI_CONNECTION_UNSUPPORTED": 409,
             "MODEL_CREDENTIAL_INVALID": 400,
             "CREDENTIAL_NOT_FOUND": 409,
             "CREDENTIAL_UNAVAILABLE": 503,
@@ -146,6 +152,44 @@ class ModelConnectionResult(BaseModel):
     error_code: str | None = Field(default=None, alias="errorCode")
 
 
+class ConnectionCreateInput(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid", hide_input_in_errors=True)
+
+    provider_preset_id: str = Field(alias="providerPresetId", min_length=1, max_length=64)
+    credential: str = Field(min_length=1, max_length=16_384, repr=False)
+    enabled: bool = True
+    is_default: bool | None = Field(default=True, alias="isDefault")
+
+
+class ConnectionUpdateInput(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    enabled: bool | None = None
+    is_default: bool | None = Field(default=None, alias="isDefault")
+
+
+class ConnectionCredentialInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    credential: str = Field(min_length=1, max_length=16_384, repr=False)
+
+
+class ModelConnectionResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, frozen=True)
+
+    connection_id: str = Field(alias="connectionId")
+    provider_preset_id: str = Field(alias="providerPresetId")
+    display_name: str = Field(alias="displayName")
+    enabled: bool
+    is_default: bool = Field(alias="isDefault")
+    credential_present: bool = Field(alias="credentialPresent")
+    connection_status: str = Field(alias="connectionStatus")
+    text_capability_status: str = Field(alias="textCapabilityStatus")
+    catalog_version: str | None = Field(default=None, alias="catalogVersion")
+    actual_model: str | None = Field(default=None, alias="actualModel")
+    legacy: bool = False
+
+
 def credential_target(profile_id: str) -> str:
     if len(profile_id) != 32 or any(character not in "0123456789abcdef" for character in profile_id):
         raise ModelSettingsError("MODEL_PROFILE_INVALID")
@@ -172,7 +216,84 @@ class ModelSettingsService:
         self.credential_store = credential_store
         self.settings_service = settings_service
         self.model_adapter_factory = model_adapter_factory
+        self.catalog = ProviderCatalog()
+        self.router = ModelRouter(self.catalog)
         self._lock = threading.Lock()
+
+    def list_provider_presets(self) -> list[ProviderPresetResponse]:
+        return [ProviderPresetResponse.from_preset(preset) for preset in self.catalog.list_presets()]
+
+    def list_connections(self) -> list[ModelConnectionResponse]:
+        return [self._connection_response(profile) for profile in self._profiles()]
+
+    def get_connection_response(self, profile_id: str) -> ModelConnectionResponse:
+        return self._connection_response(self.get_profile(profile_id))
+
+    def create_connection(self, value: ConnectionCreateInput) -> ModelConnectionResponse:
+        try:
+            preset = self.catalog.get(value.provider_preset_id)
+        except KeyError:
+            raise ModelSettingsError("MODEL_PROFILE_INVALID") from None
+        candidate = next(
+            (candidate for candidate in preset.candidate_models if "TEXT_RESEARCH" in candidate.roles),
+            preset.candidate_models[0],
+        )
+        created = self.create_profile(ModelProfileInput(
+            name=preset.display_name,
+            provider=preset.provider,
+            model=candidate.model,
+            baseUrl=self.catalog.endpoint_for(preset, candidate.model),
+            timeoutSeconds=float(preset.safe_defaults["timeoutSeconds"]),
+            enabled=value.enabled,
+            isDefault=value.is_default,
+        ))
+        try:
+            self.set_credential(created.id, value.credential)
+        except Exception:
+            try:
+                self.delete_profile(created.id)
+            finally:
+                raise
+        return self.get_connection_response(created.id)
+
+    def update_connection(self, profile_id: str, value: ConnectionUpdateInput) -> ModelConnectionResponse:
+        profile = self.get_profile(profile_id)
+        current_default = self.default_profile_id()
+        desired_default = current_default
+        enabled = profile.enabled if value.enabled is None else value.enabled
+        if value.is_default is True:
+            if not enabled:
+                raise ModelSettingsError("MODEL_PROFILE_INVALID")
+            desired_default = profile_id
+        elif current_default == profile_id and (value.is_default is False or not enabled):
+            desired_default = None
+        if profile.enabled != enabled:
+            updated = ModelProfile(
+                id=profile.id,
+                name=profile.name,
+                provider=profile.provider,
+                model=profile.model,
+                base_url=profile.base_url,
+                timeout_seconds=profile.timeout_seconds,
+                enabled=enabled,
+                credential_ref=profile.credential_ref,
+                created_at=profile.created_at,
+                updated_at=datetime.now(timezone.utc),
+            )
+            try:
+                with self._lock, self._connect() as connection:
+                    connection.execute(
+                        "UPDATE model_profiles SET enabled=?, updated_at=? WHERE id=?",
+                        (int(updated.enabled), updated.updated_at.isoformat(), updated.id),
+                    )
+            except sqlite3.Error as exc:
+                raise ModelSettingsError("MODEL_PROFILE_SAVE_FAILED") from exc
+            profile = updated
+        if current_default == profile_id and desired_default is None:
+            self._set_default_profile_id(None)
+        elif desired_default != current_default:
+            self._set_default_profile_id(desired_default)
+        return self._connection_response(profile)
 
     def _connect(self):
         connection = sqlite3.connect(self.database, timeout=10)
@@ -182,6 +303,9 @@ class ModelSettingsService:
 
     def list_profiles(self) -> list[ModelProfileResponse]:
         default_profile_id = self.default_profile_id()
+        return [self._response(profile, default_profile_id) for profile in self._profiles()]
+
+    def _profiles(self) -> list[ModelProfile]:
         try:
             with self._connect() as connection:
                 rows = connection.execute(
@@ -189,7 +313,7 @@ class ModelSettingsService:
                 ).fetchall()
         except sqlite3.Error as exc:
             raise ModelSettingsError("MODEL_PROFILE_READ_FAILED") from exc
-        return [self._response(self._profile(row), default_profile_id) for row in rows]
+        return [self._profile(row) for row in rows]
 
     def get_profile(self, profile_id: str) -> ModelProfile:
         try:
@@ -288,6 +412,7 @@ class ModelSettingsService:
 
     def set_credential(self, profile_id: str, value: str) -> bool:
         profile = self.get_profile(profile_id)
+        self._assert_credential_target_is_safe(profile)
         try:
             secret = normalize_model_api_key(value)
         except (AttributeError, ValueError):
@@ -326,17 +451,13 @@ class ModelSettingsService:
         profile = self.get_profile(profile_id)
         if not profile.enabled:
             raise ModelSettingsError("MODEL_PROFILE_DISABLED")
-        secret: str | None = None
-        try:
-            secret = self.credential_store.get_secret(profile.credential_ref)
-        except CredentialStoreError as exc:
-            if exc.code != "CREDENTIAL_NOT_FOUND" or profile.provider is not ModelProvider.CUSTOM:
-                raise self._credential_error(exc) from None
+        resolved = self.resolve_model(profile_id, "TOOL_AGENT")
+        secret = self._secret_for(profile)
         try:
             return ModelConfig(
-                provider=profile.provider,
-                model=profile.model,
-                endpoint=profile.base_url,
+                provider=resolved.provider,
+                model=resolved.model,
+                endpoint=resolved.endpoint,
                 api_key=secret,
                 timeout_seconds=profile.timeout_seconds,
             )
@@ -345,38 +466,87 @@ class ModelSettingsService:
         finally:
             del secret
 
+    def resolve_default_model_config(self) -> ModelConfig:
+        profile_id = self.default_profile_id()
+        if not profile_id:
+            raise ModelSettingsError("AI_CONNECTION_REQUIRED")
+        return self.resolve_model_config(profile_id)
+
+    def resolve_model(self, profile_id: str, role: ModelRole = "TEXT_RESEARCH") -> ResolvedModel:
+        profile = self.get_profile(profile_id)
+        if not profile.enabled:
+            raise ModelSettingsError("MODEL_PROFILE_DISABLED")
+        try:
+            return self.router.resolve(profile, role)
+        except ModelRouterError as exc:
+            raise ModelSettingsError(exc.code) from None
+
+    def _secret_for(self, profile: ModelProfile) -> str | None:
+        secret: str | None = None
+        try:
+            secret = self.credential_store.get_secret(profile.credential_ref)
+        except CredentialStoreError as exc:
+            if exc.code != "CREDENTIAL_NOT_FOUND" or profile.provider is not ModelProvider.CUSTOM:
+                raise self._credential_error(exc) from None
+        return secret
+
+    def _assert_credential_target_is_safe(self, profile: ModelProfile) -> None:
+        if profile.provider is ModelProvider.CUSTOM:
+            return
+        try:
+            self.router.resolve(profile, "TEXT_RESEARCH")
+        except ModelRouterError as exc:
+            raise ModelSettingsError(exc.code) from None
+
     def make_model_adapter(self, config: ModelConfig) -> Any:
         return self.model_adapter_factory(config)
 
     async def test_connection(self, profile_id: str) -> ModelConnectionResult:
-        config = self.resolve_model_config(profile_id)
+        profile = self.get_profile(profile_id)
+        if not profile.enabled:
+            raise ModelSettingsError("MODEL_PROFILE_DISABLED")
+        secret = self._secret_for(profile)
         started = perf_counter()
+        last_error_code = "MODEL_SERVICE_ERROR"
         try:
-            model = self.make_model_adapter(config)
-            await model.complete(ModelRequest(messages=[ModelMessage(role="user", content="Reply with OK.")]))
+            resolved_candidates = self.router.resolve_candidates(profile, "TEXT_RESEARCH")
+        except ModelRouterError as exc:
+            raise ModelSettingsError(exc.code) from None
+        try:
+            for resolved in resolved_candidates:
+                config = ModelConfig(
+                    provider=resolved.provider,
+                    model=resolved.model,
+                    endpoint=resolved.endpoint,
+                    api_key=secret,
+                    timeout_seconds=profile.timeout_seconds,
+                )
+                try:
+                    model = self.make_model_adapter(config)
+                    await model.complete(ModelRequest(messages=[ModelMessage(role="user", content="Reply with OK.")]))
+                    return ModelConnectionResult(
+                        provider=config.provider,
+                        model=config.model,
+                        success=True,
+                        latencyMs=int((perf_counter() - started) * 1000),
+                    )
+                except ModelAdapterError as exc:
+                    last_error_code = exc.code if exc.code in self._MODEL_ERROR_CODES else "MODEL_SERVICE_ERROR"
+                    if exc.code not in {"MODEL_REQUEST_REJECTED", "MODEL_RESPONSE_INVALID"}:
+                        break
         except asyncio.CancelledError:
             raise
-        except ModelAdapterError as exc:
-            return ModelConnectionResult(
-                provider=config.provider,
-                model=config.model,
-                success=False,
-                latencyMs=int((perf_counter() - started) * 1000),
-                errorCode=exc.code if exc.code in self._MODEL_ERROR_CODES else "MODEL_SERVICE_ERROR",
-            )
         except Exception:
-            return ModelConnectionResult(
-                provider=config.provider,
-                model=config.model,
-                success=False,
-                latencyMs=int((perf_counter() - started) * 1000),
-                errorCode="MODEL_SERVICE_ERROR",
-            )
+            last_error_code = "MODEL_SERVICE_ERROR"
+        finally:
+            del secret
+        first = resolved_candidates[0]
         return ModelConnectionResult(
-            provider=config.provider,
-            model=config.model,
-            success=True,
+            provider=first.provider,
+            model=first.model,
+            success=False,
             latencyMs=int((perf_counter() - started) * 1000),
+            errorCode=last_error_code,
         )
 
     def default_profile_id(self) -> str | None:
@@ -496,3 +666,43 @@ class ModelSettingsService:
         except CredentialStoreError as exc:
             raise self._credential_error(exc) from None
         return ModelProfileResponse.from_profile(profile, present, default_profile_id)
+
+    def _connection_response(self, profile: ModelProfile) -> ModelConnectionResponse:
+        default_profile_id = self.default_profile_id()
+        try:
+            present = self.credential_store.has_secret(profile.credential_ref)
+        except CredentialStoreError as exc:
+            raise self._credential_error(exc) from None
+        preset = self.catalog.match_profile(profile.provider, profile.base_url)
+        if preset is None:
+            return ModelConnectionResponse(
+                connectionId=profile.id,
+                providerPresetId="legacy-custom" if profile.provider is ModelProvider.CUSTOM else "legacy-unsupported",
+                displayName=f"Legacy / Compatibility Connection: {profile.name}",
+                enabled=profile.enabled,
+                isDefault=profile.id == default_profile_id,
+                credentialPresent=present,
+                connectionStatus="legacy",
+                textCapabilityStatus="unknown" if profile.provider is ModelProvider.CUSTOM else "unavailable",
+                legacy=True,
+            )
+        try:
+            resolved = self.router.resolve(profile, "TEXT_RESEARCH")
+            actual_model = resolved.model
+            catalog_version = resolved.catalog_version
+        except ModelRouterError:
+            actual_model = None
+            catalog_version = preset.catalog_version
+        return ModelConnectionResponse(
+            connectionId=profile.id,
+            providerPresetId=preset.provider_preset_id,
+            displayName=preset.display_name,
+            enabled=profile.enabled,
+            isDefault=profile.id == default_profile_id,
+            credentialPresent=present,
+            connectionStatus=("disabled" if not profile.enabled else "configured" if present else "missing_credential"),
+            textCapabilityStatus=("unavailable" if not profile.enabled else "unknown" if not present else "available"),
+            catalogVersion=catalog_version,
+            actualModel=actual_model,
+            legacy=False,
+        )

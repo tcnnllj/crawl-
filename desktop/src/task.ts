@@ -58,9 +58,46 @@ export interface AiModelConnectionResult {
 
 export interface AgentRunRequest {
   prompt: string;
-  modelProfileId: string;
+  modelProfileId?: string;
+  connectionId?: string;
   maxSteps?: number;
   timeoutSeconds?: number;
+}
+
+export interface AiProviderPreset {
+  providerPresetId: string;
+  provider: AiModelProvider;
+  displayName: string;
+  regionPreset: string | null;
+  knownCapabilities: string[];
+  catalogVersion: string;
+  verifiedAt: string;
+}
+
+export interface AiConnectionInput {
+  providerPresetId: string;
+  credential: string;
+  enabled?: boolean;
+  isDefault?: boolean | null;
+}
+
+export interface AiConnectionUpdate {
+  enabled?: boolean;
+  isDefault?: boolean | null;
+}
+
+export interface AiConnection {
+  connectionId: string;
+  providerPresetId: string;
+  displayName: string;
+  enabled: boolean;
+  isDefault: boolean;
+  credentialPresent: boolean;
+  connectionStatus: "configured" | "missing_credential" | "disabled" | "legacy";
+  textCapabilityStatus: "available" | "unavailable" | "unknown";
+  catalogVersion: string | null;
+  actualModel: string | null;
+  legacy: boolean;
 }
 
 export interface AgentRunResponse {

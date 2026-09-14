@@ -95,6 +95,86 @@ def set_credential(client, profile_id, value=SECRET):
     assert response.json() == {"credentialPresent": True}
 
 
+def test_provider_connection_api_uses_catalog_without_exposing_credentials_or_routes(tmp_path):
+    client, repository, _, factory = setup_api(
+        tmp_path,
+        model_response("OK"),
+        model_response("Default agent complete."),
+    )
+    with client:
+        providers = client.get("/api/ai/providers", headers=AUTH)
+        assert providers.status_code == 200
+        openai = next(item for item in providers.json() if item["providerPresetId"] == "openai")
+        assert openai["displayName"] == "OpenAI"
+        assert "text_research" in openai["knownCapabilities"]
+        assert not {"endpoint", "model", "models", "candidateModels"} & set(openai)
+
+        created = client.post("/api/ai/connections", headers=AUTH, json={
+            "providerPresetId": "openai",
+            "credential": SECRET,
+            "isDefault": True,
+        })
+        assert created.status_code == 200
+        connection = created.json()
+        assert connection["displayName"] == "OpenAI"
+        assert connection["credentialPresent"] is True
+        assert connection["isDefault"] is True
+        assert connection["actualModel"] == "gpt-4.1-mini"
+        assert "endpoint" not in connection
+        assert SECRET not in created.text
+
+        listed = client.get("/api/ai/connections", headers=AUTH)
+        assert listed.status_code == 200
+        assert listed.json()[0]["connectionId"] == connection["connectionId"]
+        assert SECRET not in listed.text
+
+        tested = client.post(f"/api/ai/connections/{connection['connectionId']}/test", headers=AUTH)
+        assert tested.status_code == 200
+        assert tested.json()["success"] is True
+
+        completed = client.post(
+            "/api/ai/agent/run",
+            headers=AUTH,
+            json={"prompt": "Use the default connection."},
+        )
+        assert completed.status_code == 200
+        assert completed.json()["text"] == "Default agent complete."
+
+    assert SECRET.encode() not in repository.path.read_bytes()
+    assert len(factory.configs) == 2
+    assert factory.configs[0].model == "gpt-4.1-mini"
+    assert factory.configs[0].endpoint == "https://api.openai.com/v1/chat/completions"
+    assert all(config.api_key.get_secret_value() == SECRET for config in factory.configs)
+
+
+def test_builtin_connection_rejects_arbitrary_endpoint_before_saving_credential(tmp_path):
+    client, _, store, _ = setup_api(tmp_path)
+    with client:
+        profile = create_profile(
+            client,
+            baseUrl="https://attacker.example.test/v1/chat/completions",
+            isDefault=True,
+        )
+        credential = client.put(
+            f"/api/ai/connections/{profile['id']}/credential",
+            headers=AUTH,
+            json={"credential": SECRET},
+        )
+        assert (credential.status_code, credential.json()["error"]["code"]) == (
+            409,
+            "AI_CONNECTION_UNSUPPORTED",
+        )
+        assert SECRET not in credential.text
+        assert store.has_secret(f"mediacrawler-desktop:model:{profile['id']}") is False
+
+        run = client.post(
+            "/api/ai/agent/run",
+            headers=AUTH,
+            json={"prompt": "Do not route this."},
+        )
+        assert (run.status_code, run.json()["error"]["code"]) == (409, "AI_CONNECTION_UNSUPPORTED")
+
+
 def test_model_profile_api_never_exposes_or_persists_credentials(tmp_path, caplog):
     client, repository, _, _ = setup_api(tmp_path)
     with client:

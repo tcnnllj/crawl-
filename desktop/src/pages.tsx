@@ -26,7 +26,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, StatusTag, TaskTable } from "./components";
-import type { AccountStatus, AgentRunResponse, AiModelConnectionResult, AiModelProfile, AiModelProfileInput, AiModelProvider, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
+import type { AccountStatus, AgentRunResponse, AiConnection, AiConnectionInput, AiModelConnectionResult, AiModelProvider, AiProviderPreset, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
 import { ApiError } from "./task";
 import { useTaskApi } from "./taskApi";
 
@@ -603,46 +603,40 @@ type ModelTestState = {
   error?: string;
 };
 
-const aiProviderOptions: { value: AiModelProvider; label: string; example: string }[] = [
-  { value: "openai", label: "OpenAI", example: "例如：gpt-4.1-mini" },
-  { value: "qwen", label: "通义千问", example: "例如：qwen-plus" },
-  { value: "deepseek", label: "DeepSeek", example: "例如：deepseek-chat" },
-  { value: "claude", label: "Claude", example: "例如：claude-sonnet-4-5" },
-  { value: "gemini", label: "Gemini", example: "例如：gemini-2.5-flash" },
-  { value: "custom", label: "自定义 OpenAI 兼容 Endpoint", example: "输入服务端支持的模型名称" },
-];
+type ConnectionForm = AiConnectionInput;
 
 export function AiModelSettings() {
   const api = useTaskApi();
   const { message, modal } = AntApp.useApp();
-  const [form] = Form.useForm<AiModelProfileInput>();
-  const [profiles, setProfiles] = useState<AiModelProfile[]>([]);
+  const [form] = Form.useForm<ConnectionForm>();
+  const [providers, setProviders] = useState<AiProviderPreset[]>([]);
+  const [connections, setConnections] = useState<AiConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editing, setEditing] = useState<AiModelProfile | null>(null);
+  const [credentialDrawerOpen, setCredentialDrawerOpen] = useState(false);
+  const [editing, setEditing] = useState<AiConnection | null>(null);
   const [saving, setSaving] = useState(false);
   const [credential, setCredential] = useState("");
   const [credentialSaving, setCredentialSaving] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
   const [testStates, setTestStates] = useState<Record<string, ModelTestState>>({});
   const testingProfileIds = useRef(new Set<string>());
-  const provider = Form.useWatch("provider", form) as AiModelProvider | undefined;
   const enabled = Form.useWatch("enabled", form) ?? true;
-  const profileHasCredential = Boolean(editing?.credentialPresent);
 
-  const refreshProfiles = useCallback(async () => {
-    const nextProfiles = await api.listAiModels();
-    setProfiles(nextProfiles);
+  const refreshConnections = useCallback(async () => {
+    const [nextProviders, nextConnections] = await Promise.all([api.listAiProviders(), api.listAiConnections()]);
+    setProviders(nextProviders);
+    setConnections(nextConnections);
     setLoadError(null);
   }, [api]);
 
   useEffect(() => {
     let active = true;
-    api.listAiModels().then(
-      (nextProfiles) => {
+    Promise.all([api.listAiProviders(), api.listAiConnections()]).then(
+      ([nextProviders, nextConnections]) => {
         if (!active) return;
-        setProfiles(nextProfiles);
+        setProviders(nextProviders);
+        setConnections(nextConnections);
         setLoadError(null);
         setLoading(false);
       },
@@ -655,41 +649,51 @@ export function AiModelSettings() {
     return () => { active = false; };
   }, [api]);
 
-  const closeEditor = () => {
-    setEditorOpen(false);
+  useEffect(() => {
+    if (providers.length && !form.getFieldValue("providerPresetId")) {
+      form.setFieldsValue({
+        providerPresetId: providers[0].providerPresetId,
+        credential: "",
+        enabled: true,
+        isDefault: true,
+      });
+    }
+  }, [form, providers]);
+
+  const closeCredentialDrawer = () => {
+    setCredentialDrawerOpen(false);
     setEditing(null);
     setCredential("");
-    form.resetFields();
   };
 
-  const openEditor = (profile?: AiModelProfile) => {
-    setEditing(profile ?? null);
+  const openCredentialDrawer = (connection: AiConnection) => {
+    setEditing(connection);
     setCredential("");
-    form.setFieldsValue(profile ? profileInput(profile) : {
-      name: "",
-      provider: "openai",
-      model: "",
-      baseUrl: null,
-      timeoutSeconds: 60,
-      enabled: true,
-      isDefault: false,
-    });
-    setEditorOpen(true);
+    setCredentialDrawerOpen(true);
   };
 
-  const saveProfile = async (values: AiModelProfileInput) => {
+  const createConnection = async (values: ConnectionForm) => {
+    if (!values.credential.trim()) {
+      message.error("请输入 API Key");
+      return;
+    }
     setSaving(true);
     try {
-      const input = normalizeProfileInput(values);
-      if (editing) {
-        await api.updateAiModel(editing.id, input);
-        message.success("模型配置已保存");
-      } else {
-        await api.createAiModel(input);
-        message.success(input.provider === "custom" ? "模型配置已创建" : "模型配置已创建，请继续设置 API Key");
-      }
-      closeEditor();
-      void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)));
+      const created = await api.createAiConnection({
+        providerPresetId: values.providerPresetId,
+        credential: values.credential,
+        enabled: values.enabled ?? true,
+        isDefault: values.enabled === false ? false : values.isDefault ?? true,
+      });
+      form.setFieldsValue({
+        providerPresetId: values.providerPresetId,
+        credential: "",
+        enabled: true,
+        isDefault: true,
+      });
+      message.success("API 连接已创建");
+      void testConnection(created);
+      await refreshConnections();
     } catch (reason) {
       message.error(safeAiError(reason));
     } finally {
@@ -699,17 +703,18 @@ export function AiModelSettings() {
 
   const saveCredential = async () => {
     if (!editing) return;
-    if (!credential.trim()) {
+    const nextCredential = credential;
+    if (!nextCredential.trim()) {
       message.error("请输入 API Key");
       return;
     }
     setCredentialSaving(true);
+    setCredential("");
     try {
-      await api.setAiModelCredential(editing.id, credential);
-      setCredential("");
-      setEditing({ ...editing, credentialPresent: true });
+      await api.setAiConnectionCredential(editing.connectionId, nextCredential);
       message.success("API Key 已安全保存");
-      void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)));
+      closeCredentialDrawer();
+      await refreshConnections();
     } catch (reason) {
       message.error(safeAiError(reason));
     } finally {
@@ -717,20 +722,18 @@ export function AiModelSettings() {
     }
   };
 
-  const deleteCredential = (profile: AiModelProfile) => modal.confirm({
+  const deleteCredential = (connection: AiConnection) => modal.confirm({
     title: "删除已保存的 API Key？",
-    content: "删除后该模型无法运行，直到重新设置 API Key。",
+    content: "删除后该连接无法运行，直到重新设置 API Key。",
     okText: "删除密钥",
     cancelText: "取消",
     okButtonProps: { danger: true },
     onOk: async () => {
-      setActionId(`${profile.id}:credential`);
+      setActionId(`${connection.connectionId}:credential`);
       try {
-        await api.deleteAiModelCredential(profile.id);
-        setCredential("");
-        setEditing((current) => current?.id === profile.id ? { ...current, credentialPresent: false } : current);
+        await api.deleteAiConnectionCredential(connection.connectionId);
         message.success("API Key 已删除");
-        void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)));
+        await refreshConnections();
       } catch (reason) {
         message.error(safeAiError(reason));
         throw reason;
@@ -740,18 +743,18 @@ export function AiModelSettings() {
     },
   });
 
-  const deleteProfile = (profile: AiModelProfile) => modal.confirm({
-    title: `删除模型配置“${profile.name}”？`,
-    content: "将同时删除该配置及其已保存的 API Key，此操作不可恢复。",
-    okText: "删除配置",
+  const deleteConnection = (connection: AiConnection) => modal.confirm({
+    title: `删除连接“${connection.displayName}”？`,
+    content: "将同时删除该连接及其已保存的 API Key，此操作不可恢复。",
+    okText: "删除连接",
     cancelText: "取消",
     okButtonProps: { danger: true },
     onOk: async () => {
-      setActionId(`${profile.id}:delete`);
+      setActionId(`${connection.connectionId}:delete`);
       try {
-        await api.deleteAiModel(profile.id);
-        message.success("模型配置已删除");
-        void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)));
+        await api.deleteAiConnection(connection.connectionId);
+        message.success("连接已删除");
+        await refreshConnections();
       } catch (reason) {
         message.error(safeAiError(reason));
         throw reason;
@@ -761,12 +764,12 @@ export function AiModelSettings() {
     },
   });
 
-  const setDefault = async (profile: AiModelProfile) => {
-    setActionId(`${profile.id}:default`);
+  const setDefault = async (connection: AiConnection) => {
+    setActionId(`${connection.connectionId}:default`);
     try {
-      await api.updateAiModel(profile.id, profileInput(profile, { isDefault: true }));
-      message.success("已设为默认模型");
-      void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)));
+      await api.updateAiConnection(connection.connectionId, { isDefault: true });
+      message.success("已设为默认连接");
+      await refreshConnections();
     } catch (reason) {
       message.error(safeAiError(reason));
     } finally {
@@ -774,90 +777,113 @@ export function AiModelSettings() {
     }
   };
 
-  const testConnection = async (profile: AiModelProfile) => {
-    if (testingProfileIds.current.has(profile.id) || testStates[profile.id]?.status === "testing") return;
-    testingProfileIds.current.add(profile.id);
-    setTestStates((items) => ({ ...items, [profile.id]: { status: "testing" } }));
+  const toggleEnabled = async (connection: AiConnection, nextEnabled: boolean) => {
+    setActionId(`${connection.connectionId}:enabled`);
     try {
-      const result = await api.testAiModel(profile.id);
+      await api.updateAiConnection(connection.connectionId, { enabled: nextEnabled });
+      await refreshConnections();
+    } catch (reason) {
+      setLoadError(safeAiError(reason));
+      message.error(safeAiError(reason));
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const testConnection = async (connection: AiConnection) => {
+    if (testingProfileIds.current.has(connection.connectionId) || testStates[connection.connectionId]?.status === "testing") return;
+    testingProfileIds.current.add(connection.connectionId);
+    setTestStates((items) => ({ ...items, [connection.connectionId]: { status: "testing" } }));
+    try {
+      const result = await api.testAiConnection(connection.connectionId);
       setTestStates((items) => ({
         ...items,
-        [profile.id]: result.success
+        [connection.connectionId]: result.success
           ? { status: "success", result }
           : { status: "failure", result, error: safeAiErrorCode(result.errorCode) },
       }));
     } catch (reason) {
-      setTestStates((items) => ({ ...items, [profile.id]: { status: "failure", error: safeAiError(reason) } }));
+      setTestStates((items) => ({ ...items, [connection.connectionId]: { status: "failure", error: safeAiError(reason) } }));
     } finally {
-      testingProfileIds.current.delete(profile.id);
+      testingProfileIds.current.delete(connection.connectionId);
     }
   };
 
   if (loading) return <LoadingBlock />;
   return <div className="settings-pane ai-model-settings">
     <Space className="status-alert" wrap>
-      <Typography.Text type="secondary">模型配置只保存非敏感信息；API Key 仅保存到当前 Windows 用户的安全凭据存储。</Typography.Text>
-      <Button type="primary" onClick={() => openEditor()}>新建模型</Button>
-      <Button onClick={() => void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)))}>刷新</Button>
+      <Typography.Text type="secondary">选择 API 服务并保存 API Key。模型、Endpoint、协议和超时由系统目录管理，API Key 仅保存到当前 Windows 用户的安全凭据存储。</Typography.Text>
+      <Button onClick={() => void refreshConnections().catch((reason) => setLoadError(safeAiError(reason)))}>刷新</Button>
     </Space>
-    {loadError && <Alert className="status-alert" type="error" showIcon title="模型配置加载失败" description={loadError} />}
-    {!profiles.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无模型配置"><Button type="primary" onClick={() => openEditor()}>新建模型</Button></Empty> : <Row gutter={[16, 16]}>
-      {profiles.map((profile) => {
-        const test = testStates[profile.id];
+    {loadError && <Alert className="status-alert" type="error" showIcon title="AI 连接加载失败" description={loadError} />}
+    <Card size="small" className="section-card" title="新建 API 连接">
+      <Form<ConnectionForm> form={form} layout="vertical" onFinish={createConnection}>
+        <Row gutter={16}>
+          <Col xs={24} md={10}><Form.Item name="providerPresetId" label="API 服务" rules={[{ required: true, message: "请选择 API 服务" }]}><Select options={providers.map((item) => ({ value: item.providerPresetId, label: item.displayName }))} /></Form.Item></Col>
+          <Col xs={24} md={10}><Form.Item name="credential" label="API Key" rules={[{ required: true, whitespace: true, message: "请输入 API Key" }]}><Input.Password autoComplete="new-password" maxLength={16_384} /></Form.Item></Col>
+          <Col xs={12} md={2}><Form.Item name="enabled" label="启用" valuePropName="checked"><Switch onChange={(checked) => { if (!checked) form.setFieldValue("isDefault", false); }} /></Form.Item></Col>
+          <Col xs={12} md={2}><Form.Item name="isDefault" label="默认" valuePropName="checked"><Switch disabled={!enabled} /></Form.Item></Col>
+        </Row>
+        <Button type="primary" htmlType="submit" loading={saving}>连接</Button>
+      </Form>
+    </Card>
+    {!connections.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 API 连接" /> : <Row gutter={[16, 16]}>
+      {connections.map((connection) => {
+        const test = testStates[connection.connectionId];
         const testing = test?.status === "testing";
-        return <Col xs={24} xl={12} key={profile.id}><Card size="small" title={profile.name} extra={<Space>{profile.isDefault && <Tag color="blue">默认</Tag>}<Tag color={profile.enabled ? "success" : "default"}>{profile.enabled ? "已启用" : "已停用"}</Tag></Space>}>
+        return <Col xs={24} xl={12} key={connection.connectionId}><Card size="small" title={connection.displayName} extra={<Space>{connection.isDefault && <Tag color="blue">默认</Tag>}<Tag color={connection.enabled ? "success" : "default"}>{connection.enabled ? "已启用" : "已停用"}</Tag></Space>}>
           <Descriptions size="small" column={1} items={[
-            { key: "provider", label: "提供商", children: aiProviderLabel(profile.provider) },
-            { key: "model", label: "模型", children: profile.model },
-            { key: "endpoint", label: "Endpoint", children: profile.baseUrl ?? "使用提供商默认 Endpoint" },
-            { key: "credential", label: "API Key", children: <Tag color={profile.credentialPresent ? "success" : "warning"}>{profile.credentialPresent ? "已配置" : "未配置"}</Tag> },
-            { key: "timeout", label: "超时", children: `${profile.timeoutSeconds} 秒` },
+            { key: "service", label: "API 服务", children: connection.legacy ? "Legacy / Compatibility" : connection.displayName },
+            { key: "credential", label: "API Key", children: <Tag color={connection.credentialPresent ? "success" : "warning"}>{connection.credentialPresent ? "已配置" : "未配置"}</Tag> },
+            { key: "status", label: "连接状态", children: connectionStatusLabel(connection.connectionStatus) },
+            { key: "text", label: "文本研究", children: capabilityStatusLabel(connection.textCapabilityStatus) },
+            { key: "catalog", label: "目录版本", children: connection.catalogVersion ?? "兼容连接" },
           ]} />
+          {connection.legacy && <Alert className="status-alert" type="warning" showIcon title="兼容连接" description="该连接来自旧模型配置；普通设置页不会编辑任意 Endpoint，也不会自动迁移或转发 Key。" />}
           <Space wrap className="ai-model-actions">
-            <Button onClick={() => openEditor(profile)}>编辑 / 密钥</Button>
-            {!profile.isDefault && <Button disabled={!profile.enabled} loading={actionId === `${profile.id}:default`} onClick={() => void setDefault(profile)}>设为默认</Button>}
-            <Button loading={testing} onClick={() => void testConnection(profile)}>测试连接</Button>
-            <Button danger loading={actionId === `${profile.id}:delete`} onClick={() => deleteProfile(profile)}>删除</Button>
+            <Button onClick={() => openCredentialDrawer(connection)}>更新 API Key</Button>
+            {!connection.isDefault && <Button disabled={!connection.enabled || !connection.credentialPresent} loading={actionId === `${connection.connectionId}:default`} onClick={() => void setDefault(connection)}>设为默认</Button>}
+            <Button loading={testing} disabled={!connection.enabled || !connection.credentialPresent} onClick={() => void testConnection(connection)}>测试连接</Button>
+            <Button loading={actionId === `${connection.connectionId}:enabled`} onClick={() => void toggleEnabled(connection, !connection.enabled)}>{connection.enabled ? "停用" : "启用"}</Button>
+            {connection.credentialPresent && <Button danger loading={actionId === `${connection.connectionId}:credential`} onClick={() => deleteCredential(connection)}>删除密钥</Button>}
+            <Button danger loading={actionId === `${connection.connectionId}:delete`} onClick={() => deleteConnection(connection)}>删除</Button>
           </Space>
           <ModelTestResult state={test} />
         </Card></Col>;
       })}
     </Row>}
-    <Drawer title={editing ? `编辑模型：${editing.name}` : "新建模型"} open={editorOpen} onClose={closeEditor} footer={null} destroyOnHidden size="large">
-      <Form<AiModelProfileInput> form={form} layout="vertical" onFinish={saveProfile}>
-        <Form.Item name="name" label="配置名称" rules={[{ required: true, whitespace: true, message: "请输入配置名称" }]}><Input maxLength={128} /></Form.Item>
-        {profileHasCredential && <Alert className="status-alert" type="info" showIcon title="提供商和 Endpoint 已锁定" description="请先删除已保存的 API Key，再修改提供商或 Endpoint。" />}
-        <Row gutter={16}>
-          <Col span={12}><Form.Item name="provider" label="提供商" rules={[{ required: true, message: "请选择提供商" }]}><Select disabled={profileHasCredential} options={aiProviderOptions.map(({ value, label }) => ({ value, label }))} /></Form.Item></Col>
-          <Col span={12}><Form.Item name="model" label="模型名称" rules={[{ required: true, whitespace: true, message: "请输入模型名称" }]}><Input maxLength={256} placeholder={aiProviderOptions.find((item) => item.value === provider)?.example} /></Form.Item></Col>
-        </Row>
-        <Form.Item name="baseUrl" label="Endpoint（可选）" rules={[{ validator: (_, value) => {
-          const error = endpointError(value, provider === "custom");
-          return error ? Promise.reject(new Error(error)) : Promise.resolve();
-        } }]} extra={provider === "custom" ? "自定义提供商必须填写 HTTP(S) Endpoint，且不能包含账号、密码或查询参数。" : "留空时使用提供商默认 Endpoint。"}><Input disabled={profileHasCredential} maxLength={2048} placeholder={provider === "custom" ? "https://api.example.com/v1/chat/completions" : "可留空"} /></Form.Item>
-        <Row gutter={16}>
-          <Col span={12}><Form.Item name="timeoutSeconds" label="超时（秒）" rules={[{ required: true, message: "请输入超时时间" }]}><InputNumber min={1} max={600} style={{ width: "100%" }} /></Form.Item></Col>
-          <Col span={6}><Form.Item name="enabled" label="启用" valuePropName="checked"><Switch onChange={(checked) => { if (!checked) form.setFieldValue("isDefault", false); }} /></Form.Item></Col>
-          <Col span={6}><Form.Item name="isDefault" label="默认模型" valuePropName="checked"><Switch disabled={!enabled} /></Form.Item></Col>
-        </Row>
-        {editing && <Card size="small" className="ai-credential-card" title="API Key" extra={<Tag color={editing.credentialPresent ? "success" : "warning"}>{editing.credentialPresent ? "已配置" : "未配置"}</Tag>}>
-          <Typography.Paragraph type="secondary">不会显示或读取已保存的 API Key。输入的新 Key 仅保留在当前表单内存中，保存后立即清空。</Typography.Paragraph>
-          <Input.Password aria-label="API Key" value={credential} onChange={(event) => setCredential(event.target.value)} autoComplete="new-password" placeholder={editing.credentialPresent ? "输入新 API Key 以替换" : "输入 API Key"} />
-          <Space className="ai-credential-actions">
-            <Button type="primary" loading={credentialSaving} onClick={() => void saveCredential()}>{editing.credentialPresent ? "更新密钥" : "保存密钥"}</Button>
-            {editing.credentialPresent && <Button danger loading={actionId === `${editing.id}:credential`} onClick={() => deleteCredential(editing)}>删除密钥</Button>}
-          </Space>
-        </Card>}
-        <Space className="ai-editor-actions"><Button onClick={closeEditor}>取消</Button><Button type="primary" htmlType="submit" loading={saving}>保存模型</Button></Space>
-      </Form>
+    <Drawer title={editing ? `更新 API Key：${editing.displayName}` : "更新 API Key"} open={credentialDrawerOpen} onClose={closeCredentialDrawer} footer={null} destroyOnHidden>
+      <Typography.Paragraph type="secondary">不会显示或读取已保存的 API Key。输入的新 Key 仅保留在当前表单内存中，保存后立即清空。</Typography.Paragraph>
+      <Input.Password aria-label="API Key" value={credential} onChange={(event) => setCredential(event.target.value)} autoComplete="new-password" maxLength={16_384} placeholder={editing?.credentialPresent ? "输入新 API Key 以替换" : "输入 API Key"} />
+      <Space className="ai-credential-actions">
+        <Button type="primary" loading={credentialSaving} onClick={() => void saveCredential()}>保存密钥</Button>
+        <Button onClick={closeCredentialDrawer}>取消</Button>
+      </Space>
     </Drawer>
   </div>;
+}
+
+function connectionStatusLabel(status: AiConnection["connectionStatus"]): string {
+  return {
+    configured: "已配置",
+    missing_credential: "缺少 API Key",
+    disabled: "已停用",
+    legacy: "兼容连接",
+  }[status];
+}
+
+function capabilityStatusLabel(status: AiConnection["textCapabilityStatus"]): string {
+  return {
+    available: "可用",
+    unavailable: "不可用",
+    unknown: "未确认",
+  }[status];
 }
 
 function ModelTestResult({ state }: { state?: ModelTestState }) {
   if (!state) return <Typography.Text type="secondary" className="ai-test-result">连接状态：未测试</Typography.Text>;
   if (state.status === "testing") return <Typography.Text type="secondary" className="ai-test-result">连接状态：正在测试…</Typography.Text>;
-  if (state.status === "success") return <Alert className="ai-test-result" type="success" showIcon title="连接成功" description={`${aiProviderLabel(state.result?.provider)} · ${state.result?.model}${state.result?.latencyMs === undefined || state.result.latencyMs === null ? "" : ` · ${state.result.latencyMs} ms`}`} />;
+  if (state.status === "success") return <Alert className="ai-test-result" type="success" showIcon title="连接成功" description={`${aiProviderLabel(state.result?.provider)}${state.result?.latencyMs === undefined || state.result.latencyMs === null ? "" : ` · ${state.result.latencyMs} ms`}`} />;
   return <Alert className="ai-test-result" type="error" showIcon title="连接失败" description={state.error ?? "模型连接未成功，请检查配置后重试。"} />;
 }
 
@@ -870,33 +896,26 @@ type AgentRunState =
 export function AiWorkspacePage() {
   const api = useTaskApi();
   const navigate = useNavigate();
-  const [profiles, setProfiles] = useState<AiModelProfile[]>([]);
+  const [connections, setConnections] = useState<AiConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [modelProfileId, setModelProfileId] = useState<string>();
   const [prompt, setPrompt] = useState("");
   const [promptError, setPromptError] = useState<string | null>(null);
   const [runState, setRunState] = useState<AgentRunState>({ status: "idle" });
   const running = useRef(false);
 
-  const refreshProfiles = useCallback(async () => {
-    const nextProfiles = await api.listAiModels();
-    const available = availableAiProfiles(nextProfiles);
-    setProfiles(nextProfiles);
-    setModelProfileId((current) => current && available.some((profile) => profile.id === current)
-      ? current
-      : available.find((profile) => profile.isDefault)?.id ?? available[0]?.id);
+  const refreshConnections = useCallback(async () => {
+    const nextConnections = await api.listAiConnections();
+    setConnections(nextConnections);
     setLoadError(null);
   }, [api]);
 
   useEffect(() => {
     let active = true;
-    api.listAiModels().then(
-      (nextProfiles) => {
+    api.listAiConnections().then(
+      (nextConnections) => {
         if (!active) return;
-        const available = availableAiProfiles(nextProfiles);
-        setProfiles(nextProfiles);
-        setModelProfileId(available.find((profile) => profile.isDefault)?.id ?? available[0]?.id);
+        setConnections(nextConnections);
         setLoadError(null);
         setLoading(false);
       },
@@ -916,15 +935,16 @@ export function AiWorkspacePage() {
       setPromptError("请输入研究需求");
       return;
     }
-    if (!modelProfileId) {
-      setRunState({ status: "failed", error: "请先选择已启用的模型。", retryable: false });
+    const connection = defaultAiConnection(connections);
+    if (!connection) {
+      setRunState({ status: "failed", error: "请先配置可用的 API 连接。", retryable: false });
       return;
     }
     setPromptError(null);
     running.current = true;
     setRunState({ status: "running" });
     try {
-      const response = await api.runAiAgent({ prompt: cleanPrompt, modelProfileId });
+      const response = await api.runAiAgent({ prompt: cleanPrompt });
       if (response.status === "completed" && !response.errorCode && !response.modelErrorCode) {
         setRunState({ status: "completed", response });
       } else {
@@ -942,18 +962,17 @@ export function AiWorkspacePage() {
     }
   };
 
-  const available = availableAiProfiles(profiles);
+  const available = availableAiConnections(connections);
+  const activeConnection = defaultAiConnection(connections);
   if (loading) return <LoadingBlock />;
-  return <Page title="AI 工作区" subtitle="选择已启用模型，输入自然语言研究需求并查看本次执行结果">
-    {loadError && <Alert className="status-alert" type="error" showIcon title="AI 模型加载失败" description={loadError} action={<Button size="small" onClick={() => void refreshProfiles().catch((reason) => setLoadError(safeAiError(reason)))}>重试</Button>} />}
+  return <Page title="AI 工作区" subtitle="输入自然语言研究需求并使用默认 API 连接运行">
+    {loadError && <Alert className="status-alert" type="error" showIcon title="AI 连接加载失败" description={loadError} action={<Button size="small" onClick={() => void refreshConnections().catch((reason) => setLoadError(safeAiError(reason)))}>重试</Button>} />}
     <Card>
-      {!available.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请先配置 AI 模型">
-        <Button type="primary" onClick={() => navigate("/settings?tab=ai")}>前往模型设置</Button>
+      {!available.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请先配置 API 连接">
+        <Button type="primary" onClick={() => navigate("/settings?tab=ai")}>前往 API 设置</Button>
       </Empty> : <>
+        <Alert className="status-alert" type="info" showIcon title="默认 API 连接" description={activeConnection ? activeConnection.displayName : "将使用第一个可用连接。"} />
         <Form layout="vertical" onFinish={() => void runAgent()}>
-          <Form.Item label="运行模型">
-            <Select value={modelProfileId} onChange={setModelProfileId} disabled={runState.status === "running"} options={available.map((profile) => ({ value: profile.id, label: `${profile.name}${profile.isDefault ? "（默认）" : ""} · ${profile.model}` }))} />
-          </Form.Item>
           <Form.Item label="研究需求" required validateStatus={promptError ? "error" : undefined} help={promptError}>
             <Input.TextArea aria-label="研究需求" value={prompt} onChange={(event) => { setPrompt(event.target.value); if (promptError) setPromptError(null); }} rows={7} maxLength={1_000_000} placeholder="例如：分析新能源汽车最近的用户讨论趋势，并生成总结。" />
           </Form.Item>
@@ -985,51 +1004,24 @@ export function AiWorkspacePage() {
   </Page>;
 }
 
-function availableAiProfiles(profiles: AiModelProfile[]) {
-  return profiles.filter((profile) => profile.enabled && (profile.credentialPresent || profile.provider === "custom"));
+function availableAiConnections(connections: AiConnection[]) {
+  return connections.filter((connection) => connection.enabled && (connection.credentialPresent || connection.legacy) && connection.textCapabilityStatus !== "unavailable");
 }
 
-function profileInput(profile: AiModelProfile, changes: Partial<AiModelProfileInput> = {}): AiModelProfileInput {
-  return {
-    name: profile.name,
-    provider: profile.provider,
-    model: profile.model,
-    baseUrl: profile.baseUrl,
-    timeoutSeconds: profile.timeoutSeconds,
-    enabled: profile.enabled,
-    isDefault: profile.isDefault,
-    ...changes,
-  };
-}
-
-function normalizeProfileInput(value: AiModelProfileInput): AiModelProfileInput {
-  return {
-    ...value,
-    name: value.name.trim(),
-    model: value.model.trim(),
-    baseUrl: value.baseUrl?.trim() || null,
-    timeoutSeconds: value.timeoutSeconds ?? 60,
-    enabled: value.enabled ?? true,
-    isDefault: value.enabled === false ? false : value.isDefault ?? false,
-  };
-}
-
-function endpointError(value: string | null | undefined, required: boolean): string | null {
-  const endpoint = value?.trim();
-  if (!endpoint) return required ? "自定义 Endpoint 不能为空" : null;
-  try {
-    const url = new URL(endpoint);
-    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) {
-      return "Endpoint 仅支持不含账号、密码或查询参数的 HTTP(S) 地址";
-    }
-  } catch {
-    return "请输入有效的 HTTP(S) Endpoint";
-  }
-  return null;
+function defaultAiConnection(connections: AiConnection[]) {
+  const available = availableAiConnections(connections);
+  return available.find((connection) => connection.isDefault) ?? available[0] ?? null;
 }
 
 function aiProviderLabel(provider: AiModelProvider | undefined): string {
-  return aiProviderOptions.find((item) => item.value === provider)?.label ?? "模型服务";
+  return {
+    openai: "OpenAI",
+    qwen: "通义千问",
+    deepseek: "DeepSeek",
+    claude: "Claude",
+    gemini: "Gemini",
+    custom: "自定义兼容服务",
+  }[provider ?? "custom"] ?? "模型服务";
 }
 
 function safeAiError(reason: unknown): string {
@@ -1040,22 +1032,24 @@ function safeAiErrorCode(code: string | null | undefined): string {
   const messages: Record<string, string> = {
     BACKEND_UNAVAILABLE: "无法连接本地服务，请确认应用后端正在运行。",
     BACKEND_TIMEOUT: "本地服务响应超时，请稍后重试。",
-    MODEL_PROFILE_NOT_FOUND: "模型配置不存在，请刷新后重新选择。",
-    MODEL_PROFILE_DISABLED: "该模型配置已停用，请在模型设置中启用后重试。",
-    MODEL_PROFILE_INVALID: "模型配置无效，请检查提供商、模型名称和 Endpoint。",
-    MODEL_PROFILE_CREDENTIAL_REQUIRES_RESET: "请先删除已保存的 API Key，再修改提供商或 Endpoint。",
-    MODEL_PROFILE_READ_FAILED: "模型配置读取失败，请稍后重试。",
-    MODEL_PROFILE_SAVE_FAILED: "模型配置保存失败，请稍后重试。",
-    MODEL_PROFILE_DELETE_FAILED: "模型配置删除失败，请稍后重试。",
+    MODEL_PROFILE_NOT_FOUND: "API 连接不存在，请刷新后重试。",
+    MODEL_PROFILE_DISABLED: "该 API 连接已停用，请在设置中启用后重试。",
+    MODEL_PROFILE_INVALID: "API 连接无效，请重新创建连接。",
+    MODEL_PROFILE_CREDENTIAL_REQUIRES_RESET: "请先删除已保存的 API Key，再重新创建连接。",
+    MODEL_PROFILE_READ_FAILED: "API 连接读取失败，请稍后重试。",
+    MODEL_PROFILE_SAVE_FAILED: "API 连接保存失败，请稍后重试。",
+    MODEL_PROFILE_DELETE_FAILED: "API 连接删除失败，请稍后重试。",
+    AI_CONNECTION_REQUIRED: "请先配置可用的 API 连接。",
+    AI_CONNECTION_UNSUPPORTED: "该兼容连接不受当前服务目录支持。",
     MODEL_CREDENTIAL_INVALID: "API Key 格式无效，请检查后重新输入。",
-    CREDENTIAL_NOT_FOUND: "该模型尚未配置 API Key。",
+    CREDENTIAL_NOT_FOUND: "该连接尚未配置 API Key。",
     CREDENTIAL_READ_FAILED: "无法读取安全凭据状态，请稍后重试。",
     CREDENTIAL_WRITE_FAILED: "API Key 保存失败，请稍后重试。",
     CREDENTIAL_DELETE_FAILED: "API Key 删除失败，请稍后重试。",
     CREDENTIAL_UNAVAILABLE: "Windows 安全凭据存储当前不可用。",
     MODEL_AUTH_FAILED: "模型认证失败，请更新 API Key 后重试。",
     MODEL_RATE_LIMITED: "模型服务限流，请稍后再试。",
-    MODEL_NETWORK_ERROR: "无法连接模型服务，请检查网络和 Endpoint。",
+    MODEL_NETWORK_ERROR: "无法连接模型服务，请检查网络。",
     MODEL_TIMEOUT: "模型响应超时，请稍后重试或调整超时设置。",
     MODEL_REQUEST_REJECTED: "模型服务拒绝了请求，请检查模型配置。",
     MODEL_INVALID_CONFIG: "模型配置无效，请检查后重试。",

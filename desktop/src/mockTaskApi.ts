@@ -1,4 +1,4 @@
-import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
+import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type Subscriber = (event: TaskEvent) => void;
@@ -115,6 +115,62 @@ export class MockTaskApiClient implements TaskApiClient {
     return this.getSettings();
   }
 
+  async listAiProviders(): Promise<AiProviderPreset[]> {
+    return structuredClone(mockAiProviders);
+  }
+
+  async listAiConnections(): Promise<AiConnection[]> {
+    return [...this.aiModels.values()]
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .map((model) => this.aiConnectionResponse(model));
+  }
+
+  async createAiConnection(input: AiConnectionInput): Promise<AiConnection> {
+    const provider = mockAiProviders.find((item) => item.providerPresetId === input.providerPresetId);
+    if (!provider) throw new ApiError("MODEL_PROFILE_INVALID", "Model profile is invalid.", 400);
+    const model = await this.createAiModel({
+      name: provider.displayName,
+      provider: provider.provider,
+      model: provider.provider === "openai" ? "gpt-4.1-mini" : provider.provider === "deepseek" ? "deepseek-chat" : provider.provider === "qwen" ? "qwen-plus" : provider.provider === "claude" ? "claude-sonnet-4-5-20250929" : "gemini-2.5-flash",
+      baseUrl: null,
+      timeoutSeconds: 60,
+      enabled: input.enabled ?? true,
+      isDefault: input.isDefault ?? true,
+    });
+    await this.setAiModelCredential(model.id, input.credential);
+    return this.aiConnectionResponse(this.requireAiModel(model.id));
+  }
+
+  async updateAiConnection(id: string, input: AiConnectionUpdate): Promise<AiConnection> {
+    const current = this.requireAiModel(id);
+    const updated = await this.updateAiModel(id, {
+      name: current.name,
+      provider: current.provider,
+      model: current.model,
+      baseUrl: current.baseUrl,
+      timeoutSeconds: current.timeoutSeconds,
+      enabled: input.enabled ?? current.enabled,
+      isDefault: input.isDefault ?? current.isDefault,
+    });
+    return this.aiConnectionResponse(this.requireAiModel(updated.id));
+  }
+
+  async deleteAiConnection(id: string): Promise<void> {
+    await this.deleteAiModel(id);
+  }
+
+  async setAiConnectionCredential(id: string, credential: string): Promise<AiModelCredentialStatus> {
+    return this.setAiModelCredential(id, credential);
+  }
+
+  async deleteAiConnectionCredential(id: string): Promise<AiModelCredentialStatus> {
+    return this.deleteAiModelCredential(id);
+  }
+
+  async testAiConnection(id: string): Promise<AiModelConnectionResult> {
+    return this.testAiModel(id);
+  }
+
   async listAiModels(): Promise<AiModelProfile[]> {
     return [...this.aiModels.values()]
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
@@ -200,7 +256,7 @@ export class MockTaskApiClient implements TaskApiClient {
   }
 
   async runAiAgent(request: AgentRunRequest): Promise<AgentRunResponse> {
-    this.requireReadyAiModel(request.modelProfileId);
+    this.requireReadyAiModel(request.connectionId ?? request.modelProfileId ?? this.defaultAiModelId());
     if (!request.prompt.trim()) throw new ApiError("AGENT_REQUEST_INVALID", "Agent request or runtime limit is invalid.", 400);
     return {
       text: "Mock agent completed.",
@@ -438,8 +494,32 @@ export class MockTaskApiClient implements TaskApiClient {
     return { ...copyAiModel(model), credentialPresent: this.aiCredentialProfiles.has(model.id) };
   }
 
+  private aiConnectionResponse(model: AiModelProfile): AiConnection {
+    const provider = mockAiProviders.find((item) => item.provider === model.provider);
+    const legacy = !provider;
+    return {
+      connectionId: model.id,
+      providerPresetId: provider?.providerPresetId ?? "legacy-custom",
+      displayName: legacy ? `Legacy / Compatibility Connection: ${model.name}` : provider.displayName,
+      enabled: model.enabled,
+      isDefault: model.isDefault,
+      credentialPresent: this.aiCredentialProfiles.has(model.id),
+      connectionStatus: legacy ? "legacy" : !model.enabled ? "disabled" : this.aiCredentialProfiles.has(model.id) ? "configured" : "missing_credential",
+      textCapabilityStatus: !model.enabled ? "unavailable" : this.aiCredentialProfiles.has(model.id) || model.provider === "custom" ? "available" : "unknown",
+      catalogVersion: provider?.catalogVersion ?? null,
+      actualModel: model.model,
+      legacy,
+    };
+  }
+
   private setAiDefault(id: string | null): void {
     for (const model of this.aiModels.values()) model.isDefault = model.id === id;
+  }
+
+  private defaultAiModelId(): string {
+    const value = [...this.aiModels.values()].find((model) => model.isDefault)?.id;
+    if (!value) throw new ApiError("AI_CONNECTION_REQUIRED", "AI connection is required.", 409);
+    return value;
   }
 
   private resultSeed(): TaskResult[] {
@@ -572,6 +652,36 @@ const mockAiModels: AiModelProfile[] = [
     isDefault: true,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
+  },
+];
+
+const mockAiProviders: AiProviderPreset[] = [
+  {
+    providerPresetId: "openai",
+    provider: "openai",
+    displayName: "OpenAI",
+    regionPreset: null,
+    knownCapabilities: ["text_research", "tool_agent"],
+    catalogVersion: "2026-09-14",
+    verifiedAt: "2026-09-14",
+  },
+  {
+    providerPresetId: "qwen",
+    provider: "qwen",
+    displayName: "通义千问",
+    regionPreset: null,
+    knownCapabilities: ["text_research", "tool_agent"],
+    catalogVersion: "2026-09-14",
+    verifiedAt: "2026-09-14",
+  },
+  {
+    providerPresetId: "deepseek",
+    provider: "deepseek",
+    displayName: "DeepSeek",
+    regionPreset: null,
+    knownCapabilities: ["text_research", "tool_agent"],
+    catalogVersion: "2026-09-14",
+    verifiedAt: "2026-09-14",
   },
 ];
 
