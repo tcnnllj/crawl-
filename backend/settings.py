@@ -17,7 +17,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .contract import CrawlerRequest, redact_text, validate_proxy_url
-from .path_safety import PathSafetyError, assert_contained_without_reparse
+from .path_safety import (
+    PathSafetyError,
+    assert_contained_without_reparse,
+    ensure_directory,
+    ensure_file_target,
+)
 from .platforms import get_platform_adapter, list_platforms
 from .runtime import RuntimeResolver
 from .task_service import TaskService
@@ -93,30 +98,41 @@ class SettingsService:
         self.database = Path(database).resolve()
         self.task_service = task_service
         self.accounts = accounts
+        supplied_resolver = resolver
         self.resolver = resolver or RuntimeResolver()
         self.backend_port = backend_port or int(os.environ.get("MEDIACRAWLER_API_PORT", "8765"))
-        self._initial_data_root = task_service.data_root.resolve()
+        self._initial_data_root = Path(os.path.abspath(task_service.data_root))
         self._initial_results_root = (
             task_service.result_service.result_root
             if task_service.result_service
-            else self.resolver.result_root
-        ).resolve()
+            else supplied_resolver.result_root if supplied_resolver else self._initial_data_root
+        )
+        self._initial_results_root = Path(os.path.abspath(self._initial_results_root))
+        try:
+            ensure_directory(
+                self._initial_data_root, self._initial_data_root, create=True
+            )
+        except (OSError, PathSafetyError) as exc:
+            raise SettingsError(
+                "DIRECTORY_NOT_WRITABLE", "Application data directory could not be created."
+            ) from exc
         self._data_roots = {self._initial_data_root}
         self._result_roots = {self._initial_results_root}
         self._trusted_data_roots: set[Path] = set()
         self._trusted_result_roots: set[Path] = set()
-        self._lock = threading.Lock()
+        self._owned_root_ids: dict[Path, str] = {}
+        self._lock = threading.RLock()
         with self._connect() as connection:
-            for row in connection.execute("SELECT kind, path, trusted FROM storage_roots"):
+            for row in connection.execute("SELECT kind, path, trusted, owner_id FROM storage_roots"):
                 try:
-                    root = Path(row["path"]).resolve()
-                except (OSError, ValueError):
+                    root = Path(os.path.abspath(row["path"]))
+                except (OSError, TypeError, ValueError):
                     continue
                 roots = self._data_roots if row["kind"] == "data" else self._result_roots
                 roots.add(root)
-                if row["trusted"]:
+                if row["trusted"] and row["owner_id"]:
                     try:
-                        trusted = self._validate_directory(str(root))
+                        trusted = self._validate_owned_root(root, str(row["owner_id"]))
                     except SettingsError:
                         continue
                     trusted_roots = (
@@ -125,10 +141,8 @@ class SettingsService:
                         else self._trusted_result_roots
                     )
                     trusted_roots.add(trusted)
-        try:
-            self._apply(self.get())
-        except SettingsError:
-            pass
+                    self._owned_root_ids[trusted] = str(row["owner_id"])
+        self._apply(self.get())
 
     def _connect(self):
         connection = sqlite3.connect(self.database, timeout=10)
@@ -195,7 +209,37 @@ class SettingsService:
                 "Cancel non-terminal tasks before changing the crawler result directory.",
                 409,
             )
-        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            previous_database = self._database_state()
+            previous_runtime = self._runtime_state()
+            try:
+                self._save(settings)
+                self._apply(settings)
+            except Exception as exc:
+                rollback_failed = False
+                try:
+                    self._restore_database_state(previous_database)
+                    if previous_database[0] is None:
+                        self._save(current)
+                except Exception:
+                    rollback_failed = True
+                try:
+                    self._restore_runtime_state(previous_runtime)
+                except Exception:
+                    rollback_failed = True
+                message = (
+                    "Settings could not be applied and rollback was incomplete."
+                    if rollback_failed
+                    else "Settings could not be applied; previous settings were restored."
+                )
+                if not rollback_failed and isinstance(exc, SettingsError) and exc.code in {
+                    "SETTINGS_SAVE_FAILED", "SETTINGS_APPLY_FAILED"
+                }:
+                    raise
+                raise SettingsError("SETTINGS_APPLY_FAILED", message, 500) from exc
+        return settings
+
+    def _save(self, settings: SettingsUpdate) -> None:
         values = (
             settings.general.language,
             settings.general.theme,
@@ -208,10 +252,10 @@ class SettingsService:
             settings.advanced.default_max_items,
             int(settings.advanced.comments_default),
             settings.advanced.debug_log_level,
-            now,
+            datetime.now(timezone.utc).isoformat(),
         )
         try:
-            with self._lock, self._connect() as connection:
+            with self._connect() as connection:
                 connection.execute(
                     """INSERT INTO application_settings (
                     id, language, theme, start_behavior, browser_mode, data_directory,
@@ -230,8 +274,66 @@ class SettingsService:
                 )
         except sqlite3.Error as exc:
             raise SettingsError("SETTINGS_SAVE_FAILED", "Settings could not be saved.", 500) from exc
-        self._apply(settings)
-        return settings
+
+    def _database_state(self) -> tuple[tuple | None, list[tuple]]:
+        try:
+            with self._connect() as connection:
+                settings = connection.execute(
+                    "SELECT * FROM application_settings WHERE id=1"
+                ).fetchone()
+                roots = connection.execute(
+                    "SELECT kind, path, trusted, owner_id FROM storage_roots"
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise SettingsError("SETTINGS_READ_FAILED", "Settings could not be read.", 500) from exc
+        return (tuple(settings) if settings else None, [tuple(root) for root in roots])
+
+    def _restore_database_state(self, state: tuple[tuple | None, list[tuple]]) -> None:
+        settings, roots = state
+        with self._connect() as connection:
+            connection.execute("DELETE FROM application_settings WHERE id=1")
+            if settings is not None:
+                connection.execute(
+                    "INSERT INTO application_settings VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    settings,
+                )
+            connection.execute("DELETE FROM storage_roots")
+            connection.executemany(
+                "INSERT INTO storage_roots (kind, path, trusted, owner_id) VALUES (?, ?, ?, ?)",
+                roots,
+            )
+
+    def _runtime_state(self) -> dict[str, object]:
+        result_service = self.task_service.result_service
+        return {
+            "task_data_root": self.task_service.data_root,
+            "data_roots": set(self._data_roots),
+            "result_roots": set(self._result_roots),
+            "trusted_data_roots": set(self._trusted_data_roots),
+            "trusted_result_roots": set(self._trusted_result_roots),
+            "owned_root_ids": dict(self._owned_root_ids),
+            "service_data_root": result_service.data_root if result_service else None,
+            "service_data_roots": set(result_service.data_roots) if result_service else None,
+            "service_result_root": result_service.result_root if result_service else None,
+            "service_result_roots": set(result_service.result_roots) if result_service else None,
+            "resolver_result_root": self.resolver.result_root,
+            "log_level": logging.getLogger().level,
+        }
+
+    def _restore_runtime_state(self, state: dict[str, object]) -> None:
+        self.task_service.data_root = state["task_data_root"]  # type: ignore[assignment]
+        self._data_roots = state["data_roots"]  # type: ignore[assignment]
+        self._result_roots = state["result_roots"]  # type: ignore[assignment]
+        self._trusted_data_roots = state["trusted_data_roots"]  # type: ignore[assignment]
+        self._trusted_result_roots = state["trusted_result_roots"]  # type: ignore[assignment]
+        self._owned_root_ids = state["owned_root_ids"]  # type: ignore[assignment]
+        if result_service := self.task_service.result_service:
+            result_service.data_root = state["service_data_root"]  # type: ignore[assignment]
+            result_service.data_roots = state["service_data_roots"]  # type: ignore[assignment]
+            result_service.result_root = state["service_result_root"]  # type: ignore[assignment]
+            result_service.result_roots = state["service_result_roots"]  # type: ignore[assignment]
+        self.resolver.set_result_root(state["resolver_result_root"])  # type: ignore[arg-type]
+        logging.getLogger().setLevel(state["log_level"])  # type: ignore[arg-type]
 
     def get_default_model_profile_id(self) -> str | None:
         try:
@@ -291,9 +393,10 @@ class SettingsService:
         if path.parent == path:
             raise SettingsError("DIRECTORY_INVALID", "A filesystem root cannot be used as a data directory.")
         try:
+            path = assert_contained_without_reparse(path, path)
             path = path.resolve()
             home = Path.home().resolve()
-        except (OSError, ValueError) as exc:
+        except (OSError, PathSafetyError, ValueError) as exc:
             raise SettingsError("DIRECTORY_INVALID", "Data directory is invalid.") from exc
         if path.parent == path or path == home:
             raise SettingsError("DIRECTORY_INVALID", "A filesystem root cannot be used as a data directory.")
@@ -318,84 +421,206 @@ class SettingsService:
         if not path.is_dir():
             raise SettingsError("DIRECTORY_NOT_FOUND", "Data directory does not exist.")
         try:
+            assert_contained_without_reparse(path, path)
             with tempfile.NamedTemporaryFile(prefix=".mediacrawler-write-", dir=path):
                 pass
+            assert_contained_without_reparse(path, path)
+        except PathSafetyError as exc:
+            raise SettingsError("DIRECTORY_INVALID", "Data directory contains a reparse point.") from exc
         except OSError as exc:
             raise SettingsError("DIRECTORY_NOT_WRITABLE", "Data directory is not writable.") from exc
         return path
 
     def _apply(self, settings: SettingsUpdate) -> None:
+        data_parent = self._validate_directory(settings.data.data_directory)
+        results_parent = self._validate_directory(settings.data.results_directory)
+        created_roots: list[tuple[Path, str]] = []
         try:
-            data_parent = self._validate_directory(settings.data.data_directory)
-            results_parent = self._validate_directory(settings.data.results_directory)
-            data_root = self._ensure_owned_root(data_parent)
-            results_root = self._ensure_owned_root(results_parent)
-        except SettingsError:
-            return
-        self.task_service.data_root = data_root
-        self._data_roots.add(data_root)
-        self._result_roots.add(results_root)
-        self._trusted_data_roots.add(data_root)
-        self._trusted_result_roots.add(results_root)
-        try:
-            with self._lock, self._connect() as connection:
-                connection.executemany(
-                    """INSERT INTO storage_roots (kind, path, trusted) VALUES (?, ?, 1)
-                    ON CONFLICT(kind, path) DO UPDATE SET trusted=1""",
-                    (("data", str(data_root)), ("results", str(results_root))),
+            data_root, data_root_id, data_created = self._ensure_owned_root(data_parent, "data")
+            if data_created:
+                created_roots.append((data_root, data_root_id))
+            if results_parent == data_parent:
+                results_root, results_root_id = data_root, data_root_id
+            else:
+                results_root, results_root_id, results_created = self._ensure_owned_root(
+                    results_parent, "results"
                 )
-        except sqlite3.Error as exc:
-            raise SettingsError("SETTINGS_SAVE_FAILED", "Trusted data roots could not be saved.", 500) from exc
-        if self.task_service.result_service:
-            for known_root in self._trusted_data_roots:
-                self.task_service.result_service.add_data_root(known_root)
-            self.task_service.result_service.add_data_root(data_root)
-            for known_root in self._trusted_result_roots:
-                self.task_service.result_service.add_result_root(known_root)
-            self.task_service.result_service.result_root = results_root
-        self.resolver.set_result_root(results_root)
-        logging.getLogger().setLevel(settings.advanced.debug_log_level.upper())
+                if results_created:
+                    created_roots.append((results_root, results_root_id))
+            try:
+                with self._lock, self._connect() as connection:
+                    connection.executemany(
+                        """INSERT INTO storage_roots (kind, path, trusted, owner_id)
+                        VALUES (?, ?, 1, ?)
+                        ON CONFLICT(kind, path) DO UPDATE SET trusted=1, owner_id=excluded.owner_id""",
+                        (
+                            ("data", str(data_root), data_root_id),
+                            ("results", str(results_root), results_root_id),
+                        ),
+                    )
+            except sqlite3.Error as exc:
+                raise SettingsError(
+                    "SETTINGS_SAVE_FAILED", "Trusted data roots could not be saved.", 500
+                ) from exc
+            self.task_service.data_root = data_root
+            self._data_roots.add(data_root)
+            self._result_roots.add(results_root)
+            self._trusted_data_roots.add(data_root)
+            self._trusted_result_roots.add(results_root)
+            self._owned_root_ids[data_root] = data_root_id
+            self._owned_root_ids[results_root] = results_root_id
+            if self.task_service.result_service:
+                for known_root in self._trusted_data_roots:
+                    self.task_service.result_service.add_data_root(known_root)
+                self.task_service.result_service.add_data_root(data_root)
+                for known_root in self._trusted_result_roots:
+                    self.task_service.result_service.add_result_root(known_root)
+                self.task_service.result_service.result_root = results_root
+            self.resolver.set_result_root(results_root)
+            logging.getLogger().setLevel(settings.advanced.debug_log_level.upper())
+        except Exception as exc:
+            cleanup_failed = False
+            for root, root_id in reversed(created_roots):
+                try:
+                    if not self._discard_new_owned_root(root, root_id):
+                        cleanup_failed = True
+                except Exception:
+                    cleanup_failed = True
+            if cleanup_failed:
+                raise SettingsError(
+                    "SETTINGS_APPLY_FAILED",
+                    "Settings could not be applied and rollback was incomplete.",
+                    500,
+                ) from exc
+            raise
 
     def _owned_root_for(self, parent: Path) -> Path:
         return parent if parent.name == self.OWNED_DIRECTORY else parent / self.OWNED_DIRECTORY
 
-    def _ensure_owned_root(self, parent: Path) -> Path:
-        root = self._owned_root_for(parent)
-        root.mkdir(parents=True, exist_ok=True)
-        return self._validate_owned_root(root)
+    def _ensure_owned_root(self, parent: Path, kind: str) -> tuple[Path, str, bool]:
+        if registered := self._registered_owned_root(parent, kind):
+            return registered[0], registered[1], False
 
-    def _validate_owned_root(self, root: Path) -> Path:
+        parent = ensure_directory(parent, parent)
+        preferred = self._owned_root_for(parent)
+        if parent.name == self.OWNED_DIRECTORY or preferred.exists():
+            preferred = parent / f"{self.OWNED_DIRECTORY}-{uuid4().hex[:8]}"
+        root = preferred
+        while True:
+            try:
+                ensure_directory(parent, parent)
+                root = assert_contained_without_reparse(parent, root)
+                root.mkdir()
+                root = ensure_directory(parent, root)
+                break
+            except FileExistsError:
+                root = parent / f"{self.OWNED_DIRECTORY}-{uuid4().hex[:8]}"
+            except OSError as exc:
+                raise SettingsError(
+                    "DIRECTORY_NOT_WRITABLE", "Application data directory could not be created."
+                ) from exc
+
+        root_id = uuid4().hex
+        marker = root / self.OWNER_MARKER
         try:
-            root = root.resolve()
-        except (OSError, ValueError) as exc:
+            safe_marker = ensure_file_target(root, marker)
+            with safe_marker.open("x", encoding="utf-8") as file:
+                json.dump(
+                    {
+                        "productId": self.PRODUCT_ID,
+                        "formatVersion": 1,
+                        "rootId": root_id,
+                    },
+                    file,
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            ensure_file_target(root, safe_marker)
+            return self._validate_owned_root(root, root_id), root_id, True
+        except SettingsError:
+            self._discard_new_owned_root(root, root_id)
+            raise
+        except (OSError, PathSafetyError) as exc:
+            self._discard_new_owned_root(root, root_id)
+            raise SettingsError(
+                "DIRECTORY_NOT_WRITABLE", "Application ownership marker could not be created."
+            ) from exc
+
+    def _registered_owned_root(self, parent: Path, kind: str) -> tuple[Path, str] | None:
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    """SELECT path, owner_id FROM storage_roots
+                    WHERE kind=? AND trusted=1 AND owner_id IS NOT NULL
+                    ORDER BY path""",
+                    (kind,),
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise SettingsError("SETTINGS_READ_FAILED", "Owned data roots could not be read.", 500) from exc
+        for row in rows:
+            try:
+                root = Path(os.path.abspath(row["path"]))
+            except (OSError, TypeError, ValueError):
+                continue
+            if root != parent and root.parent != parent:
+                continue
+            root_id = str(row["owner_id"])
+            return self._validate_owned_root(root, root_id), root_id
+        return None
+
+    def _registered_owned_roots(self, kind: str) -> dict[Path, str]:
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    """SELECT path, owner_id FROM storage_roots
+                    WHERE kind=? AND trusted=1 AND owner_id IS NOT NULL""",
+                    (kind,),
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise SettingsError("SETTINGS_READ_FAILED", "Owned data roots could not be read.", 500) from exc
+        roots: dict[Path, str] = {}
+        for row in rows:
+            root_id = str(row["owner_id"])
+            root = self._validate_owned_root(Path(row["path"]), root_id)
+            roots[root] = root_id
+        return roots
+
+    def _validate_owned_root(self, root: Path, expected_root_id: str) -> Path:
+        try:
+            root = assert_contained_without_reparse(root, root)
+        except (OSError, PathSafetyError, ValueError) as exc:
             raise SettingsError("DATA_CLEAR_UNSAFE", "Owned data root is invalid.", 500) from exc
         marker = root / self.OWNER_MARKER
-        if marker.exists():
-            try:
-                data = json.loads(marker.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                raise SettingsError("DATA_CLEAR_UNSAFE", "Owned data marker is invalid.", 500) from exc
-            if (
-                data.get("productId") != self.PRODUCT_ID
-                or data.get("formatVersion") != 1
-                or not isinstance(data.get("rootId"), str)
-                or len(data["rootId"]) < 16
-            ):
+        try:
+            marker = ensure_file_target(root, marker)
+            if not marker.is_file():
                 raise SettingsError("DATA_CLEAR_UNSAFE", "Owned data marker is invalid.", 500)
-            return root
-        marker.write_text(
-            json.dumps(
-                {
-                    "productId": self.PRODUCT_ID,
-                    "formatVersion": 1,
-                    "rootId": uuid4().hex,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+            data = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, PathSafetyError, json.JSONDecodeError) as exc:
+            raise SettingsError("DATA_CLEAR_UNSAFE", "Owned data marker is invalid.", 500) from exc
+        root_id = data.get("rootId")
+        if (
+            data.get("productId") != self.PRODUCT_ID
+            or data.get("formatVersion") != 1
+            or not isinstance(root_id, str)
+            or len(root_id) != 32
+            or any(character not in "0123456789abcdef" for character in root_id)
+            or root_id != expected_root_id
+        ):
+            raise SettingsError("DATA_CLEAR_UNSAFE", "Owned data marker is invalid.", 500)
         return root
+
+    def _discard_new_owned_root(self, root: Path, root_id: str) -> bool:
+        try:
+            root = self._validate_owned_root(root, root_id)
+            marker = ensure_file_target(root, root / self.OWNER_MARKER)
+            ensure_file_target(root, marker)
+            marker.unlink()
+            root = ensure_directory(root.parent, root)
+            root.rmdir()
+        except (OSError, PathSafetyError, SettingsError):
+            return False
+        return True
 
     def _known_root_contains(self, path: Path, roots: set[Path], expected_parts: tuple[str, ...] = ()) -> bool:
         return any(
@@ -408,20 +633,26 @@ class SettingsService:
         settings = self.get()
         current_data_parent = self._validate_directory(settings.data.data_directory)
         current_results_parent = self._validate_directory(settings.data.results_directory)
-        current_data_root = self._ensure_owned_root(current_data_parent)
-        current_results_root = self._ensure_owned_root(current_results_parent)
-        trusted_data_roots = {self._validate_owned_root(root) for root in self._trusted_data_roots}
-        trusted_result_roots = {self._validate_owned_root(root) for root in self._trusted_result_roots}
-        trusted_data_roots.add(current_data_root)
-        trusted_result_roots.add(current_results_root)
+        current_data = self._registered_owned_root(current_data_parent, "data")
+        current_results = self._registered_owned_root(current_results_parent, "results")
+        if current_data is None or current_results is None:
+            raise SettingsError(
+                "DATA_CLEAR_UNSAFE", "Current data roots have no ownership registration.", 500
+            )
+        current_data_root, current_data_root_id = current_data
+        current_results_root, current_results_root_id = current_results
+        registered_data_roots = self._registered_owned_roots("data")
+        registered_result_roots = self._registered_owned_roots("results")
+        trusted_data_roots = set(registered_data_roots)
+        trusted_result_roots = set(registered_result_roots)
 
         known_data_roots = set(self._data_roots)
         known_result_roots = set(self._result_roots)
         with self._connect() as connection:
             for row in connection.execute("SELECT kind, path FROM storage_roots").fetchall():
                 try:
-                    root = Path(row["path"]).resolve()
-                except (OSError, ValueError):
+                    root = Path(os.path.abspath(row["path"]))
+                except (OSError, TypeError, ValueError):
                     continue
                 if row["kind"] == "data":
                     known_data_roots.add(root)
@@ -434,13 +665,18 @@ class SettingsService:
         preserved: set[Path] = set()
         for row in tasks:
             try:
-                directory = Path(row["output_directory"]).resolve()
-            except (OSError, ValueError) as exc:
+                directory = Path(os.path.abspath(row["output_directory"]))
+            except (OSError, TypeError, ValueError) as exc:
                 raise SettingsError("DATA_CLEAR_UNSAFE", "A task directory path is invalid.", 500) from exc
-            owned_allowed = {
-                (root / "tasks" / row["id"]).resolve()
-                for root in trusted_data_roots
-            }
+            try:
+                owned_allowed = {
+                    assert_contained_without_reparse(root, root / "tasks" / row["id"])
+                    for root in trusted_data_roots
+                }
+            except (PathSafetyError, TypeError, ValueError) as exc:
+                raise SettingsError(
+                    "DATA_CLEAR_UNSAFE", "A task directory path is invalid.", 500
+                ) from exc
             if directory in owned_allowed:
                 targets.add(directory)
             elif self._known_root_contains(directory, known_data_roots, ("tasks", row["id"])):
@@ -453,19 +689,24 @@ class SettingsService:
             for definition in list_platforms()
             for save_format in ("jsonl", "excel")
         }
-        allowed_owned_result_directories: set[Path] = set()
+        allowed_owned_result_directories: dict[Path, Path] = {}
         for root in trusted_result_roots:
             for directory in result_directories:
-                candidate = (root / directory).resolve()
-                if not candidate.is_relative_to(root):
+                try:
+                    candidate = assert_contained_without_reparse(root, root / directory)
+                except PathSafetyError:
                     raise SettingsError(
                         "DATA_CLEAR_UNSAFE", "A result directory escapes its trusted root.", 500
+                    ) from None
+                if candidate == root:
+                    raise SettingsError(
+                        "DATA_CLEAR_UNSAFE", "An owned root cannot be a deletion target.", 500
                     )
-                allowed_owned_result_directories.add(candidate)
+                allowed_owned_result_directories[candidate] = root
         for row in result_files:
             try:
-                path = Path(row["path"]).resolve()
-            except (OSError, ValueError) as exc:
+                path = Path(os.path.abspath(row["path"]))
+            except (OSError, TypeError, ValueError) as exc:
                 raise SettingsError(
                     "DATA_CLEAR_UNSAFE", "A result file path is invalid.", 500
                 ) from exc
@@ -474,6 +715,13 @@ class SettingsService:
                 None,
             )
             if directory is not None:
+                root = allowed_owned_result_directories[directory]
+                try:
+                    assert_contained_without_reparse(root, path)
+                except PathSafetyError:
+                    raise SettingsError(
+                        "DATA_CLEAR_UNSAFE", "A result file path changed outside its trusted root.", 500
+                    ) from None
                 targets.add(directory)
             elif any(path.is_relative_to(root) for root in known_result_roots):
                 preserved.add(path.parent)
@@ -484,9 +732,11 @@ class SettingsService:
             "tasks": tasks,
             "current_data_root": current_data_root,
             "current_results_root": current_results_root,
+            "current_data_root_id": current_data_root_id,
+            "current_results_root_id": current_results_root_id,
             "targets": targets,
             "preserved": preserved,
-            "owned_roots": trusted_data_roots | trusted_result_roots,
+            "owned_roots": registered_data_roots | registered_result_roots,
         }
 
     def clear_data(self) -> dict[str, int]:
@@ -503,24 +753,28 @@ class SettingsService:
         preserved: set[Path] = plan["preserved"]  # type: ignore[assignment]
         current_data_root: Path = plan["current_data_root"]  # type: ignore[assignment]
         current_results_root: Path = plan["current_results_root"]  # type: ignore[assignment]
-        owned_roots: set[Path] = plan["owned_roots"]  # type: ignore[assignment]
+        current_data_root_id: str = plan["current_data_root_id"]  # type: ignore[assignment]
+        current_results_root_id: str = plan["current_results_root_id"]  # type: ignore[assignment]
+        owned_roots: dict[Path, str] = plan["owned_roots"]  # type: ignore[assignment]
 
         removed = 0
         try:
             for target in sorted(targets, key=lambda path: len(path.parts), reverse=True):
                 try:
-                    resolved = assert_contained_without_reparse(
-                        next(root for root in owned_roots if target.is_relative_to(root)),
-                        target,
+                    root = next(
+                        root for root in owned_roots
+                        if target != root and target.is_relative_to(root)
                     )
+                    root = self._validate_owned_root(root, owned_roots[root])
+                    controlled = assert_contained_without_reparse(root, target)
                 except (StopIteration, PathSafetyError):
                     raise SettingsError(
                         "DATA_CLEAR_UNSAFE", "A data path changed outside its trusted root.", 500
                     )
-                if resolved.is_dir():
-                    shutil.rmtree(resolved)
+                if controlled.is_dir():
+                    shutil.rmtree(controlled)
                     removed += 1
-                elif resolved.exists():
+                elif controlled.exists():
                     raise SettingsError(
                         "DATA_CLEAR_UNSAFE", "An owned data directory has an unexpected type.", 500
                     )
@@ -535,13 +789,21 @@ class SettingsService:
             connection.execute("DELETE FROM crawler_tasks")
             connection.execute("DELETE FROM storage_roots")
             connection.executemany(
-                "INSERT INTO storage_roots (kind, path, trusted) VALUES (?, ?, 1)",
-                (("data", str(current_data_root)), ("results", str(current_results_root))),
+                """INSERT INTO storage_roots (kind, path, trusted, owner_id)
+                VALUES (?, ?, 1, ?)""",
+                (
+                    ("data", str(current_data_root), current_data_root_id),
+                    ("results", str(current_results_root), current_results_root_id),
+                ),
             )
         self._data_roots = {current_data_root}
         self._result_roots = {current_results_root}
         self._trusted_data_roots = {current_data_root}
         self._trusted_result_roots = {current_results_root}
+        self._owned_root_ids = {
+            current_data_root: current_data_root_id,
+            current_results_root: current_results_root_id,
+        }
         if self.task_service.result_service:
             self.task_service.result_service.data_root = current_data_root
             self.task_service.result_service.data_roots = {current_data_root}

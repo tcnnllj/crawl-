@@ -26,7 +26,7 @@ class TaskRepository(Protocol):
 
 
 class SQLiteTaskRepository:
-    SCHEMA_VERSION = 8
+    SCHEMA_VERSION = 9
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path or Path(__file__).resolve().parents[1] / "data" / "app.db")
@@ -201,6 +201,18 @@ class SQLiteTaskRepository:
                     "CREATE INDEX IF NOT EXISTS idx_model_profiles_enabled ON model_profiles(enabled)"
                 )
                 connection.execute("PRAGMA user_version = 8")
+            if version < 9:
+                columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(storage_roots)")
+                }
+                if "owner_id" not in columns:
+                    connection.execute("ALTER TABLE storage_roots ADD COLUMN owner_id TEXT")
+                # V2-0 markers could be written into directories the application did not create.
+                # Without a previously bound root ID those rows are historical, never deletion authority.
+                connection.execute(
+                    "UPDATE storage_roots SET trusted=0 WHERE owner_id IS NULL"
+                )
+                connection.execute("PRAGMA user_version = 9")
 
     @staticmethod
     def _values(task: CrawlerTask) -> tuple:

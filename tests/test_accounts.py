@@ -6,9 +6,11 @@ from fastapi.testclient import TestClient
 from backend.account import AccountOperationError, AccountService, AccountStatus, SQLiteAccountRepository
 from backend.api import create_app
 from backend.engine import AccountProfileInUseError, CrawlerGateway
+from backend.path_safety import PathSafetyError
 from backend.runtime import LogLine, ProcessResult, RuntimeSpec
 from backend.task_repository import SQLiteTaskRepository
 from backend.task_service import TaskService
+from tests.test_results import make_directory_link
 from tests.test_tasks import FakeEngine, FakeRun
 
 
@@ -79,7 +81,7 @@ def test_real_markers_drive_session_state_and_persist_no_secrets(tmp_path):
 
     asyncio.run(scenario())
     with repository._connect() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
     assert b"super-secret" not in repository.path.read_bytes()
     restarted = AccountService(SQLiteAccountRepository(repository.path), FakeAccountEngine())
     assert restarted.get_session("xhs").status == AccountStatus.UNKNOWN
@@ -192,3 +194,32 @@ def test_managed_profile_cleanup_is_exact_and_refuses_in_use(monkeypatch, tmp_pa
     with pytest.raises(AccountProfileInUseError):
         gateway.clear_account_profile("xhs")
     assert profile.exists()
+
+
+def test_managed_profile_cleanup_rejects_reparse_work_root(tmp_path):
+    work_root = tmp_path / "work-root"
+    outside = tmp_path / "outside"
+    profile = outside / "browser_data" / "cdp_xhs_user_data_dir"
+    profile.mkdir(parents=True)
+    sentinel = profile / "keep.txt"
+    sentinel.write_text("keep", encoding="utf-8")
+    make_directory_link(work_root, outside)
+
+    class Resolver:
+        def resolve(self):
+            return RuntimeSpec(
+                engine_root=tmp_path / "engine",
+                launcher="uv",
+                env={},
+                packaged=False,
+                data_root=tmp_path / "data",
+                result_root=tmp_path / "results",
+                work_root=work_root,
+                browser_data_root=work_root / "browser_data",
+                stealth_script=tmp_path / "engine" / "libs" / "stealth.min.js",
+            )
+
+    with pytest.raises(PathSafetyError):
+        CrawlerGateway(None, Resolver()).clear_account_profile("xhs")
+
+    assert sentinel.is_file()

@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from backend.api import create_app
-from backend.credential_store import FakeCredentialStore
+from backend.credential_store import CredentialStoreError, FakeCredentialStore
 from backend.model_adapter import ModelAdapter, ModelAdapterError, ModelProvider, ModelResponse
 from backend.task_repository import SQLiteTaskRepository
 from backend.task_service import TaskService
@@ -119,6 +119,7 @@ def test_provider_connection_api_uses_catalog_without_exposing_credentials_or_ro
         assert connection["displayName"] == "OpenAI"
         assert connection["credentialPresent"] is True
         assert connection["isDefault"] is True
+        assert connection["textCapabilityStatus"] == "unknown"
         assert connection["actualModel"] == "gpt-4.1-mini"
         assert "endpoint" not in connection
         assert SECRET not in created.text
@@ -131,6 +132,7 @@ def test_provider_connection_api_uses_catalog_without_exposing_credentials_or_ro
         tested = client.post(f"/api/ai/connections/{connection['connectionId']}/test", headers=AUTH)
         assert tested.status_code == 200
         assert tested.json()["success"] is True
+        assert client.get("/api/ai/connections", headers=AUTH).json()[0]["textCapabilityStatus"] == "available"
 
         completed = client.post(
             "/api/ai/agent/run",
@@ -145,6 +147,213 @@ def test_provider_connection_api_uses_catalog_without_exposing_credentials_or_ro
     assert factory.configs[0].model == "gpt-4.1-mini"
     assert factory.configs[0].endpoint == "https://api.openai.com/v1/chat/completions"
     assert all(config.api_key.get_secret_value() == SECRET for config in factory.configs)
+
+
+def test_connection_test_and_agent_share_candidate_fallback_and_pin_the_run(tmp_path):
+    class CandidateModel:
+        def __init__(self, config, factory):
+            self.config = config
+            self.factory = factory
+
+        async def complete(self, request):
+            self.factory.calls.append((self.config.provider, self.config.model, bool(request.tools)))
+            if self.config.model == "gpt-4.1-mini":
+                raise ModelAdapterError("MODEL_REQUEST_REJECTED", "Candidate is unavailable.")
+            if not request.tools:
+                return model_response("OK")
+            self.factory.agent_calls += 1
+            if self.factory.agent_calls == 1:
+                return model_response("", [ToolCall(id="call-1", name="not_allowed", arguments={})])
+            return model_response("Agent complete.")
+
+    class CandidateFactory:
+        def __init__(self):
+            self.configs = []
+            self.calls = []
+            self.agent_calls = 0
+
+        def __call__(self, config):
+            self.configs.append(config)
+            return CandidateModel(config, self)
+
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    service = TaskService(repository, FakeEngine(), tmp_path / "data")
+    service.data_root.mkdir()
+    factory = CandidateFactory()
+    client = TestClient(create_app(
+        service,
+        TOKEN,
+        credential_store=FakeCredentialStore(),
+        model_adapter_factory=factory,
+    ))
+
+    with client:
+        connection = client.post("/api/ai/connections", headers=AUTH, json={
+            "providerPresetId": "openai",
+            "credential": SECRET,
+            "isDefault": True,
+        }).json()
+        tested = client.post(
+            f"/api/ai/connections/{connection['connectionId']}/test", headers=AUTH,
+        )
+        assert tested.json() == {
+            "provider": "openai",
+            "model": "gpt-4.1",
+            "success": True,
+            "latencyMs": tested.json()["latencyMs"],
+            "errorCode": None,
+        }
+        assert [config.model for config in factory.configs] == ["gpt-4.1-mini", "gpt-4.1"]
+
+        completed = client.post("/api/ai/agent/run", headers=AUTH, json={
+            "prompt": "Use tools without changing the resolved route.",
+            "connectionId": connection["connectionId"],
+        })
+
+    assert completed.status_code == 200
+    assert completed.json() == {
+        "text": "Agent complete.",
+        "status": "completed",
+        "steps": 2,
+        "toolCallsCount": 1,
+        "errorCode": None,
+        "modelErrorCode": None,
+    }
+    assert factory.calls == [
+        (ModelProvider.OPENAI, "gpt-4.1-mini", False),
+        (ModelProvider.OPENAI, "gpt-4.1", False),
+        (ModelProvider.OPENAI, "gpt-4.1", True),
+        (ModelProvider.OPENAI, "gpt-4.1", True),
+    ]
+    assert {config.provider for config in factory.configs} == {ModelProvider.OPENAI}
+
+
+def test_agent_connection_test_does_not_fallback_to_a_text_only_candidate(tmp_path):
+    calls = []
+
+    class RoleSplitModel:
+        def __init__(self, config):
+            self.config = config
+
+        async def complete(self, request):
+            calls.append((self.config.model, bool(request.tools)))
+            if self.config.model == "deepseek-chat":
+                raise ModelAdapterError("MODEL_REQUEST_REJECTED", "Candidate is unavailable.")
+            return ModelResponse(
+                provider=ModelProvider.DEEPSEEK,
+                model=self.config.model,
+                text="OK",
+            )
+
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    service = TaskService(repository, FakeEngine(), tmp_path / "data")
+    service.data_root.mkdir()
+    client = TestClient(create_app(
+        service,
+        TOKEN,
+        credential_store=FakeCredentialStore(),
+        model_adapter_factory=RoleSplitModel,
+    ))
+
+    with client:
+        connection = client.post("/api/ai/connections", headers=AUTH, json={
+            "providerPresetId": "deepseek",
+            "credential": SECRET,
+            "isDefault": True,
+        }).json()
+        tested = client.post(
+            f"/api/ai/connections/{connection['connectionId']}/test", headers=AUTH,
+        )
+        completed = client.post("/api/ai/agent/run", headers=AUTH, json={
+            "prompt": "Use the Agent route.",
+            "connectionId": connection["connectionId"],
+        })
+
+    assert tested.status_code == 200
+    assert tested.json() == {
+        "provider": "deepseek",
+        "model": "deepseek-chat",
+        "success": False,
+        "latencyMs": tested.json()["latencyMs"],
+        "errorCode": "MODEL_REQUEST_REJECTED",
+    }
+    assert completed.status_code == 200
+    assert completed.json()["modelErrorCode"] == "MODEL_REQUEST_REJECTED"
+    assert calls == [("deepseek-chat", False), ("deepseek-chat", True)]
+
+
+def test_connection_capability_is_unknown_without_a_successful_validation(tmp_path):
+    client, _, _, _ = setup_api(
+        tmp_path, ModelAdapterError("MODEL_AUTH_FAILED", "Credential rejected.")
+    )
+    with client:
+        created = client.post("/api/ai/connections", headers=AUTH, json={
+            "providerPresetId": "openai",
+            "credential": SECRET,
+            "isDefault": True,
+        }).json()
+        tested = client.post(
+            f"/api/ai/connections/{created['connectionId']}/test", headers=AUTH,
+        )
+        after_failure = client.get("/api/ai/connections", headers=AUTH).json()[0]
+        disabled = client.put(
+            f"/api/ai/connections/{created['connectionId']}",
+            headers=AUTH,
+            json={"enabled": False},
+        ).json()
+
+    assert created["textCapabilityStatus"] == "unknown"
+    assert tested.json()["success"] is False
+    assert after_failure["textCapabilityStatus"] == "unknown"
+    assert disabled["textCapabilityStatus"] == "unavailable"
+
+
+def test_legacy_default_profile_credential_failure_preserves_working_default(tmp_path):
+    class SecondCredentialWriteFails(FakeCredentialStore):
+        def __init__(self):
+            super().__init__()
+            self.writes = 0
+
+        def set_secret(self, ref, secret):
+            self.writes += 1
+            if self.writes == 2:
+                raise CredentialStoreError("CREDENTIAL_WRITE_FAILED")
+            super().set_secret(ref, secret)
+
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    service = TaskService(repository, FakeEngine(), tmp_path / "data")
+    service.data_root.mkdir()
+    store = SecondCredentialWriteFails()
+    client = TestClient(create_app(service, TOKEN, credential_store=store))
+
+    with client:
+        first = client.post("/api/ai/connections", headers=AUTH, json={
+            "providerPresetId": "openai",
+            "credential": "first-secret",
+            "isDefault": True,
+        }).json()
+        second = client.post("/api/ai/models", headers=AUTH, json=profile_payload(
+            name="Legacy second",
+            provider="qwen",
+            model="qwen-plus",
+            isDefault=True,
+        ))
+        assert second.status_code == 200
+        failed = client.put(
+            f"/api/ai/models/{second.json()['id']}/credential",
+            headers=AUTH,
+            json={"credential": "second-secret"},
+        )
+        connections = client.get("/api/ai/connections", headers=AUTH).json()
+
+    first_after = next(item for item in connections if item["connectionId"] == first["connectionId"])
+    second_after = next(item for item in connections if item["connectionId"] == second.json()["id"])
+    assert (failed.status_code, failed.json()["error"]["code"]) == (500, "CREDENTIAL_WRITE_FAILED")
+    assert first_after["isDefault"] is True
+    assert first_after["credentialPresent"] is True
+    assert store.get_secret(f"mediacrawler-desktop:model:{first['connectionId']}") == "first-secret"
+    assert second_after["isDefault"] is False
+    assert second_after["credentialPresent"] is False
 
 
 def test_builtin_connection_rejects_arbitrary_endpoint_before_saving_credential(tmp_path):
@@ -170,7 +379,7 @@ def test_builtin_connection_rejects_arbitrary_endpoint_before_saving_credential(
         run = client.post(
             "/api/ai/agent/run",
             headers=AUTH,
-            json={"prompt": "Do not route this."},
+            json={"prompt": "Do not route this.", "connectionId": profile["id"]},
         )
         assert (run.status_code, run.json()["error"]["code"]) == (409, "AI_CONNECTION_UNSUPPORTED")
 
@@ -186,10 +395,11 @@ def test_model_profile_api_never_exposes_or_persists_credentials(tmp_path, caplo
         assert injected.status_code == 400 and injected.json()["error"]["code"] == "INVALID_INPUT"
 
         profile = create_profile(client, isDefault=True)
-        assert profile["credentialPresent"] is False and profile["isDefault"] is True
+        assert profile["credentialPresent"] is False and profile["isDefault"] is False
         assert "credentialRef" not in profile
         assert not any(key in profile for key in ("credential", "apiKey", "secret", "token"))
         set_credential(client, profile["id"])
+        assert client.get(f"/api/ai/models/{profile['id']}", headers=AUTH).json()["isDefault"] is True
 
         retarget = client.put(
             f"/api/ai/models/{profile['id']}", headers=AUTH,

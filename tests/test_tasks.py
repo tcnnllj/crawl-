@@ -99,6 +99,15 @@ async def wait_for(service, task_id, *statuses):
     )
 
 
+async def wait_for_worker_done(service):
+    for _ in range(200):
+        worker = service.scheduler._worker
+        if worker and worker.done():
+            return worker
+        await asyncio.sleep(0.01)
+    raise AssertionError("scheduler worker did not stop")
+
+
 def test_task_model_transitions_and_terminal_state(tmp_path):
     now = utc_now()
     task = CrawlerTask(
@@ -221,6 +230,7 @@ def test_snapshot_failure_does_not_kill_worker_or_queue(tmp_path):
         assert failed.error_code == "CRAWLER_START_FAILED"
         assert running.status == TaskStatus.RUNNING
         assert service.scheduler.is_running
+        assert service.scheduler.health["status"] == "running"
         assert service.scheduler.health["lastErrorCode"] == "SNAPSHOT_WRITE_FAILED"
         engine.finish(0)
         await wait_for(service, second.id, TaskStatus.COMPLETED)
@@ -239,10 +249,361 @@ def test_log_append_failure_does_not_fail_task(tmp_path):
         (task.output_directory / "logs").write_text("not a directory", encoding="utf-8")
         await service.start_task(task.id)
         await wait_for(service, task.id, TaskStatus.RUNNING)
+        assert service.scheduler.is_running
+        assert service.scheduler.health["status"] == "running"
         assert service.scheduler.health["lastErrorCode"] == "LOG_WRITE_FAILED"
         engine.finish(0)
         await wait_for(service, task.id, TaskStatus.COMPLETED)
+        assert service.scheduler.is_running
         await service.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_queue_read_failure_degrades_worker_and_preserves_queued_task(tmp_path):
+    engine = FakeEngine()
+    service, repository = make_service(tmp_path, engine)
+
+    async def scenario():
+        task = await service.create_task(
+            CrawlerRequest(platform="xhs", crawlerType="search", input="queue-read-fail")
+        )
+        original_oldest_queued = repository.oldest_queued
+        failed = False
+
+        def fail_once():
+            nonlocal failed
+            if not failed:
+                failed = True
+                raise sqlite3.OperationalError("database is locked")
+            return original_oldest_queued()
+
+        repository.oldest_queued = fail_once
+        await service.start_task(task.id)
+        worker = await wait_for_worker_done(service)
+        worker_error = worker.exception()
+
+        assert worker.done()
+        assert worker_error is None
+        assert service.scheduler.health["status"] == "degraded"
+        assert service.scheduler.health["lastErrorCode"] == "SQLITE_READ_FAILED"
+        assert repository.get(task.id).status == TaskStatus.QUEUED
+        assert engine.started == []
+
+    asyncio.run(scenario())
+
+
+def test_failed_worker_is_not_automatically_restarted(tmp_path):
+    engine = FakeEngine()
+    service, repository = make_service(tmp_path, engine)
+
+    async def scenario():
+        task = await service.create_task(
+            CrawlerRequest(platform="xhs", crawlerType="search", input="do-not-duplicate")
+        )
+        original_oldest_queued = repository.oldest_queued
+        failed = False
+
+        def fail_once():
+            nonlocal failed
+            if not failed:
+                failed = True
+                raise sqlite3.OperationalError("database is locked")
+            return original_oldest_queued()
+
+        repository.oldest_queued = fail_once
+        await service.start_task(task.id)
+        failed_worker = await wait_for_worker_done(service)
+        failed_worker.exception()
+
+        await service.scheduler.start()
+        for _ in range(50):
+            if engine.started:
+                break
+            await asyncio.sleep(0.01)
+        status_after_restart = repository.get(task.id).status
+        restarted = service.scheduler.is_running
+        started = list(engine.started)
+        await service.shutdown()
+
+        assert not restarted
+        assert service.scheduler.health["status"] == "degraded"
+        assert status_after_restart == TaskStatus.QUEUED
+        assert started == []
+
+    asyncio.run(scenario())
+
+
+def test_degraded_scheduler_does_not_start_an_already_enqueued_task(tmp_path):
+    engine = FakeEngine()
+    service, repository = make_service(tmp_path, engine)
+
+    async def scenario():
+        task = await service.create_task(
+            CrawlerRequest(platform="xhs", crawlerType="search", input="queued-before-degrade")
+        )
+        await service.start_task(task.id)
+        service.scheduler._record_error("SQLITE_WRITE_FAILED", "simulated", degraded=True)
+
+        try:
+            for _ in range(20):
+                worker = service.scheduler._worker
+                if engine.started or (worker and worker.done()):
+                    break
+                await asyncio.sleep(0)
+
+            assert engine.started == []
+            assert service.scheduler._worker and service.scheduler._worker.done()
+            assert repository.get(task.id).status == TaskStatus.QUEUED
+        finally:
+            await service.shutdown()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("failure_stage", "expected_code"),
+    [("read", "SQLITE_READ_FAILED"), ("write", "SQLITE_WRITE_FAILED")],
+)
+def test_repository_failure_after_process_launch_keeps_single_run_owned(
+    tmp_path, failure_stage, expected_code
+):
+    class TrackingEngine(FakeEngine):
+        def __init__(self):
+            super().__init__()
+            self.stopped = []
+
+        async def start(self, config, log_sink=None):
+            return await super().start(config, None)
+
+        async def stop(self, run_id):
+            self.stopped.append(run_id)
+            return await super().stop(run_id)
+
+    engine = TrackingEngine()
+    service, repository = make_service(tmp_path, engine)
+
+    async def scenario():
+        first = await service.create_task(
+            CrawlerRequest(platform="xhs", crawlerType="search", input="first")
+        )
+        second = await service.create_task(
+            CrawlerRequest(platform="xhs", crawlerType="search", input="second")
+        )
+        await service.start_task(first.id)
+        await service.start_task(second.id)
+        original_get = repository.get
+        original_update = repository.update
+        failed = False
+
+        def fail_read_once(task_id):
+            nonlocal failed
+            if task_id == first.id and engine.started == ["first"] and not failed:
+                failed = True
+                raise sqlite3.OperationalError("database is locked")
+            return original_get(task_id)
+
+        def fail_write_once(task):
+            nonlocal failed
+            if task.id == first.id and task.run_id and not failed:
+                failed = True
+                raise sqlite3.OperationalError("database is locked")
+            return original_update(task)
+
+        if failure_stage == "read":
+            repository.get = fail_read_once
+        else:
+            repository.update = fail_write_once
+
+        for _ in range(200):
+            worker = service.scheduler._worker
+            if (
+                service.scheduler.health["status"] == "degraded"
+                or len(engine.started) > 1
+                or (worker and worker.done())
+            ):
+                break
+            await asyncio.sleep(0.01)
+
+        health = service.scheduler.health
+        worker = service.scheduler._worker
+        worker_error = (
+            worker.exception()
+            if worker and worker.done() and not worker.cancelled()
+            else None
+        )
+        await service.shutdown()
+
+        assert failed
+        assert worker_error is None
+        assert health["status"] == "degraded"
+        assert health["lastErrorCode"] == expected_code
+        assert engine.started == ["first"]
+        assert "run-0" in engine.stopped
+        assert "run-1" not in engine.stopped
+        assert engine.runs["run-0"].done()
+        assert original_get(second.id).status == TaskStatus.QUEUED
+
+    asyncio.run(scenario())
+
+
+def test_wait_failure_does_not_abandon_live_run_or_launch_next_task(tmp_path):
+    class FailingWaitEngine(FakeEngine):
+        def __init__(self):
+            super().__init__()
+            self.stopped = []
+
+        async def wait(self, run_id):
+            if run_id == "run-0":
+                raise RuntimeError("crawler wait failed")
+            return await super().wait(run_id)
+
+        async def stop(self, run_id):
+            self.stopped.append(run_id)
+            return await super().stop(run_id)
+
+    engine = FailingWaitEngine()
+    service, repository = make_service(tmp_path, engine)
+
+    async def scenario():
+        first = await service.create_task(
+            CrawlerRequest(platform="xhs", crawlerType="search", input="first")
+        )
+        second = await service.create_task(
+            CrawlerRequest(platform="xhs", crawlerType="search", input="second")
+        )
+        await service.start_task(first.id)
+        await service.start_task(second.id)
+
+        for _ in range(200):
+            worker = service.scheduler._worker
+            if (
+                len(engine.started) > 1
+                or service.scheduler.health["status"] == "degraded"
+                or (worker and worker.done())
+            ):
+                break
+            await asyncio.sleep(0.01)
+
+        health = service.scheduler.health
+        active_run_id = service.scheduler._active_run_id
+        stopped = list(engine.stopped)
+        first_reaped = "run-0" in stopped and engine.runs["run-0"].done()
+        second_status = repository.get(second.id).status
+
+        if not engine.runs["run-0"].done() and active_run_id != "run-0":
+            await engine.stop("run-0")
+        await service.shutdown()
+
+        assert first_reaped or active_run_id == "run-0"
+        if not first_reaped:
+            assert health["status"] == "degraded"
+        assert engine.started == ["first"]
+        assert second_status == TaskStatus.QUEUED
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure_phase", ["begin", "finish"])
+def test_result_capture_failure_does_not_kill_worker(tmp_path, failure_phase):
+    class FailingCapture:
+        def begin_capture(self, _task):
+            if failure_phase == "begin":
+                raise OSError("capture unavailable")
+
+        def finish_capture(self, _task):
+            if failure_phase == "finish":
+                raise OSError("capture unavailable")
+
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    engine = FakeEngine()
+    service = TaskService(
+        repository,
+        engine,
+        tmp_path / "data",
+        result_service=FailingCapture(),
+    )
+
+    async def scenario():
+        task = await service.create_task(
+            CrawlerRequest(platform="xhs", crawlerType="search", input=f"capture-{failure_phase}")
+        )
+        await service.start_task(task.id)
+        await wait_for(service, task.id, TaskStatus.RUNNING)
+        engine.finish(0)
+        completed = await wait_for(service, task.id, TaskStatus.COMPLETED)
+        for _ in range(200):
+            if service.scheduler.health["lastErrorCode"] == "RESULT_CAPTURE_FAILED":
+                break
+            await asyncio.sleep(0.01)
+
+        assert completed.status == TaskStatus.COMPLETED
+        assert service.scheduler.is_running
+        assert service.scheduler.health["status"] == "running"
+        assert service.scheduler.health["lastErrorCode"] == "RESULT_CAPTURE_FAILED"
+        await service.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_snapshot_does_not_follow_replaced_task_directory_link(tmp_path):
+    from tests.test_results import make_directory_link
+
+    engine = FakeEngine()
+    service, _ = make_service(tmp_path, engine)
+
+    async def scenario():
+        task = await service.create_task(
+            CrawlerRequest(platform="xhs", crawlerType="search", input="snapshot-link")
+        )
+        outside = tmp_path / "outside-snapshot"
+        outside.mkdir()
+        shutil.rmtree(task.output_directory)
+        make_directory_link(task.output_directory, outside)
+
+        await service.start_task(task.id)
+        await wait_for(service, task.id, TaskStatus.RUNNING)
+        engine.finish(0)
+        completed = await wait_for(service, task.id, TaskStatus.COMPLETED)
+        escaped = (outside / "task.json").exists()
+        health = service.scheduler.health
+        await service.shutdown()
+
+        assert completed.status == TaskStatus.COMPLETED
+        assert not escaped
+        assert health["status"] == "running"
+        assert health["lastErrorCode"] == "SNAPSHOT_WRITE_FAILED"
+
+    asyncio.run(scenario())
+
+
+def test_log_does_not_follow_replaced_log_directory_link(tmp_path):
+    from tests.test_results import make_directory_link
+
+    engine = FakeEngine()
+    service, _ = make_service(tmp_path, engine)
+
+    async def scenario():
+        task = await service.create_task(
+            CrawlerRequest(platform="xhs", crawlerType="search", input="log-link")
+        )
+        outside = tmp_path / "outside-log"
+        outside.mkdir()
+        shutil.rmtree(task.output_directory / "logs")
+        make_directory_link(task.output_directory / "logs", outside)
+
+        await service.start_task(task.id)
+        await wait_for(service, task.id, TaskStatus.RUNNING)
+        engine.finish(0)
+        completed = await wait_for(service, task.id, TaskStatus.COMPLETED)
+        escaped = (outside / "crawler.log").exists()
+        health = service.scheduler.health
+        await service.shutdown()
+
+        assert completed.status == TaskStatus.COMPLETED
+        assert not escaped
+        assert health["status"] == "running"
+        assert health["lastErrorCode"] == "LOG_WRITE_FAILED"
 
     asyncio.run(scenario())
 

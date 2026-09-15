@@ -1,12 +1,12 @@
 # MediaCrawler Desktop SDD
 
-更新：2026-09-14。本文维护当前设计与 V2 迁移边界；阶段状态和验证记录见 [HANDOFF](HANDOFF.md)，问题与执行计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
+更新：2026-09-15。本文维护当前设计与 V2 迁移边界；阶段状态和验证记录见 [HANDOFF](HANDOFF.md)，问题与执行计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
 
 ## CURRENT IMPLEMENTED BASELINE
 
 当前是本地优先的多平台采集与分析桌面应用，已具备 Task、Result Center、Account Center、Settings、API Connections、内部 Model Catalog/Router 和单次内存 Agent 工作区。Windows 安装版基础链路、七平台真实 Search 已验证，AI-1 至 AI-6 已完成；AI-7 为源码快照，真实模型/平台 Agent E2E 与 clean-install AI 验收仍未完成。
 
-V2-0 已完成契约冻结、数据所有权、路径安全、任务入口一致性和调度故障隔离。V2-1 / N03 已完成普通 API 接入简化：用户选择内置服务商并保存 Key，真实模型、Endpoint、协议和角色候选由内部目录/路由管理。当前采集仍持久化为 `CrawlerTask`，结果仍由 Result Center 索引；Research、版本化 Evidence、Engine Registry、多模态能力探测和持久 Report 尚未实现。
+V2-0 / V2-1 曾被标记完成，后续审查撤销了 R01、R02、R05 与 N03 的结论；V2-R1 已以回归和完整门禁重新验证。普通 API 接入仍是“选择内置服务商并保存 Key”，真实模型、Endpoint、协议和角色候选由内部目录/路由管理。当前采集仍持久化为 `CrawlerTask`，结果仍由 Result Center 索引；Research、版本化 Evidence、Engine Registry、多模态能力探测和持久 Report 尚未实现。
 
 ## 架构与边界
 
@@ -50,7 +50,7 @@ ToolRegistry -> TaskService / AnalysisService -> ResultService
 
 [model_settings.py](backend/model_settings.py) 管理非秘密 Profile/Connection、默认连接和凭据引用；[credential_store.py](backend/credential_store.py) 使用 stdlib ctypes 访问当前用户 Windows Credential Manager。API Key 仅在那里持久化，运行时短暂读取为 `SecretStr`，不进入 SQLite 或普通文件。Credential target 由服务端 Profile ID 派生，客户端不能指定或读取；内置服务保存凭据前必须匹配目录允许域，旧自定义 Profile 仅作为兼容连接保留。
 
-当前 `/#/settings?tab=ai` 普通界面只显示 API 服务、API Key 状态、连接状态和目录版本；不再编辑模型名、Endpoint、协议或超时。API Key 输入是 password，创建或保存后立即清空；响应仅回显 `credentialPresent`。连接测试只发送固定最小文本，不执行工具；失败只返回安全错误码。
+当前 `/#/settings?tab=ai` 普通界面只显示 API 服务、API Key 状态、连接状态和目录版本；不再编辑模型名、Endpoint、协议或超时。API Key 输入是 password，创建或保存后立即清空；响应仅回显 `credentialPresent`。连接测试以 `TOOL_AGENT` 路由选择候选并记住成功路由，但只发送固定最小文本、不是 N04 的工具能力证明；失败只返回安全错误码。
 
 ### 工具与运行
 
@@ -96,14 +96,20 @@ get_task_status, query_results, analyze_dataset, generate_report
 
 ## V2-0 基础规则
 
-SQLite schema v8 是任务状态和索引权威，保存非敏感任务、账号、设置、数据根与 Model Profile；迁移沿用 `PRAGMA user_version`。`task.json` 仅为脱敏诊断快照，原始采集文件仍是结果记录内容来源。
+SQLite schema v9 是任务状态和索引权威，保存非敏感任务、账号、设置、数据根与 Model Profile；`storage_roots.owner_id` 将可信根绑定到 marker 的稳定 root ID，旧行默认不拥有删除权。迁移沿用 `PRAGMA user_version`。`task.json` 仅为脱敏诊断快照，原始采集文件仍是结果记录内容来源。
 
-- **文件所有权（R01）**：用户选择数据/结果父目录，应用使用其 `MediaCrawlerDesktop` 子目录；`.mediacrawler-owner.json` 含 productId、formatVersion、rootId。删除同时要求路径可信与应用所有权。历史/未拥有目录不自动认领，清理时保留；执行前使用同一 service-level plan 计算任务、owned 路径和 preserved 路径。
-- **路径安全（R02）**：[path_safety.py](backend/path_safety.py) 统一 canonical containment 和 reparse/junction 检查，用于清理、导出和 indexed path 访问。导出在创建目录、临时写入和最终替换的关键步骤重新检查。未使用 Windows handle identity，检查与实际文件操作之间仍存在 TOCTOU 窗口。
+- **文件所有权（R01）**：用户选择数据/结果父目录，应用只认领自己刚创建并立即标记/登记的唯一子目录；已存在的同名目录、历史根和平台形状内容均不自动认领。`.mediacrawler-owner.json` 含 productId、formatVersion、rootId；删除同时要求 marker、root ID、登记和路径可信，并在递归删除前重新验证。
+- **路径安全（R02）**：[path_safety.py](backend/path_safety.py) 先保留原始 root 身份并检查 root/祖先/目标的 reparse/junction，再做 canonical containment；清理、任务快照、日志、导出、结果打开和 packaged writable root 都复用它。关键 mkdir、写入/replace 和删除边界重新检查。未使用 Windows handle identity，检查与实际文件操作之间仍存在 TOCTOU 窗口。
 - **任务入口（R03）**：HTTP、ToolRegistry 和未来 ResearchService 都是输入转换层；TaskService 统一默认数量、comments/subcomments、proxy、browser mode、平台校验和 account busy。明确值与 unset 分开；账号操作期间创建并启动/启动任务明确拒绝，HTTP 为 `ACCOUNT_BUSY`，工具为 `TOOL_BUSY`。
-- **调度可靠性（R05）**：快照、日志、事件和结果捕获异常只产生安全诊断，不终止整个 worker。SQLite 权威写失败进入 `degraded` 并停止启动新任务；health 暴露 `schedulerHealth`。worker 已退出时有确定诊断，不自动冒险恢复造成重复采集。
+- **调度可靠性（R05）**：快照、日志、事件和结果捕获异常只产生安全诊断，不终止整个 worker。所有决定调度的 SQLite 读/写失败都会进入 `degraded` 并停止启动新任务（包括已唤醒队列）；health 暴露 `schedulerHealth`。已有 crawler run 保持受控停止/回收，worker 已退出或 degraded 时不自动冒险恢复造成重复采集。
 
 任务日志/快照/导出位于有效数据根的 `tasks/<task-id>/`；SQLite 仍使用启动时数据库位置。结果根和历史索引归属见 [Result Center](docs/RESULT_CENTER.md)。当前范围索引不证明原文件不可变，R04 保持 OPEN，等待版本化 Evidence。
+
+### V2-R1 状态提交与补偿
+
+- **Settings**：SQLite 是持久设置权威，运行时服务是必须同步的应用状态。更新先保存可恢复快照，再保存并应用；任一步失败都恢复 SQLite、运行时和本次新建 owned roots。保存失败保留 `SETTINGS_SAVE_FAILED`；任一补偿不完整返回显式 `SETTINGS_APPLY_FAILED`，绝不返回成功。
+- **默认连接**：先以非默认状态创建 B，再保存 B 的 Credential Manager secret，最后切换 SQLite 默认连接。失败时恢复旧默认并删除 B；若凭据/metadata 清理失败，B 保留为不可用的禁用、可追踪记录并返回 `MODEL_PROFILE_SAVE_FAILED`。更新默认/启用状态同样在默认切换失败时恢复原 profile。
+- **N03 选择与路由**：AI Workspace 将它显示的可用 default 或 fallback `connectionId` 显式发送给 Agent；后端只在 ID 缺失时读取持久默认。连接测试成功的同 provider `TOOL_AGENT` 路由会持久为优先路由，Agent 使用同一解析器；状态仅为 `available` / `unknown` / `unavailable`，完整工具能力探测留给 N04。
 
 ## V2 TARGET
 
@@ -121,7 +127,7 @@ Research -> AI 规划 -> 平台/引擎采集 -> Evidence -> Analysis -> Report
 | Model connection | N03 已完成普通“服务商 + API Key”连接；model/endpoint/protocol 内部管理；N04 后才完善多模态/能力状态 |
 | 分析与前端 | 多平台多来源自适应加权、视频解析、可信报告、AI-only 创建和三导航均为后续目标 |
 
-证据和权重必须可审计；视频解析必须保留来源、时间戳和覆盖率。V2-0 关闭 R01/R02/R03/R05；N03 完成 API 接入简化但不关闭 R08/R16。其他问题按 [Review Debt 账本及 N00-N19 执行表](docs/DEEP_REVIEW_2026-09-13.md#v2-execution-table) 推进，不提前创建表、空类或占位 API。
+证据和权重必须可审计；视频解析必须保留来源、时间戳和覆盖率。V2-R1 已重新关闭 R01/R02/R05 并重新验证 N03；R03 保持 CLOSED，R08/R16 仍 OPEN。其他问题按 [Review Debt 账本及 N00-N19 执行表](docs/DEEP_REVIEW_2026-09-13.md#v2-execution-table) 推进，不提前创建表、空类或占位 API。
 
 ## 范围与维护
 

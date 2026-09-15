@@ -28,6 +28,7 @@ from .credential_store import CredentialStore, create_credential_store
 from .contract import CrawlerRequest
 from .engine import CrawlerGateway, MediaCrawlerCliEngine
 from .events import TaskEvent, TaskEventBroker, TaskEventType
+from .path_safety import ensure_directory
 from .platforms import get_platform_adapter, list_platforms
 from .runtime import ProcessManager, RuntimeResolver
 from .result import ResultError
@@ -273,7 +274,10 @@ class AccountResponse(BaseModel):
 
 def create_default_task_service() -> TaskService:
     product_root = Path(__file__).resolve().parents[1]
-    data_root = Path(os.environ.get("MEDIACRAWLER_DATA_ROOT", product_root / "data")).resolve()
+    configured_data_root = Path(
+        os.environ.get("MEDIACRAWLER_DATA_ROOT", product_root / "data")
+    )
+    data_root = ensure_directory(configured_data_root, configured_data_root, create=True)
     manager = ProcessManager()
     resolver = RuntimeResolver(product_root)
     gateway = CrawlerGateway(manager, resolver)

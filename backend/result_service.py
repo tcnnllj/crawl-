@@ -49,20 +49,20 @@ class ResultService:
     ):
         self.repository = repository
         self.task_repository = task_repository
-        self.engine_root = Path(engine_root).resolve()
-        self.data_root = Path(data_root).resolve()
-        self.result_root = Path(result_root or self.engine_root / "data").resolve()
+        self.engine_root = Path(os.path.abspath(engine_root))
+        self.data_root = Path(os.path.abspath(data_root))
+        self.result_root = Path(os.path.abspath(result_root or self.engine_root / "data"))
         self.data_roots = {self.data_root}
         self.result_roots = {self.result_root}
         self._captures: dict[str, dict[Path, _FileState] | Exception] = {}
         self._folder_opener = folder_opener or self._default_folder_opener
 
     def add_data_root(self, path: Path) -> None:
-        self.data_root = Path(path).resolve()
+        self.data_root = Path(os.path.abspath(path))
         self.data_roots.add(self.data_root)
 
     def add_result_root(self, path: Path) -> None:
-        self.result_roots.add(Path(path).resolve())
+        self.result_roots.add(Path(os.path.abspath(path)))
 
     def begin_capture(self, task: CrawlerTask) -> None:
         try:
@@ -124,10 +124,10 @@ class ResultService:
         if save_format not in self.SUPPORTED_FORMATS:
             return {}
         adapter = get_platform_adapter(task.platform)
-        result_root = self.result_root.resolve()
-        root = (result_root / adapter.result_directory(save_format)).resolve()
-        if not root.is_relative_to(result_root):
-            raise ResultDiscoveryError("result directory escapes the configured root")
+        result_root = assert_contained_without_reparse(self.result_root, self.result_root)
+        root = assert_contained_without_reparse(
+            result_root, result_root / adapter.result_directory(save_format)
+        )
         if not root.is_dir():
             return {}
         pattern = (
@@ -135,21 +135,19 @@ class ResultService:
             if save_format == "excel"
             else f"{task.crawler_type}_*.{save_format}"
         )
-        search_root = (root if save_format == "excel" else root / save_format).resolve()
-        if not search_root.is_relative_to(root):
-            raise ResultDiscoveryError("result format directory escapes the configured root")
+        search_root = assert_contained_without_reparse(
+            result_root, root if save_format == "excel" else root / save_format
+        )
         states: dict[Path, _FileState] = {}
         for path in search_root.glob(pattern) if search_root.is_dir() else ():
             if adapter.parse_result(path.stem, path.suffix.lower()) not in {
                 "contents", "comments", "creators", "workbook"
             }:
                 continue
-            resolved = path.resolve()
-            if not resolved.is_relative_to(search_root):
-                raise ResultDiscoveryError("result file escapes the configured root")
-            stat = resolved.stat()
-            count, errors = self._count(resolved)
-            states[resolved] = _FileState(stat.st_size, stat.st_mtime_ns, count, errors)
+            safe = ensure_file_target(search_root, path)
+            stat = safe.stat()
+            count, errors = self._count(safe)
+            states[safe] = _FileState(stat.st_size, stat.st_mtime_ns, count, errors)
         return states
 
     @staticmethod
@@ -252,6 +250,7 @@ class ResultService:
         file = self.repository.get_file(task_id, dataset_id)
         task = self.task_repository.get(task_id)
         temporary: Path | None = None
+        task_root: Path | None = None
         try:
             task_root = self._task_root(task)
             directory = ensure_directory(task_root, task.output_directory / "exports", create=True)
@@ -265,6 +264,7 @@ class ResultService:
                 fieldnames = list(dict.fromkeys(
                     key for record in self._task_records(file) for key in record
                 ))
+            ensure_file_target(task_root, temporary)
             count = self._write_export(
                 temporary, self._task_records(file), output_format, fieldnames
             )
@@ -281,8 +281,13 @@ class ResultService:
         except Exception as exc:
             raise ResultExportError(redact_text(str(exc))) from exc
         finally:
-            if temporary and temporary.is_file():
-                temporary.unlink()
+            if temporary and task_root:
+                try:
+                    safe_temporary = ensure_file_target(task_root, temporary)
+                    if safe_temporary.is_file():
+                        safe_temporary.unlink()
+                except (OSError, PathSafetyError):
+                    pass
 
     def _task_records(self, file: ResultFile) -> Iterator[dict[str, Any]]:
         path = self._indexed_path(file)
@@ -339,40 +344,37 @@ class ResultService:
 
     def _task_root(self, task: CrawlerTask) -> Path:
         for root in self.data_roots:
-            task_root = (root / "tasks").resolve()
             try:
-                directory = assert_contained_without_reparse(task_root, task.output_directory)
+                task_root = ensure_directory(root, root / "tasks")
+                directory = ensure_directory(task_root, task.output_directory)
             except PathSafetyError:
                 continue
-            if directory.name == task.id:
+            if directory == task_root / task.id:
                 return task_root
         raise ResultExportError("export directory is outside the product task directory")
 
     def _indexed_path(self, file: ResultFile) -> Path:
         try:
-            path = file.path.resolve()
             task = self.task_repository.get(file.task_id)
             adapter = get_platform_adapter(task.platform)
-            allowed = []
             for root in self.result_roots:
-                directory = (root / adapter.result_directory(file.format)).resolve()
-                if file.format != "excel":
-                    directory = (directory / file.format).resolve()
-                if directory.is_relative_to(root):
-                    allowed.append(directory)
-        except (OSError, ValueError) as exc:
-            raise ResultFileMissingError("Indexed result path is invalid.") from exc
-        if not path.is_file() or not any(path.is_relative_to(directory) for directory in allowed):
-            self.repository.mark_missing(file.task_id)
-            raise ResultFileMissingError("Indexed result file is outside a trusted result directory.")
-        for directory in allowed:
-            if path.is_relative_to(directory):
                 try:
-                    assert_contained_without_reparse(directory, path)
+                    directory = assert_contained_without_reparse(
+                        root, root / adapter.result_directory(file.format)
+                    )
+                    if file.format != "excel":
+                        directory = assert_contained_without_reparse(
+                            root, directory / file.format
+                        )
+                    path = ensure_file_target(directory, file.path)
                 except PathSafetyError:
-                    self.repository.mark_missing(file.task_id)
-                    raise ResultFileMissingError("Indexed result file is outside a trusted result directory.")
-        return path
+                    continue
+                if path.is_file():
+                    return path
+        except (OSError, TypeError, ValueError) as exc:
+            raise ResultFileMissingError("Indexed result path is invalid.") from exc
+        self.repository.mark_missing(file.task_id)
+        raise ResultFileMissingError("Indexed result file is outside a trusted result directory.")
 
     @staticmethod
     def _default_folder_opener(path: Path) -> None:

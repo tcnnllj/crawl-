@@ -356,6 +356,7 @@ describe("desktop app", () => {
   it("uses the default ready model, validates prompts, prevents duplicate runs, and renders model output as literal text", async () => {
     window.location.hash = "#/ai";
     const client = new MockTaskApiClient([], false);
+    const [defaultConnection] = await client.listAiConnections();
     const pending = deferred<AgentRunResponse>();
     const runAgent = vi.spyOn(client, "runAiAgent").mockReturnValueOnce(pending.promise);
     render(<App client={client} />);
@@ -368,7 +369,10 @@ describe("desktop app", () => {
 
     fireEvent.change(screen.getByLabelText("研究需求"), { target: { value: "分析公开讨论趋势" } });
     fireEvent.click(screen.getByRole("button", { name: "运行 AI" }));
-    await waitFor(() => expect(runAgent).toHaveBeenCalledWith({ prompt: "分析公开讨论趋势" }));
+    await waitFor(() => expect(runAgent).toHaveBeenCalledWith({
+      prompt: "分析公开讨论趋势",
+      connectionId: defaultConnection.connectionId,
+    }));
     const runButton = screen.getByRole("button", { name: /运行 AI/ });
     expect(runButton).toBeDisabled();
     fireEvent.click(runButton);
@@ -385,10 +389,36 @@ describe("desktop app", () => {
     expect(screen.queryByText(/chain of thought|推理过程/i)).not.toBeInTheDocument();
   });
 
-  it("shows the empty model state and sends an uncertain AI outcome to the task list", async () => {
+  it("sends the usable fallback connection displayed by the AI workspace", async () => {
+    window.location.hash = "#/ai";
+    const client = new MockTaskApiClient([], false);
+    const [brokenDefault] = await client.listAiConnections();
+    await client.deleteAiConnectionCredential(brokenDefault.connectionId);
+    const fallback = await client.createAiConnection({
+      providerPresetId: "qwen",
+      credential: "fallback-api-key",
+      isDefault: false,
+    });
+    const runAgent = vi.spyOn(client, "runAiAgent");
+    render(<App client={client} />);
+
+    const connectionAlert = (await screen.findByText("默认 API 连接")).closest(".ant-alert");
+    if (!(connectionAlert instanceof HTMLElement)) throw new Error("AI connection alert is missing");
+    expect(connectionAlert).toHaveTextContent(fallback.displayName);
+
+    fireEvent.change(screen.getByLabelText("研究需求"), { target: { value: "使用可用连接" } });
+    fireEvent.click(screen.getByRole("button", { name: "运行 AI" }));
+    await waitFor(() => expect(runAgent).toHaveBeenCalledWith({
+      prompt: "使用可用连接",
+      connectionId: fallback.connectionId,
+    }));
+  });
+
+  it("shows the no-usable-connection state and sends an uncertain AI outcome to the task list", async () => {
     window.location.hash = "#/ai";
     const noConnections = new MockTaskApiClient([], false);
-    vi.spyOn(noConnections, "listAiConnections").mockResolvedValue([]);
+    const [uncredentialed] = await noConnections.listAiConnections();
+    await noConnections.deleteAiConnectionCredential(uncredentialed.connectionId);
     const { unmount } = render(<App client={noConnections} />);
     expect(await screen.findByText("请先配置 API 连接")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "前往 API 设置" })).toBeInTheDocument();
@@ -456,7 +486,7 @@ describe("desktop app", () => {
   it("allows an enabled custom model without a stored API key", async () => {
     window.location.hash = "#/ai";
     const client = new MockTaskApiClient([], false);
-    await client.createAiModel({
+    const model = await client.createAiModel({
       name: "Custom 无密钥",
       provider: "custom",
       model: "local-model",
@@ -471,7 +501,10 @@ describe("desktop app", () => {
     expect(screen.getByText("Legacy / Compatibility Connection: Custom 无密钥")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("研究需求"), { target: { value: "请总结" } });
     fireEvent.click(screen.getByRole("button", { name: "运行 AI" }));
-    await waitFor(() => expect(runAgent).toHaveBeenCalledWith({ prompt: "请总结" }));
+    await waitFor(() => expect(runAgent).toHaveBeenCalledWith({
+      prompt: "请总结",
+      connectionId: model.id,
+    }));
   });
 
   it("starts and stops a task through the detail controls", async () => {

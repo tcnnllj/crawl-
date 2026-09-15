@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Callable, Protocol
 from uuid import uuid4
 
 from .contract import CrawlerRequest, redact_text
+from .path_safety import PathSafetyError, assert_contained_without_reparse, ensure_directory, ensure_file_target
 from .platforms import PlatformRuntimeParser, get_platform_adapter
 from .runtime import LogLine, ProcessResult
 from .result_service import ResultService
@@ -25,6 +27,7 @@ class CrawlerEngine(Protocol):
 TaskEventSink = Callable[[str, str, datetime, dict], None]
 TaskBusyCheck = Callable[[], bool]
 TaskDefaultsResolver = Callable[[CrawlerRequest], None]
+TaskLogPathResolver = Callable[[CrawlerTask], Path]
 
 
 class TaskBusyError(RuntimeError):
@@ -41,15 +44,18 @@ class TaskScheduler:
         repository: TaskRepository,
         engine: CrawlerEngine,
         snapshot: Callable[[CrawlerTask], None],
+        log_path: TaskLogPathResolver,
         event_sink: TaskEventSink | None = None,
         result_service: ResultService | None = None,
     ):
         self.repository = repository
         self.engine = engine
         self.snapshot = snapshot
+        self.log_path = log_path
         self._event = asyncio.Event()
         self._worker: asyncio.Task | None = None
         self._active_task_id: str | None = None
+        self._active_run_id: str | None = None
         self._runtime_configs: dict[str, CrawlerRequest] = {}
         self._shutting_down = False
         self._health = "stopped"
@@ -64,11 +70,19 @@ class TaskScheduler:
 
     @property
     def health(self) -> dict[str, str | None]:
-        state = "running" if self.is_running else self._health
+        state = self._health
+        error_code = self._last_error_code
+        error_message = self._last_error_message
+        if state != "degraded" and self.is_running:
+            state = "running"
+        elif state == "running" and self._worker and self._worker.done():
+            state = "degraded"
+            error_code = error_code or "SCHEDULER_WORKER_FAILED"
+            error_message = error_message or "Scheduler worker stopped unexpectedly."
         return {
             "status": state,
-            "lastErrorCode": self._last_error_code,
-            "lastErrorMessage": self._last_error_message,
+            "lastErrorCode": error_code,
+            "lastErrorMessage": error_message,
         }
 
     @property
@@ -100,14 +114,26 @@ class TaskScheduler:
     async def start(self) -> None:
         if self._worker and not self._worker.done():
             return
-        if self._worker and self._worker.done() and self._health == "running":
-            self._record_error("WORKER_STOPPED", "Scheduler worker stopped unexpectedly.", degraded=False)
+        if self._worker and self._worker.done():
+            if self._health == "running":
+                self._record_error(
+                    "SCHEDULER_WORKER_FAILED",
+                    "Scheduler worker stopped unexpectedly.",
+                    degraded=True,
+                )
+            return
         if self._health == "degraded":
             return
-        self._recover()
+        try:
+            queued = self._recover()
+        except SchedulerDegradedError:
+            return
+        except Exception as exc:
+            self._record_error("SQLITE_READ_FAILED", str(exc), degraded=True)
+            return
         self._health = "running"
         self._worker = asyncio.create_task(self._run())
-        if self.repository.oldest_queued():
+        if queued:
             self._event.set()
 
     def remember_config(self, task_id: str, config: CrawlerRequest) -> None:
@@ -131,38 +157,65 @@ class TaskScheduler:
             self._record_error("SNAPSHOT_WRITE_FAILED", redact_text(str(exc)), degraded=False)
         self.publish_status(task)
 
+    def _get(self, task_id: str) -> CrawlerTask:
+        try:
+            return self.repository.get(task_id)
+        except Exception as exc:
+            self._record_error("SQLITE_READ_FAILED", redact_text(str(exc)), degraded=True)
+            raise SchedulerDegradedError("authoritative task state could not be read") from exc
+
+    async def _stop_active_run(self) -> None:
+        if not self._active_run_id:
+            return
+        run_id = self._active_run_id
+        await self.engine.stop(run_id)
+        self._active_run_id = None
+
     def _record_error(self, code: str, message: str, degraded: bool) -> None:
         self._last_error_code = code
         self._last_error_message = redact_text(message)
         if degraded:
             self._health = "degraded"
 
-    def _recover(self) -> None:
+    def _recover(self) -> bool:
         for task in self.repository.get_active_tasks():
             task.transition_to(TaskStatus.FAILED)
             task.error_code = "APP_INTERRUPTED"
             task.error_message = "The application stopped while this task was running."
             self._save(task)
-        for task in self.repository.list_by_status(TaskStatus.QUEUED):
+        queued = self.repository.list_by_status(TaskStatus.QUEUED)
+        for task in queued:
             if task.configuration.get("requiresRuntimeSecret"):
                 task.transition_to(TaskStatus.FAILED)
                 task.error_code = "MISSING_RUNTIME_SECRET"
                 task.error_message = "This queued task requires credentials that were not persisted."
                 self._save(task)
+        return any(task.status == TaskStatus.QUEUED for task in queued)
 
     async def _run(self) -> None:
         while True:
             await self._event.wait()
             self._event.clear()
-            while not self._shutting_down and (task := self.repository.oldest_queued()):
+            while not self._shutting_down and self._health != "degraded":
+                try:
+                    task = self.repository.oldest_queued()
+                except Exception as exc:
+                    self._record_error("SQLITE_READ_FAILED", str(exc), degraded=True)
+                    return
+                if task is None:
+                    break
                 try:
                     await self._execute(task)
                 except Exception as exc:
                     if self._health != "degraded":
                         self._record_error("SCHEDULER_DEGRADED", str(exc), degraded=True)
                     return
+                if self._health == "degraded":
+                    return
             if self._shutting_down:
                 self._health = "stopped"
+                return
+            if self._health == "degraded":
                 return
 
     def _configuration(self, task: CrawlerTask) -> CrawlerRequest:
@@ -171,18 +224,18 @@ class TaskScheduler:
         return CrawlerRequest.model_validate(task.configuration)
 
     def _log_sink(self, task: CrawlerTask, parser: PlatformRuntimeParser):
-        log_path = task.output_directory / "logs" / "crawler.log"
-
         def write(line: LogLine) -> None:
             message = redact_text(line.text)
             try:
-                with log_path.open("a", encoding="utf-8") as file:
+                with self.log_path(task).open("a", encoding="utf-8") as file:
                     file.write(f"{line.timestamp.isoformat()} {line.source.upper()} {message}\n")
             except Exception as exc:
                 self._record_error("LOG_WRITE_FAILED", str(exc), degraded=False)
             try:
                 if event := parser.feed(message):
                     self._apply_runtime_event(task.id, event)
+            except SchedulerDegradedError:
+                pass
             except Exception as exc:
                 self._record_error("RUNTIME_EVENT_FAILED", str(exc), degraded=False)
             if self.event_sink:
@@ -199,7 +252,7 @@ class TaskScheduler:
         return write
 
     def _apply_runtime_event(self, task_id: str, event: str) -> None:
-        task = self.repository.get(task_id)
+        task = self._get(task_id)
         if event == "waiting_login" and task.status in {TaskStatus.STARTING, TaskStatus.RUNNING}:
             task.transition_to(TaskStatus.WAITING_LOGIN)
         elif event == "running" and task.status == TaskStatus.WAITING_LOGIN:
@@ -223,10 +276,14 @@ class TaskScheduler:
                 except Exception as exc:
                     self._record_error("RESULT_CAPTURE_FAILED", str(exc), degraded=False)
             run = await self.engine.start(self._configuration(task), self._log_sink(task, parser))
-            task = self.repository.get(task.id)
+            self._active_run_id = run.id
+            if self._health == "degraded":
+                raise SchedulerDegradedError("authoritative task state failed during crawler startup")
+            task = self._get(task.id)
             task.run_id, task.pid = run.id, run.pid
             if task.status == TaskStatus.STOPPING:
                 result = await self.engine.stop(run.id)
+                self._active_run_id = None
                 task.exit_code = result.exit_code
                 task.transition_to(TaskStatus.CANCELLED)
                 self._save(task)
@@ -235,7 +292,10 @@ class TaskScheduler:
                 task.transition_to(TaskStatus.RUNNING)
             self._save(task)
             result = await self.engine.wait(run.id)
-            task = self.repository.get(task.id)
+            self._active_run_id = None
+            if self._health == "degraded":
+                raise SchedulerDegradedError("authoritative task state failed while crawler was running")
+            task = self._get(task.id)
             task.exit_code = result.exit_code
             if task.status in {TaskStatus.STOPPING, TaskStatus.CANCELLED} or result.was_terminated:
                 if task.status == TaskStatus.STOPPING:
@@ -253,30 +313,53 @@ class TaskScheduler:
                     task.error_code = "PROCESS_CRASH"
                     task.error_message = f"Crawler exited with code {result.exit_code}."
             self._save(task)
+        except SchedulerDegradedError:
+            try:
+                await self._stop_active_run()
+            except Exception:
+                pass
+            raise
         except Exception as exc:
-            if isinstance(exc, SchedulerDegradedError):
-                raise
-            task = self.repository.get(task.id)
-            if task.status not in TERMINAL_STATUSES:
-                if task.status == TaskStatus.STOPPING:
-                    task.transition_to(TaskStatus.CANCELLED)
+            if self._active_run_id:
+                self._record_error("CRAWLER_WAIT_FAILED", str(exc), degraded=True)
+                try:
+                    await self._stop_active_run()
+                except Exception:
+                    pass
+                raise SchedulerDegradedError(
+                    "crawler process state could not be observed safely"
+                ) from exc
+            try:
+                task = self._get(task.id)
+                if task.status not in TERMINAL_STATUSES:
+                    if task.status == TaskStatus.STOPPING:
+                        task.transition_to(TaskStatus.CANCELLED)
+                        self._save(task)
+                        return
+                    error_code = "CRAWLER_START_FAILED" if task.status == TaskStatus.STARTING else "UNKNOWN"
+                    task.transition_to(TaskStatus.FAILED)
+                    task.error_code = error_code
+                    task.error_message = redact_text(str(exc)) or "Crawler could not start."
                     self._save(task)
-                    return
-                error_code = "CRAWLER_START_FAILED" if task.status == TaskStatus.STARTING else "UNKNOWN"
-                task.transition_to(TaskStatus.FAILED)
-                task.error_code = error_code
-                task.error_message = redact_text(str(exc)) or "Crawler could not start."
-                self._save(task)
+            except SchedulerDegradedError:
+                try:
+                    await self._stop_active_run()
+                except Exception:
+                    pass
+                raise
         finally:
             if capture_started and self.result_service:
                 try:
-                    finished = self.repository.get(task.id)
+                    finished = self._get(task.id)
                     if finished.status in TERMINAL_STATUSES:
                         self.result_service.finish_capture(finished)
+                except SchedulerDegradedError:
+                    pass
                 except Exception:
                     self._record_error("RESULT_CAPTURE_FAILED", "Result capture failed.", degraded=False)
             self._runtime_configs.pop(task.id, None)
-            self._active_task_id = None
+            if self._active_run_id is None:
+                self._active_task_id = None
 
     async def stop_task(self, task: CrawlerTask) -> CrawlerTask:
         if task.status in TERMINAL_STATUSES:
@@ -291,7 +374,9 @@ class TaskScheduler:
             self._save(task)
         if task.run_id:
             result = await self.engine.stop(task.run_id)
-            task = self.repository.get(task.id)
+            if self._active_run_id == task.run_id:
+                self._active_run_id = None
+            task = self._get(task.id)
             task.exit_code = result.exit_code
             if task.status == TaskStatus.STOPPING:
                 task.transition_to(TaskStatus.CANCELLED)
@@ -301,7 +386,12 @@ class TaskScheduler:
     async def shutdown(self) -> None:
         self._shutting_down = True
         if self._active_task_id:
-            await self.stop_task(self.repository.get(self._active_task_id))
+            try:
+                await self.stop_task(self._get(self._active_task_id))
+            except SchedulerDegradedError:
+                pass
+        if self._active_run_id:
+            await self._stop_active_run()
         self._event.set()
         if self._worker:
             await self._worker
@@ -318,9 +408,18 @@ class TaskService:
     ):
         self.repository = repository
         self.engine = engine
-        self.data_root = Path(data_root or Path(__file__).resolve().parents[1] / "data")
+        self.data_root = Path(
+            os.path.abspath(data_root or Path(__file__).resolve().parents[1] / "data")
+        )
         self.result_service = result_service
-        self.scheduler = TaskScheduler(repository, engine, self._write_snapshot, event_sink, result_service)
+        self.scheduler = TaskScheduler(
+            repository,
+            engine,
+            self._write_snapshot,
+            self._log_path,
+            event_sink,
+            result_service,
+        )
         self._started = False
         self._accepting = True
         self._busy_check: TaskBusyCheck = lambda: False
@@ -355,12 +454,35 @@ class TaskService:
             config["requiresRuntimeSecret"] = True
         return config
 
+    def _task_directory(self, task: CrawlerTask, create: bool = False) -> Path:
+        data_root = ensure_directory(self.data_root, self.data_root, create=create)
+        tasks_root = ensure_directory(data_root, data_root / "tasks", create=create)
+        expected = assert_contained_without_reparse(tasks_root, tasks_root / task.id)
+        candidate = assert_contained_without_reparse(tasks_root, task.output_directory)
+        if candidate != expected:
+            raise PathSafetyError("task directory does not match its task ID")
+        return ensure_directory(tasks_root, candidate, create=create)
+
     def _write_snapshot(self, task: CrawlerTask) -> None:
-        task.output_directory.mkdir(parents=True, exist_ok=True)
-        target = task.output_directory / "task.json"
+        task_directory = self._task_directory(task)
+        target = ensure_file_target(self.data_root, task_directory / "task.json")
         temporary = target.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(task.snapshot(), ensure_ascii=False, indent=2), encoding="utf-8")
+        ensure_file_target(self.data_root, temporary)
+        temporary.write_text(
+            json.dumps(task.snapshot(), ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        self._task_directory(task)
+        ensure_file_target(self.data_root, temporary)
+        ensure_file_target(self.data_root, target)
         temporary.replace(target)
+        ensure_file_target(self.data_root, target)
+
+    def _log_path(self, task: CrawlerTask) -> Path:
+        task_directory = self._task_directory(task)
+        ensure_directory(self.data_root, task_directory / "logs")
+        return ensure_file_target(
+            self.data_root, task_directory / "logs" / "crawler.log"
+        )
 
     async def create_task(self, request: CrawlerRequest, auto_start: bool = False) -> CrawlerTask:
         if not self._accepting:
@@ -373,8 +495,12 @@ class TaskService:
         await self._ensure_started()
         now = utc_now()
         task_id = f"task_{uuid4().hex}"
-        output_directory = self.data_root / "tasks" / task_id
-        (output_directory / "logs").mkdir(parents=True)
+        data_root = ensure_directory(self.data_root, self.data_root, create=True)
+        tasks_root = ensure_directory(data_root, data_root / "tasks", create=True)
+        output_directory = ensure_directory(
+            tasks_root, tasks_root / task_id, create=True
+        )
+        ensure_directory(data_root, output_directory / "logs", create=True)
         task = CrawlerTask(
             id=task_id,
             platform=request.platform,
@@ -431,7 +557,13 @@ class TaskService:
 
     async def get_logs(self, task_id: str, limit: int = 200) -> list[str]:
         task = await self.get_task(task_id)
-        path = task.output_directory / "logs" / "crawler.log"
+        try:
+            task_directory = self._task_directory(task)
+            path = ensure_file_target(
+                self.data_root, task_directory / "logs" / "crawler.log"
+            )
+        except PathSafetyError:
+            return []
         if not path.is_file():
             return []
         with path.open(encoding="utf-8", errors="replace") as file:

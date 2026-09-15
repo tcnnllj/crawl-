@@ -8,7 +8,9 @@ import pytest
 
 from backend.contract import CrawlerRequest, build_command
 from backend.engine import CrawlerAlreadyRunningError, CrawlerGateway, MediaCrawlerCliEngine
-from backend.runtime import ProcessManager, ProcessSpec, ProcessStartError, RuntimeResolutionError, RuntimeResolver
+from backend.path_safety import PathSafetyError
+from backend.runtime import ProcessManager, ProcessSpec, ProcessStartError, RuntimeResolutionError, RuntimeResolver, RuntimeSpec
+from tests.test_results import make_directory_link
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "fake_process.py"
@@ -160,6 +162,38 @@ def test_packaged_runtime_uses_sidecar_and_writable_roots(monkeypatch, tmp_path)
     assert (process_spec.cwd / "libs" / "stealth.min.js").read_text(
         encoding="utf-8"
     ) == "// stealth.min.js"
+
+
+def test_packaged_gateway_rejects_reparse_work_root_before_copying_assets(tmp_path):
+    engine_root = tmp_path / "engine"
+    source_root = engine_root / "libs"
+    source_root.mkdir(parents=True)
+    (source_root / "stealth.min.js").write_text("asset", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    work_root = tmp_path / "work-root"
+    make_directory_link(work_root, outside)
+
+    class Resolver:
+        def resolve(self):
+            return RuntimeSpec(
+                engine_root=engine_root,
+                launcher=str(tmp_path / "backend.exe"),
+                env={},
+                packaged=True,
+                data_root=tmp_path / "data",
+                result_root=tmp_path / "results",
+                work_root=work_root,
+                browser_data_root=work_root / "browser_data",
+                stealth_script=source_root / "stealth.min.js",
+            )
+
+    with pytest.raises(PathSafetyError):
+        CrawlerGateway(ProcessManager(), Resolver())._spec(
+            build_command(CrawlerRequest(platform="xhs", crawlerType="search", input="safe"))
+        )
+
+    assert not (outside / "libs").exists()
 
 
 def test_start_failure_is_stable(tmp_path):

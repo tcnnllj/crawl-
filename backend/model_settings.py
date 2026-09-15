@@ -219,6 +219,8 @@ class ModelSettingsService:
         self.catalog = ProviderCatalog()
         self.router = ModelRouter(self.catalog)
         self._lock = threading.Lock()
+        self._pending_default_profiles: set[str] = set()
+        self._validated_profiles: set[str] = set()
 
     def list_provider_presets(self) -> list[ProviderPresetResponse]:
         return [ProviderPresetResponse.from_preset(preset) for preset in self.catalog.list_presets()]
@@ -230,6 +232,8 @@ class ModelSettingsService:
         return self._connection_response(self.get_profile(profile_id))
 
     def create_connection(self, value: ConnectionCreateInput) -> ModelConnectionResponse:
+        if value.is_default and not value.enabled:
+            raise ModelSettingsError("MODEL_PROFILE_INVALID")
         try:
             preset = self.catalog.get(value.provider_preset_id)
         except KeyError:
@@ -238,6 +242,7 @@ class ModelSettingsService:
             (candidate for candidate in preset.candidate_models if "TEXT_RESEARCH" in candidate.roles),
             preset.candidate_models[0],
         )
+        previous_default = self.default_profile_id()
         created = self.create_profile(ModelProfileInput(
             name=preset.display_name,
             provider=preset.provider,
@@ -245,54 +250,103 @@ class ModelSettingsService:
             baseUrl=self.catalog.endpoint_for(preset, candidate.model),
             timeoutSeconds=float(preset.safe_defaults["timeoutSeconds"]),
             enabled=value.enabled,
-            isDefault=value.is_default,
+            isDefault=False,
         ))
         try:
             self.set_credential(created.id, value.credential)
-        except Exception:
+            if value.is_default:
+                self._set_default_profile_id(created.id)
+            return self.get_connection_response(created.id)
+        except Exception as exc:
+            compensation_failed = self._compensate_connection_creation(
+                created.id, previous_default, bool(value.is_default)
+            )
+            if compensation_failed:
+                raise ModelSettingsError("MODEL_PROFILE_SAVE_FAILED") from exc
+            raise
+
+    def _compensate_connection_creation(
+        self, profile_id: str, previous_default: str | None, promoted: bool
+    ) -> bool:
+        failed = False
+        if promoted:
             try:
-                self.delete_profile(created.id)
-            finally:
-                raise
-        return self.get_connection_response(created.id)
+                self._set_default_profile_id(previous_default)
+            except Exception:
+                failed = True
+        try:
+            self.delete_profile(profile_id)
+        except Exception:
+            failed = True
+            try:
+                with self._lock, self._connect() as connection:
+                    connection.execute(
+                        "UPDATE model_profiles SET enabled=0, updated_at=? WHERE id=?",
+                        (datetime.now(timezone.utc).isoformat(), profile_id),
+                    )
+            except sqlite3.Error:
+                pass
+        if promoted:
+            try:
+                self._set_default_profile_id(previous_default)
+            except Exception:
+                failed = True
+        return failed
 
     def update_connection(self, profile_id: str, value: ConnectionUpdateInput) -> ModelConnectionResponse:
-        profile = self.get_profile(profile_id)
+        current = self.get_profile(profile_id)
         current_default = self.default_profile_id()
         desired_default = current_default
-        enabled = profile.enabled if value.enabled is None else value.enabled
+        enabled = current.enabled if value.enabled is None else value.enabled
         if value.is_default is True:
             if not enabled:
                 raise ModelSettingsError("MODEL_PROFILE_INVALID")
             desired_default = profile_id
         elif current_default == profile_id and (value.is_default is False or not enabled):
             desired_default = None
-        if profile.enabled != enabled:
-            updated = ModelProfile(
-                id=profile.id,
-                name=profile.name,
-                provider=profile.provider,
-                model=profile.model,
-                base_url=profile.base_url,
-                timeout_seconds=profile.timeout_seconds,
+        profile = current
+        if current.enabled != enabled:
+            profile = ModelProfile(
+                id=current.id,
+                name=current.name,
+                provider=current.provider,
+                model=current.model,
+                base_url=current.base_url,
+                timeout_seconds=current.timeout_seconds,
                 enabled=enabled,
-                credential_ref=profile.credential_ref,
-                created_at=profile.created_at,
+                credential_ref=current.credential_ref,
+                created_at=current.created_at,
                 updated_at=datetime.now(timezone.utc),
             )
+        if desired_default != current_default and desired_default == profile_id:
+            self._assert_default_candidate(profile)
+        was_pending_default = profile_id in self._pending_default_profiles
+        try:
+            if profile is not current:
+                self._save_profile(profile)
+            if desired_default != current_default:
+                self._set_default_profile_id(desired_default)
+        except Exception as exc:
+            compensation_failed = False
+            if profile is not current:
+                try:
+                    self._save_profile(current)
+                except ModelSettingsError:
+                    compensation_failed = True
             try:
-                with self._lock, self._connect() as connection:
-                    connection.execute(
-                        "UPDATE model_profiles SET enabled=?, updated_at=? WHERE id=?",
-                        (int(updated.enabled), updated.updated_at.isoformat(), updated.id),
-                    )
-            except sqlite3.Error as exc:
+                if desired_default != current_default:
+                    self._set_default_profile_id(current_default)
+            except ModelSettingsError:
+                compensation_failed = True
+            if was_pending_default:
+                self._pending_default_profiles.add(profile_id)
+            else:
+                self._pending_default_profiles.discard(profile_id)
+            if compensation_failed:
                 raise ModelSettingsError("MODEL_PROFILE_SAVE_FAILED") from exc
-            profile = updated
-        if current_default == profile_id and desired_default is None:
-            self._set_default_profile_id(None)
-        elif desired_default != current_default:
-            self._set_default_profile_id(desired_default)
+            raise
+        if value.is_default is False or not enabled:
+            self._pending_default_profiles.discard(profile_id)
         return self._connection_response(profile)
 
     def _connect(self):
@@ -300,6 +354,25 @@ class ModelSettingsService:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
+
+    def _save_profile(self, profile: ModelProfile) -> None:
+        try:
+            with self._lock, self._connect() as connection:
+                cursor = connection.execute(
+                    """UPDATE model_profiles SET name=?, provider=?, model=?, base_url=?,
+                    timeout_seconds=?, enabled=?, credential_ref=?, updated_at=? WHERE id=?""",
+                    (
+                        profile.name, profile.provider.value, profile.model, profile.base_url,
+                        profile.timeout_seconds, int(profile.enabled), profile.credential_ref,
+                        profile.updated_at.isoformat(), profile.id,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    raise ModelSettingsError("MODEL_PROFILE_NOT_FOUND")
+        except ModelSettingsError:
+            raise
+        except sqlite3.Error as exc:
+            raise ModelSettingsError("MODEL_PROFILE_SAVE_FAILED") from exc
 
     def list_profiles(self) -> list[ModelProfileResponse]:
         default_profile_id = self.default_profile_id()
@@ -345,8 +418,12 @@ class ModelSettingsService:
                 )
         except sqlite3.Error as exc:
             raise ModelSettingsError("MODEL_PROFILE_SAVE_FAILED") from exc
-        if value.is_default:
+        if value.is_default and profile.provider is ModelProvider.CUSTOM:
             self._set_default_profile_id(profile.id)
+        elif value.is_default:
+            # Legacy profile creation stores the credential in a second request. Keep the
+            # working default until that credential write has actually succeeded.
+            self._pending_default_profiles.add(profile.id)
         return self._response(profile, self.default_profile_id())
 
     def update_profile(self, profile_id: str, value: ModelProfileInput) -> ModelProfileResponse:
@@ -367,27 +444,34 @@ class ModelSettingsService:
             desired_default = profile_id
         elif old_default == profile_id and (value.is_default is False or not value.enabled):
             desired_default = None
-        if old_default == profile_id and desired_default is None:
-            self._set_default_profile_id(None)
+        if desired_default != old_default and desired_default == profile_id:
+            self._assert_default_candidate(profile)
+        was_pending_default = profile_id in self._pending_default_profiles
         try:
-            with self._lock, self._connect() as connection:
-                cursor = connection.execute(
-                    """UPDATE model_profiles SET name=?, provider=?, model=?, base_url=?,
-                    timeout_seconds=?, enabled=?, credential_ref=?, updated_at=? WHERE id=?""",
-                    (
-                        profile.name, profile.provider.value, profile.model, profile.base_url,
-                        profile.timeout_seconds, int(profile.enabled), profile.credential_ref,
-                        profile.updated_at.isoformat(), profile.id,
-                    ),
-                )
-                if cursor.rowcount != 1:
-                    raise ModelSettingsError("MODEL_PROFILE_NOT_FOUND")
-        except ModelSettingsError:
+            self._save_profile(profile)
+            if desired_default != old_default:
+                self._set_default_profile_id(desired_default)
+        except Exception as exc:
+            compensation_failed = False
+            try:
+                self._save_profile(current)
+            except ModelSettingsError:
+                compensation_failed = True
+            try:
+                if desired_default != old_default:
+                    self._set_default_profile_id(old_default)
+            except ModelSettingsError:
+                compensation_failed = True
+            if was_pending_default:
+                self._pending_default_profiles.add(profile_id)
+            else:
+                self._pending_default_profiles.discard(profile_id)
+            if compensation_failed:
+                raise ModelSettingsError("MODEL_PROFILE_SAVE_FAILED") from exc
             raise
-        except sqlite3.Error as exc:
-            raise ModelSettingsError("MODEL_PROFILE_SAVE_FAILED") from exc
-        if desired_default != old_default and desired_default is not None:
-            self._set_default_profile_id(desired_default)
+        if value.is_default is not None or not value.enabled:
+            self._pending_default_profiles.discard(profile_id)
+        self._validated_profiles.discard(profile_id)
         return self._response(profile, self.default_profile_id())
 
     def delete_profile(self, profile_id: str) -> None:
@@ -409,6 +493,8 @@ class ModelSettingsService:
         except sqlite3.Error as exc:
             # The profile remains traceable (without a credential) and deletion can be retried.
             raise ModelSettingsError("MODEL_PROFILE_DELETE_FAILED") from exc
+        self._pending_default_profiles.discard(profile_id)
+        self._validated_profiles.discard(profile_id)
 
     def set_credential(self, profile_id: str, value: str) -> bool:
         profile = self.get_profile(profile_id)
@@ -436,16 +522,23 @@ class ModelSettingsService:
             raise self._credential_error(exc) from None
         finally:
             del secret
+        self._validated_profiles.discard(profile_id)
+        if profile_id in self._pending_default_profiles:
+            self._set_default_profile_id(profile_id)
+            self._pending_default_profiles.discard(profile_id)
         return True
 
     def delete_credential(self, profile_id: str) -> bool:
         profile = self.get_profile(profile_id)
         try:
-            return self.credential_store.delete_secret(profile.credential_ref)
+            deleted = self.credential_store.delete_secret(profile.credential_ref)
         except CredentialStoreError as exc:
             if exc.code == "CREDENTIAL_NOT_FOUND":
-                return False
-            raise self._credential_error(exc) from None
+                deleted = False
+            else:
+                raise self._credential_error(exc) from None
+        self._validated_profiles.discard(profile_id)
+        return deleted
 
     def resolve_model_config(self, profile_id: str) -> ModelConfig:
         profile = self.get_profile(profile_id)
@@ -509,7 +602,7 @@ class ModelSettingsService:
         started = perf_counter()
         last_error_code = "MODEL_SERVICE_ERROR"
         try:
-            resolved_candidates = self.router.resolve_candidates(profile, "TEXT_RESEARCH")
+            resolved_candidates = self.router.resolve_candidates(profile, "TOOL_AGENT")
         except ModelRouterError as exc:
             raise ModelSettingsError(exc.code) from None
         try:
@@ -524,6 +617,8 @@ class ModelSettingsService:
                 try:
                     model = self.make_model_adapter(config)
                     await model.complete(ModelRequest(messages=[ModelMessage(role="user", content="Reply with OK.")]))
+                    self._remember_route(profile, resolved)
+                    self._validated_profiles.add(profile.id)
                     return ModelConnectionResult(
                         provider=config.provider,
                         model=config.model,
@@ -540,6 +635,7 @@ class ModelSettingsService:
             last_error_code = "MODEL_SERVICE_ERROR"
         finally:
             del secret
+        self._validated_profiles.discard(profile.id)
         first = resolved_candidates[0]
         return ModelConnectionResult(
             provider=first.provider,
@@ -548,6 +644,27 @@ class ModelSettingsService:
             latencyMs=int((perf_counter() - started) * 1000),
             errorCode=last_error_code,
         )
+
+    def _remember_route(self, profile: ModelProfile, resolved: ResolvedModel) -> None:
+        if profile.model == resolved.model and profile.base_url == resolved.endpoint:
+            return
+        try:
+            with self._lock, self._connect() as connection:
+                cursor = connection.execute(
+                    "UPDATE model_profiles SET model=?, base_url=?, updated_at=? WHERE id=?",
+                    (
+                        resolved.model,
+                        resolved.endpoint,
+                        datetime.now(timezone.utc).isoformat(),
+                        profile.id,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    raise ModelSettingsError("MODEL_PROFILE_NOT_FOUND")
+        except ModelSettingsError:
+            raise
+        except sqlite3.Error as exc:
+            raise ModelSettingsError("MODEL_PROFILE_SAVE_FAILED") from exc
 
     def default_profile_id(self) -> str | None:
         if self.settings_service is not None:
@@ -565,9 +682,12 @@ class ModelSettingsService:
         return str(row["default_model_profile_id"]) if row and row["default_model_profile_id"] else None
 
     def _set_default_profile_id(self, profile_id: str | None) -> None:
+        if profile_id is not None:
+            self._assert_default_candidate(self.get_profile(profile_id))
         if self.settings_service is not None:
             try:
                 self.settings_service.set_default_model_profile_id(profile_id)
+                self._pending_default_profiles.clear()
                 return
             except Exception:
                 raise ModelSettingsError("MODEL_PROFILE_SAVE_FAILED") from None
@@ -588,8 +708,21 @@ class ModelSettingsService:
                         datetime.now(timezone.utc).isoformat(),
                     ),
                 )
+            self._pending_default_profiles.clear()
         except sqlite3.Error as exc:
             raise ModelSettingsError("MODEL_PROFILE_SAVE_FAILED") from exc
+
+    def _assert_default_candidate(self, profile: ModelProfile) -> None:
+        if not profile.enabled:
+            raise ModelSettingsError("MODEL_PROFILE_INVALID")
+        if profile.provider is ModelProvider.CUSTOM:
+            return
+        try:
+            credential_present = self.credential_store.has_secret(profile.credential_ref)
+        except CredentialStoreError as exc:
+            raise self._credential_error(exc) from None
+        if not credential_present:
+            raise ModelSettingsError("CREDENTIAL_NOT_FOUND")
 
     def _new_profile(
         self,
@@ -675,6 +808,13 @@ class ModelSettingsService:
             raise self._credential_error(exc) from None
         preset = self.catalog.match_profile(profile.provider, profile.base_url)
         if preset is None:
+            capability_status = (
+                "unavailable"
+                if not profile.enabled or profile.provider is not ModelProvider.CUSTOM
+                else "available"
+                if profile.id in self._validated_profiles
+                else "unknown"
+            )
             return ModelConnectionResponse(
                 connectionId=profile.id,
                 providerPresetId="legacy-custom" if profile.provider is ModelProvider.CUSTOM else "legacy-unsupported",
@@ -683,11 +823,11 @@ class ModelSettingsService:
                 isDefault=profile.id == default_profile_id,
                 credentialPresent=present,
                 connectionStatus="legacy",
-                textCapabilityStatus="unknown" if profile.provider is ModelProvider.CUSTOM else "unavailable",
+                textCapabilityStatus=capability_status,
                 legacy=True,
             )
         try:
-            resolved = self.router.resolve(profile, "TEXT_RESEARCH")
+            resolved = self.router.resolve(profile, "TOOL_AGENT")
             actual_model = resolved.model
             catalog_version = resolved.catalog_version
         except ModelRouterError:
@@ -701,7 +841,13 @@ class ModelSettingsService:
             isDefault=profile.id == default_profile_id,
             credentialPresent=present,
             connectionStatus=("disabled" if not profile.enabled else "configured" if present else "missing_credential"),
-            textCapabilityStatus=("unavailable" if not profile.enabled else "unknown" if not present else "available"),
+            textCapabilityStatus=(
+                "unavailable"
+                if not profile.enabled
+                else "available"
+                if present and profile.id in self._validated_profiles
+                else "unknown"
+            ),
             catalogVersion=catalog_version,
             actualModel=actual_model,
             legacy=False,

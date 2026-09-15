@@ -15,7 +15,7 @@ Result Center was introduced in SQLite schema v2; the current product schema is 
 - `task_results`: one summary per task, including task/result status and discovery error;
 - `result_files`: indexed file, dataset type, format, metadata, record range, and parse-error count.
 
-Exports are new sanitized files under `<effective-data-root>/tasks/<task-id>/exports/`; export does not modify raw crawler files. Creation validates the task directory, `exports`, temporary file and final target at directory creation/write/replace boundaries, including Windows reparse/junction checks. Root ownership and the remaining TOCTOU window are documented in [SDD](../SDD.md).
+Exports are new sanitized files under `<effective-data-root>/tasks/<task-id>/exports/`; export does not modify raw crawler files. Creation validates the raw task root, `exports`, temporary file and final target at directory creation/write/replace boundaries, including Windows reparse/junction checks. The same boundary protects task snapshots/logs, result-folder opening and controlled deletion. Root ownership and the remaining non-handle-based TOCTOU window are documented in [SDD](../SDD.md).
 
 ## Formats
 
@@ -36,9 +36,9 @@ For the in-memory Agent loop, the allowlisted `get_task_status` tool can wait fo
 
 ## Security and limits
 
-Dataset IDs are repository lookups, never paths. Folder opening accepts only indexed directories below trusted result roots; exports accept only a repository-known task directory below a registered data root's `tasks` directory. Controlled paths share canonical containment and reparse checks. Preview and export recursively redact exact credential fields, separated sign/signature suffixes, URL tokens and proxy credentials without treating ordinary words such as `design` or `assignment` as secrets.
+Dataset IDs are repository lookups, never paths. Folder opening accepts only indexed directories below trusted result roots; exports accept only a repository-known task directory below a registered data root's `tasks` directory. Controlled paths first reject raw-root/ancestor/target reparse points, then verify canonical containment and revalidate mutation boundaries. Preview and export recursively redact exact credential fields, separated sign/signature suffixes, URL tokens and proxy credentials without treating ordinary words such as `design` or `assignment` as secrets.
 
-Data clearing requires application ownership, not just path trust. User-selected storage parents get a `MediaCrawlerDesktop` child root with `.mediacrawler-owner.json`; legacy or unowned platform-like directories are preserved and counted in the clear plan instead of recursively deleted.
+Data clearing requires application ownership, not just path trust. User-selected storage parents get a freshly created, registered `MediaCrawlerDesktop` child root with `.mediacrawler-owner.json` and matching root ID; existing same-name, legacy or unowned platform-like directories are preserved and counted in the clear plan instead of recursively deleted. Marker and registration are revalidated immediately before recursive deletion.
 
 The scheduler prevents concurrent crawler tasks, but before/after ranges cannot distinguish unrelated external writes or prove historical file content is unchanged (R04 remains OPEN for versioned Evidence). There is no file watcher or historical import; JSON preview remains document-sized.
 

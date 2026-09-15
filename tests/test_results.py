@@ -266,6 +266,80 @@ def test_export_rejects_task_directory_junction_escape(tmp_path):
     assert list(outside.iterdir()) == []
 
 
+@pytest.mark.parametrize("link_at_root", [True, False], ids=["root", "ancestor"])
+def test_export_rejects_configured_data_root_reparse(tmp_path, link_at_root):
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    engine_root = tmp_path / "engine"
+    engine_root.mkdir()
+    actual_parent = tmp_path / "actual-parent"
+    actual_root = actual_parent / "data"
+    actual_root.mkdir(parents=True)
+    if link_at_root:
+        configured_root = tmp_path / "configured-data"
+        make_directory_link(configured_root, actual_root)
+    else:
+        configured_parent = tmp_path / "configured-parent"
+        make_directory_link(configured_parent, actual_parent)
+        configured_root = configured_parent / "data"
+    service = ResultService(
+        SQLiteResultRepository(repository.path), repository, engine_root, configured_root
+    )
+    task = make_task(repository, actual_parent)
+    path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-14.jsonl"
+    service.begin_capture(task)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"note_id": "safe"}) + "\n", encoding="utf-8")
+    result = service.finish_capture(task)
+
+    failure = None
+    try:
+        service.export(task.id, result.files[0].id, "jsonl")
+    except ResultExportError as exc:
+        failure = exc
+
+    outside_exports = actual_root / "tasks" / task.id / "exports"
+    assert failure is not None and not outside_exports.exists()
+
+
+def test_export_revalidates_directory_immediately_before_write(tmp_path, monkeypatch):
+    service, repository, engine_root = make_result_service(tmp_path)
+    task = make_task(repository, tmp_path)
+    path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-14.jsonl"
+    service.begin_capture(task)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"note_id": "safe", "title": "Safe"}) + "\n", encoding="utf-8")
+    result = service.finish_capture(task)
+    exports = task.output_directory / "exports"
+    outside = tmp_path / "outside-replacement"
+    outside.mkdir()
+    original_records = service._task_records
+    original_write = ResultService._write_export
+    replaced = False
+    outside_writes = []
+
+    def replace_before_write(file):
+        nonlocal replaced
+        if not replaced:
+            replaced = True
+            shutil.rmtree(exports)
+            make_directory_link(exports, outside)
+        yield from original_records(file)
+
+    def observe_write(target, values, output_format, fieldnames=None):
+        count = original_write(target, values, output_format, fieldnames)
+        outside_writes.extend(outside.iterdir())
+        return count
+
+    monkeypatch.setattr(service, "_task_records", replace_before_write)
+    monkeypatch.setattr(ResultService, "_write_export", staticmethod(observe_write))
+
+    with pytest.raises(ResultExportError):
+        service.export(task.id, result.files[0].id, "csv")
+
+    assert outside_writes == []
+    assert list(outside.iterdir()) == []
+
+
 @pytest.mark.parametrize("save", ["json", "csv"])
 def test_json_and_csv_adapters_attribute_only_new_records(tmp_path, save):
     service, repository, engine_root = make_result_service(tmp_path)
@@ -377,7 +451,7 @@ def test_excel_metadata_missing_file_and_schema_migration(tmp_path):
     migrated = SQLiteTaskRepository(repository.path)
     assert migrated.get(task.id).id == task.id
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
 
 
 def test_partial_malformed_and_discovery_failure_do_not_change_task_status(tmp_path):

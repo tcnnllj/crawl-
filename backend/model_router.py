@@ -48,7 +48,14 @@ class ModelRouter:
                     selectionReason="Legacy custom compatibility connection.",
                 )]
             raise ModelRouterError("AI_CONNECTION_UNSUPPORTED")
-        return [self._resolved(profile.id, preset, candidate.model, role) for candidate in preset.candidate_models if role in candidate.roles]
+        candidates = [
+            candidate for candidate in preset.candidate_models if role in candidate.roles
+        ]
+        candidates.sort(key=lambda candidate: candidate.model != profile.model)
+        return [
+            self._resolved(profile.id, preset, candidate.model, role)
+            for candidate in candidates
+        ]
 
     def _resolved(
         self, connection_id: str, preset: ProviderPreset, model: str, role: ModelRole
@@ -64,5 +71,5 @@ class ModelRouter:
             protocol=preset.protocol,
             role=role,
             catalogVersion=preset.catalog_version,
-            selectionReason="First verified candidate for role.",
+            selectionReason="Catalog candidate selected for role.",
         )

@@ -43,11 +43,11 @@
 
 | 编号 | 优先级 | 问题 | 证据类型 |
 | --- | --- | --- | --- |
-| R01 | P1 | 清理数据会删除自选根目录中应用未创建的同名平台目录 | CLOSED — V2-0 |
-| R02 | P1 | exports junction 可使导出写到可信根外 | CLOSED — V2-0 |
+| R01 | P1 | 清理数据会删除自选根目录中应用未创建的同名平台目录 | CLOSED — V2-R1 revalidated（V2-0 结论曾撤销） |
+| R02 | P1 | exports junction 可使导出写到可信根外 | CLOSED — V2-R1 revalidated（V2-0 结论曾撤销） |
 | R03 | P1 | AI 创建任务未应用全局代理等设置，账号 busy 规则也不一致 | CLOSED — V2-0 |
 | R04 | P1 | 原路径文件替换后，历史任务仍读取新内容并显示可用 | 已复现 |
-| R05 | P1 | 快照写失败可终止唯一调度 worker，后续任务持续排队 | CLOSED — V2-0 |
+| R05 | P1 | 快照写失败可终止唯一调度 worker，后续任务持续排队 | CLOSED — V2-R1 revalidated（V2-0 结论曾撤销） |
 | R06 | P1 | 已校验的来源与报告未作为权威产物交付到最终界面 | 静态确认，部分契约已复现 |
 | R07 | P2 | 预览、导出和结果捕获同步阻塞控制面，分页扫描完整数据 | 已测量 |
 | R08 | P2 | 模型因长度限制中断，Agent 仍返回 completed | 已复现 |
@@ -64,11 +64,11 @@
 
 | 编号 | 状态 | planned close stage | verification |
 | --- | --- | --- | --- |
-| R01 | CLOSED — V2-0 | N01 | `tests/test_settings.py` 覆盖 zero-task unowned preserve、owned root deletion、mixed owned/unowned、historical root preserve、malformed/replaced marker safe fail、partial deletion failure |
-| R02 | CLOSED — V2-0 | N01 | `tests/test_results.py` 覆盖 normal export、exports junction escape、task ancestor junction escape、indexed folder containment；`tests/test_settings.py` 覆盖 deletion reparse behavior |
+| R01 | CLOSED — V2-R1 revalidated | N01 | V2-0 初判 CLOSED 后重开；`tests/test_settings.py` 覆盖 pre-existing collision 不认领、owner/root-ID、marker replacement、parent/root substitution 与 clear preservation |
+| R02 | CLOSED — V2-R1 revalidated | N01 | V2-0 初判 CLOSED 后重开；`tests/test_results.py`、`tests/test_tasks.py`、`tests/test_runtime.py` 覆盖 root/task/log/export/account/package reparse 边界 |
 | R03 | CLOSED — V2-0 | N02 | `tests/test_tool_registry.py` 比较 HTTP / ToolRegistry / direct TaskService effective config，并覆盖 account busy 一致拒绝 |
 | R04 | OPEN | N09 Versioned Evidence | Not fixed in V2-0; historical content replacement remains future Evidence work |
-| R05 | CLOSED — V2-0 | N02 | `tests/test_tasks.py` 覆盖 snapshot fault, log fault, SQLite degraded, worker deterministic restart behavior |
+| R05 | CLOSED — V2-R1 revalidated | N02 | V2-0 初判 CLOSED 后重开；`tests/test_tasks.py` 覆盖 queue/read/write、post-launch、wait、snapshot/log/result capture fault、health 与无重复启动 |
 | R06 | OPEN | N15 Sourced Report Delivery | Not fixed in V2-0 |
 | R07 | OPEN | N18 Performance Baseline | Not fixed in V2-0 |
 | R08 | OPEN | N04 Model finish reason/resource budget | Not fixed in V2-0 |
@@ -80,6 +80,12 @@
 | R14 | OPEN | N16 AI-only create/idempotency | Not fixed in V2-0 |
 | R15 | OPEN | N16 UI recovery | Not fixed in V2-0 |
 | R16 | OPEN | N04 streaming redaction boundary | Not fixed in V2-0 |
+
+**V2-R1 回归修复与重新验收（2026-09-15）**
+
+R01、R02、R05 的历史顺序均为：原始问题 → V2-0 初次标记 CLOSED → 后续审查重新打开 → 在旧实现上先复现并加入回归 → 修复 → 完整门禁重新验证。R01 改为只信任应用刚创建、marker/rootId 与 SQLite 登记一致的根；R02 将 raw root/reparse 检查扩展到任务快照、日志、导出、删除、账号 profile 与 packaged writable root；R05 让所有调度权威 SQLite 读写故障进入可见 `degraded`，保留已启动 run 的安全所有权并阻止自动重复启动。
+
+N03 的历史顺序为：初始 PASS → 后续审查撤销 → 先复现 UI fallback 未传 ID 和 connection-test/Agent 选不同候选 → 修复 → 重新验证。工作区现在把显示的 usable default/fallback `connectionId` 显式发送；连接测试和 Agent 共享 `TOOL_AGENT` Router，成功 fallback 被记为优先路由。Settings 的 save/apply 失败会恢复 SQLite/运行时/新 root，默认连接创建和更新在失败时保持旧默认并补偿新 profile；补偿不完整返回明确错误，绝不报告成功。
 
 **R01 · 清理目录需要验证“应用所有权”**
 
@@ -593,21 +599,21 @@ Crawl4AI 官方文档说明了页面抓取、结构化内容抽取和浏览器/�
 - GET /api/reports/{id} 及其 evidence 查询：结构化产物、固定版本和受控片段。
 - POST /api/reports/{id}/export：生成受控导出并返回 exportId；打开操作由该 ID 定位。
 
-首次实现研究/证据表时从当前 schema v8 向前迁移。升级前备份；旧任务保留并标记 legacy，不制造不存在的研究关系。旧启动偏好和 /new 路由迁移到研究首页。新版本数据库不能直接交给旧程序写入；回退使用升级前的备份，并说明新版本运行期间产生的资料如何保留。
+首次实现研究/证据表时从当前 schema v9 向前迁移。升级前备份；旧任务保留并标记 legacy，不制造不存在的研究关系。旧启动偏好和 /new 路由迁移到研究首页。新版本数据库不能直接交给旧程序写入；回退使用升级前的备份，并说明新版本运行期间产生的资料如何保留。
 
 SDD 中“无持久研究/报告、多模态未接入、只允许 AI-7 验收”等属于当前实现基线；用户本次需求已经明确下一阶段目标。进入实现时随相应任务更新 SDD/HANDOFF 的设计与阶段，不把方案提前写成已完成能力。
 
 **十、具体执行表**
 
-状态更新至 2026-09-14：N00-N03 已在源码中完成；N04 及之后仍待执行。估算单位为人日，按熟悉项目的开发者计，包含该项局部测试和文档；不包括真实平台等待、外部账号采购、额外新增平台以及候选引擎选型失败后的完整重做。涉及新功能的全量与真实验收在 N18/N19 单列。模块名称为拟实施位置；待执行行中的“拟新增”不表示文件已经创建。
+状态更新至 2026-09-15：N00-N03 已在源码中完成；N01/N02/N03 的相关结论已在 V2-R1 重新验收，N04 及之后仍待执行。估算单位为人日，按熟悉项目的开发者计，包含该项局部测试和文档；不包括真实平台等待、外部账号采购、额外新增平台以及候选引擎选型失败后的完整重做。涉及新功能的全量与真实验收在 N18/N19 单列。模块名称为拟实施位置；待执行行中的“拟新增”不表示文件已经创建。
 
 | 编号 | 执行任务与交付物 | 主要改动位置 | 前置依赖 | 人日 | 验收标准 |
 | --- | --- | --- | --- | --- | --- |
 <a id="v2-execution-table"></a>
 | N00 | DONE：冻结 V2 契约、能力矩阵和迁移范围；明确 API 连接、研究、证据、引擎身份 | SDD/HANDOFF、公共契约 | 无 | 1–2 | 五项需求均有接口、界面与验收映射；旧状态与新目标分开 |
-| N01 | DONE：修复应用所有权清理与导出越界；添加删除预览 | settings.py、result_service.py、安全测试 | N00 | 3–5 | 无任务时用户原文件保留；junction 越界失败；目录归属可证明，覆盖 R01/R02 |
-| N02 | DONE：统一任务默认设置/代理/账号互斥、提交幂等和 worker 恢复 | task_service.py、settings.py、account.py、api.py | N00、N01 | 3–4 | AI 和服务入口配置一致；故障不拖死队列；恢复不重复采集，覆盖 R03/R05 |
-| N03 | DONE：内置 API 服务目录与自动模型角色路由，沿用凭据存储并交付最小连接卡 | model_settings.py、model_adapter.py、model_catalog.py、model_router.py、Settings/TaskApiClient | N00 | 2–3 | 选服务+Key能运行文本研究；无模型名/Endpoint 必填；Key仅到绑定服务 |
+| N01 | DONE — V2-R1 revalidated：修复应用所有权清理与导出越界；添加删除预览 | settings.py、result_service.py、安全测试 | N00 | 3–5 | 无任务时用户原文件保留；junction 越界失败；目录归属可证明，覆盖 R01/R02 |
+| N02 | DONE — V2-R1 revalidated：统一任务默认设置/代理/账号互斥、提交幂等和 worker 恢复 | task_service.py、settings.py、account.py、api.py | N00、N01 | 3–4 | AI 和服务入口配置一致；故障不拖死队列；恢复不重复采集，覆盖 R03/R05 |
+| N03 | DONE — V2-R1 revalidated：内置 API 服务目录与自动模型角色路由，沿用凭据存储并交付最小连接卡 | model_settings.py、model_adapter.py、model_catalog.py、model_router.py、Settings/TaskApiClient | N00 | 2–3 | 选服务+Key能运行文本研究；无模型名/Endpoint 必填；Key仅到绑定服务 |
 | N04 | 多模态请求/响应、媒体上传和能力探测契约；修结束原因/资源预算 | model_adapter.py、能力测试 | N03 | 2–3 | 文本、工具、结构化输出及媒体能力分别验证；截断不算完成，覆盖 R08/R16相关边界 |
 | N05 | 持久化 ResearchRun/批次，异步研究 API、预算、取消与恢复 | 拟新增 research_service/repository；api.py、AgentRuntime | N02、N03 | 3–5 | 即时返回researchId；重启恢复；只管理本研究子任务；不整轮重放 |
 | N06 | 引擎注册、能力矩阵、MediaCrawlerAdapter、独立输出和账号引用 | engine.py、runtime.py、platforms.py、account.py；拟新增 engine_registry/adapters | N02 | 3–4 | 旧引擎不回退；dev/release输出一致；选择和版本有快照，覆盖 R13 |

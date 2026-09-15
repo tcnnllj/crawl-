@@ -19,30 +19,37 @@ def is_reparse_point(path: Path) -> bool:
     return bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def assert_contained_without_reparse(root: Path, path: Path) -> Path:
-    root = root.resolve()
-    candidate = Path(path)
-    if not candidate.is_absolute():
-        candidate = Path(os.path.abspath(candidate))
+def _absolute(path: Path) -> Path:
     try:
-        candidate.relative_to(root)
+        return Path(os.path.abspath(path))
+    except (OSError, TypeError, ValueError) as exc:
+        raise PathSafetyError("path cannot be normalized") from exc
+
+
+def _assert_no_reparse(path: Path) -> None:
+    current = Path(path.anchor)
+    for part in path.parts[1:]:
+        current /= part
+        if is_reparse_point(current):
+            raise PathSafetyError("path contains a reparse point")
+
+
+def assert_contained_without_reparse(root: Path, path: Path) -> Path:
+    raw_root = _absolute(root)
+    candidate = _absolute(path)
+    _assert_no_reparse(raw_root)
+    try:
+        candidate.relative_to(raw_root)
     except ValueError as exc:
         raise PathSafetyError("path is outside the expected root") from exc
-
-    current = root
-    if is_reparse_point(current):
-        raise PathSafetyError("root is a reparse point")
-    for part in candidate.relative_to(root).parts:
-        current = current / part
-        if current.exists() or current.is_symlink():
-            if is_reparse_point(current):
-                raise PathSafetyError("path contains a reparse point")
+    _assert_no_reparse(candidate)
 
     try:
+        resolved_root = raw_root.resolve(strict=False)
         resolved = candidate.resolve(strict=False)
     except (OSError, ValueError) as exc:
         raise PathSafetyError("path cannot be resolved") from exc
-    if not resolved.is_relative_to(root):
+    if not resolved.is_relative_to(resolved_root):
         raise PathSafetyError("path resolves outside the expected root")
     return candidate
 

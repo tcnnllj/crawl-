@@ -11,6 +11,7 @@ from uuid import uuid4
 import psutil
 
 from .contract import CrawlerRequest, build_account_command, build_command, build_help_command
+from .path_safety import assert_contained_without_reparse, ensure_directory, ensure_file_target
 from .platforms import get_platform_adapter
 from .runtime import (
     LogLine,
@@ -51,14 +52,16 @@ class CrawlerGateway:
         runtime = self.resolver.resolve()
         argv = argv.copy()
         if runtime.packaged:
-            libs_target = runtime.work_root / "libs"
-            libs_target.mkdir(parents=True, exist_ok=True)
+            work_root = ensure_directory(runtime.work_root, runtime.work_root, create=True)
+            libs_target = ensure_directory(work_root, work_root / "libs", create=True)
             for source in runtime.stealth_script.parent.iterdir():
                 if source.is_file():
-                    shutil.copy2(source, libs_target / source.name)
-            runtime.result_root.mkdir(parents=True, exist_ok=True)
-            argv = [runtime.launcher, "crawler", *argv[4:], "--save_data_path", str(runtime.result_root)]
-            cwd = runtime.work_root
+                    target = ensure_file_target(work_root, libs_target / source.name)
+                    shutil.copy2(source, target)
+                    ensure_file_target(work_root, target)
+            result_root = ensure_directory(runtime.result_root, runtime.result_root, create=True)
+            argv = [runtime.launcher, "crawler", *argv[4:], "--save_data_path", str(result_root)]
+            cwd = work_root
         else:
             argv[0] = runtime.launcher
             cwd = runtime.engine_root
@@ -80,14 +83,21 @@ class CrawlerGateway:
     def clear_account_profile(self, platform: str) -> bool:
         runtime = self.resolver.resolve()
         adapter = get_platform_adapter(platform)
-        browser_data = runtime.browser_data_root.resolve()
-        profile = (browser_data / adapter.managed_profile).resolve()
+        browser_data = runtime.browser_data_root
+        if not browser_data.is_dir():
+            return False
+        browser_data = ensure_directory(browser_data, browser_data)
+        profile = assert_contained_without_reparse(
+            browser_data, browser_data / adapter.managed_profile
+        )
         if profile.parent != browser_data or profile.name != adapter.managed_profile:
             raise RuntimeError("unsafe account profile path")
         if not profile.exists():
             return False
+        profile = ensure_directory(browser_data, profile)
         if _profile_in_use(profile):
             raise AccountProfileInUseError("the managed browser profile is in use")
+        profile = ensure_directory(browser_data, profile)
         shutil.rmtree(profile)
         return True
 

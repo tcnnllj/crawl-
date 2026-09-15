@@ -17,7 +17,7 @@ STARTING|WAITING_LOGIN|RUNNING → STOPPING → CANCELLED
 
 ## Persistence
 
-`SQLiteTaskRepository` uses short standard-library `sqlite3` connections and atomic transactions. SQLite is authoritative, uses `PRAGMA user_version=8`, and stays at the startup database path (development default: `data/app.db`). Settings resolves writable task storage to an owned `MediaCrawlerDesktop` child; `<effective-data-root>/tasks/<task-id>/task.json` is only a redacted diagnostic snapshot. Ownership and migration rules are in [SDD](../SDD.md).
+`SQLiteTaskRepository` uses short standard-library `sqlite3` connections and atomic transactions. SQLite is authoritative, uses `PRAGMA user_version=9`, and stays at the startup database path (development default: `data/app.db`). Settings resolves writable task storage to an owned `MediaCrawlerDesktop` child; trusted roots bind a registered `owner_id` to the marker root ID. `<effective-data-root>/tasks/<task-id>/task.json` is only a redacted diagnostic snapshot. Ownership and migration rules are in [SDD](../SDD.md).
 
 Runtime-only credentials, including cookies, stay in current service memory. SQLite and snapshots store `***` plus `requiresRuntimeSecret`; queued or restarted tasks that need missing runtime secrets fail with `MISSING_RUNTIME_SECRET`.
 
@@ -31,8 +31,8 @@ Normal shutdown cancels the active task and preserves queued tasks. Startup mark
 
 ## Logs and events
 
-`<effective-data-root>/tasks/<task-id>/logs/crawler.log` receives a sink installed before process launch, with UTC timestamp and `STDOUT`/`STDERR` source. The persistence boundary redacts again before append.
+`<effective-data-root>/tasks/<task-id>/logs/crawler.log` receives a sink installed before process launch, with UTC timestamp and `STDOUT`/`STDERR` source. The persistence boundary redacts again before append. Task directory, snapshot target and log target reuse the shared raw-root/reparse boundary; an unsafe replacement produces a bounded diagnostic rather than an external write.
 
-State persistence and log append emit best-effort API/WebSocket events. Event delivery, task snapshot writes, task log appends, and Result Center capture diagnostics never replace SQLite as authority and never block scheduler progress. If an authoritative SQLite task-state write fails, the scheduler enters `degraded` and does not launch more queued tasks until the process is restarted/recovered.
+State persistence and log append emit best-effort API/WebSocket events. Event delivery, task snapshot writes, task log appends, and Result Center capture diagnostics never replace SQLite as authority and never block scheduler progress. Any authoritative scheduler read or write failure enters `degraded`, prevents all further launches (including an already-woken queue), and keeps an already-started crawler under controlled stop/reap ownership. A degraded or unexpectedly completed worker is never blindly restarted.
 
 Scheduler health is exposed through the local health API as `schedulerHealth.status` plus a safe last error code/message. A completed worker is diagnosed on start; degraded state prevents automatic relaunch that could duplicate an existing crawler run.

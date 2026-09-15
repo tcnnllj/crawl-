@@ -944,7 +944,10 @@ export function AiWorkspacePage() {
     running.current = true;
     setRunState({ status: "running" });
     try {
-      const response = await api.runAiAgent({ prompt: cleanPrompt });
+      const response = await api.runAiAgent({
+        prompt: cleanPrompt,
+        connectionId: connection.connectionId,
+      });
       if (response.status === "completed" && !response.errorCode && !response.modelErrorCode) {
         setRunState({ status: "completed", response });
       } else {
