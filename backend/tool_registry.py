@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any, Awaitable, Callable
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .contract import CrawlerRequest, sanitize_recursive
+from .model_capabilities import DEFAULT_MODEL_RESOURCE_LIMITS
 from .platforms import list_platforms
 from .result import ResultError, ResultNotFoundError
 from .task import TERMINAL_STATUSES
@@ -131,6 +133,7 @@ class _RegisteredTool:
 
 class ToolRegistry:
     MAX_DATA_CHARS = 50_000
+    MAX_ARGUMENT_BYTES = DEFAULT_MODEL_RESOURCE_LIMITS.max_tool_argument_bytes
     TASK_STATUS_POLL_SECONDS = 1
 
     def __init__(self, task_service: TaskService, result_service=None, analysis_service=None):
@@ -221,8 +224,10 @@ class ToolRegistry:
     def validate_call(self, call: ToolCall) -> BaseModel:
         tool = self._tool(call.name)
         try:
+            if len(json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > self.MAX_ARGUMENT_BYTES:
+                raise ToolRegistryError("TOOL_INVALID_ARGUMENTS", "Tool arguments are invalid.")
             return tool.input_model.model_validate(call.arguments)
-        except ValidationError as exc:
+        except (TypeError, ValueError, ValidationError) as exc:
             raise ToolRegistryError("TOOL_INVALID_ARGUMENTS", "Tool arguments are invalid.") from exc
 
     async def execute(self, call: ToolCall) -> ToolResult:

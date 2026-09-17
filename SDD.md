@@ -1,12 +1,12 @@
 # MediaCrawler Desktop SDD
 
-更新：2026-09-15。本文维护当前设计与 V2 迁移边界；阶段状态和验证记录见 [HANDOFF](HANDOFF.md)，问题与执行计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
+更新：2026-09-16。本文维护当前设计与 V2 迁移边界；阶段状态和验证记录见 [HANDOFF](HANDOFF.md)，问题与执行计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
 
 ## CURRENT IMPLEMENTED BASELINE
 
 当前是本地优先的多平台采集与分析桌面应用，已具备 Task、Result Center、Account Center、Settings、API Connections、内部 Model Catalog/Router 和单次内存 Agent 工作区。Windows 安装版基础链路、七平台真实 Search 已验证，AI-1 至 AI-6 已完成；AI-7 为源码快照，真实模型/平台 Agent E2E 与 clean-install AI 验收仍未完成。
 
-V2-0 / V2-1 曾被标记完成，后续审查撤销了 R01、R02、R05 与 N03 的结论；V2-R1 已以回归和完整门禁重新验证。普通 API 接入仍是“选择内置服务商并保存 Key”，真实模型、Endpoint、协议和角色候选由内部目录/路由管理。当前采集仍持久化为 `CrawlerTask`，结果仍由 Result Center 索引；Research、版本化 Evidence、Engine Registry、多模态能力探测和持久 Report 尚未实现。
+V2-0 / V2-1 曾被标记完成，后续审查撤销了 R01、R02、R05 与 N03 的结论；V2-R1 已以回归和完整门禁重新验证。普通 API 接入仍是“选择内置服务商并保存 Key”，真实模型、Endpoint、协议和角色候选由内部目录/路由管理。N04 已将模型能力快照、受限探测、结束状态和内部图像/音频请求表示加入此边界，且其本地契约门禁已通过；它不创建用户媒体上传、视频处理、Research、版本化 Evidence、Engine Registry 或持久 Report。真实模型/平台 Agent E2E 仍为 NOT_RUN，完整证据见 [HANDOFF](HANDOFF.md)。
 
 ## 架构与边界
 
@@ -42,15 +42,39 @@ ToolRegistry -> TaskService / AnalysisService -> ResultService
 
 ### 模型与凭据
 
-[model_adapter.py](backend/model_adapter.py) 支持 OpenAI-compatible Chat Completions、Qwen、DeepSeek、Claude Messages、Gemini Generate Content 和 Custom Endpoint；提供普通响应、SSE、总超时、取消、usage 与工具调用归一化，只翻译协议而不执行工具。
+[model_adapter.py](backend/model_adapter.py) 支持 OpenAI-compatible Chat Completions、Qwen、DeepSeek、Claude Messages、Gemini Generate Content 和 Custom Endpoint；提供普通响应、SSE、总超时、取消、usage 与工具调用归一化，只翻译协议而不执行工具。`ModelFinish` 将供应商结束原因归一化为 `COMPLETE`、`TRUNCATED`、`CONTENT_FILTERED_OR_REFUSED`、`CANCELLED`、`FAILED` 或 `TOOL_CALL`；未知或缺失的供应商结束原因不能被解析后的响应当成成功完成。
 
-工具调用/结果必须配对；不存储 reasoning/thought/signature。带 `thoughtSignature` 的 Gemini 工具响应在执行前返回 `MODEL_RESPONSE_INVALID`，需要签名续轮的模型暂不支持。当前工作区使用非流式调用；跨 SSE 片段的凭据脱敏缺口仍是 R16 OPEN。
+工具调用/结果必须配对；不存储 reasoning/thought/signature。带 `thoughtSignature` 的 Gemini 工具响应在执行前返回 `MODEL_RESPONSE_INVALID`，需要签名续轮的模型暂不支持。SSE 文本先经过有界跨片段脱敏边界，才会组成 `ModelChunk`；只有干净 EOF、`COMPLETE` 或 `TOOL_CALL` 终态才刷新安全尾部，截断、过滤/拒绝、取消、失败和异常绝不刷新可能包含秘密的尾部。
 
-[model_catalog.py](backend/model_catalog.py) 维护内置服务目录、允许目的域、已验证候选模型、协议和基础能力；[model_router.py](backend/model_router.py) 按 `TEXT_RESEARCH` / `TOOL_AGENT` 角色解析实际模型和 Endpoint。目录当前覆盖 OpenAI、通义千问、DeepSeek、Claude 和 Gemini 的文本/工具候选；N03 不宣称视频、语音、文件上传或结构化报告能力。
+[model_capabilities.py](backend/model_capabilities.py) 定义唯一的能力枚举：`TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION` 与 `AUDIO_INPUT`。`VISION` 是受限图像输入，`AUDIO_INPUT` 是受限音频输入；二者不表示视频上传、抽帧、字幕、时间轴证据或视频研究流程已经存在。`ModelMediaInput` 只接受由受信内部边界准备的字节和受限 MIME 类型，不能携带本地路径；当前产品 UI 没有用户媒体上传 API。
 
-[model_settings.py](backend/model_settings.py) 管理非秘密 Profile/Connection、默认连接和凭据引用；[credential_store.py](backend/credential_store.py) 使用 stdlib ctypes 访问当前用户 Windows Credential Manager。API Key 仅在那里持久化，运行时短暂读取为 `SecretStr`，不进入 SQLite 或普通文件。Credential target 由服务端 Profile ID 派生，客户端不能指定或读取；内置服务保存凭据前必须匹配目录允许域，旧自定义 Profile 仅作为兼容连接保留。
+[model_catalog.py](backend/model_catalog.py) 维护内置服务目录、允许目的域、候选模型、协议和**目录声明**；[model_router.py](backend/model_router.py) 按 `TEXT_RESEARCH` / `TOOL_AGENT` 角色解析实际模型和 Endpoint。目录声明是版本化知识，不是当前帐号/实际路由的能力证明。目录当前覆盖 OpenAI、通义千问、DeepSeek、Claude 和 Gemini 的候选；没有任何目录或 UI 状态宣称视频工作流可用。
 
-当前 `/#/settings?tab=ai` 普通界面只显示 API 服务、API Key 状态、连接状态和目录版本；不再编辑模型名、Endpoint、协议或超时。API Key 输入是 password，创建或保存后立即清空；响应仅回显 `credentialPresent`。连接测试以 `TOOL_AGENT` 路由选择候选并记住成功路由，但只发送固定最小文本、不是 N04 的工具能力证明；失败只返回安全错误码。
+| 目录预设 | N04 目录声明 |
+| --- | --- |
+| OpenAI、通义千问、DeepSeek、Claude | `TEXT`、`TOOL_CALLING` |
+| Gemini Generate Content | `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` |
+| Legacy Custom / 不匹配目录的旧连接 | 无目录声明；保守显示为未知或不可用，直到后续受信适配 |
+
+[model_settings.py](backend/model_settings.py) 管理非秘密 Profile/Connection、默认连接、凭据引用和内存能力快照；[credential_store.py](backend/credential_store.py) 使用 stdlib ctypes 访问当前用户 Windows Credential Manager。API Key 仅在那里持久化，运行时短暂读取为 `SecretStr`，不进入 SQLite 或普通文件。Credential target 由服务端 Profile ID 派生，客户端不能指定或读取；内置服务保存凭据前必须匹配目录允许域，旧自定义 Profile 仅作为兼容连接保留。
+
+每个连接响应携带非秘密 `capabilities` 快照：`connectionId`、provider、`actualModel`、`catalogVersion`、能力名、`available` / `unknown` / `unavailable`、`catalogDeclared`、`verifiedAt` 与安全 `errorCode`。`available` 只表示该 connection 的当前实际路由已经通过该能力的受限探测；目录未声明或连接禁用的能力为 `unavailable`，声明但尚未成功验证或无法验证的能力为 `unknown`。凭据、启用状态、profile、路由或删除操作会使旧验证失效，不能把目录知识或一次其他模型的验证挪用到新路由。
+
+当前 `/#/settings?tab=ai` 普通界面只显示 API 服务、API Key 状态、连接状态、能力状态和目录版本；不再编辑模型名、Endpoint、协议或超时。API Key 输入是 password，创建或保存后立即清空；响应仅回显 `credentialPresent`。连接测试先以 `TOOL_AGENT` 选择并记住文本可用的同服务候选，再对该已选路由运行最多五个固定 32-token 的能力探测：文本、仅声明的工具调用/结构化输出，以及仅声明的内部图像/音频样例。工具探测绝不执行工具，媒体样例不来自用户文件；失败只返回安全错误码。
+
+### N04 能力、媒体与资源边界
+
+探测使用固定短提示、固定 JSON schema 和微小有效内部样例，不扫描目录、不读取用户媒体、不创建任务，也不把探测提示、模型回答、远端错误体或二进制保存到 SQLite、日志或普通 API 响应。每个探测都有既有连接总超时和单一实际路由；它是连接时的有界证据，而不是模型的永久保证或真实视频验收。
+
+| ModelAdapter 资源 | 上限 |
+| --- | --- |
+| 非流式响应 / 整个 SSE 流 | 1 MiB / 1 MiB |
+| 单个 SSE event | 64 KiB |
+| 内部媒体 | 最多 4 项、每项 4 MiB、合计 8 MiB |
+| 结构化 schema/输出载荷 | 64 KiB |
+| 单个模型工具参数 | 32 KiB |
+
+超限、无效媒体、无效结构化输出、未支持协议和异常流分别产生稳定、无秘密的 `MODEL_*` 错误；Adapter 不会为绕过限制而缓冲完整流。当前多模态编码仅在已实现的协议翻译中使用受限内联字节表示，其他协议明确返回不支持，而非静默丢弃媒体或 schema。
 
 ### 工具与运行
 
@@ -75,7 +99,7 @@ get_task_status, query_results, analyze_dataset, generate_report
 | 等待任务 | 最多 120 秒，可传播取消 |
 | query_results | 必须指定 taskId/datasetId；默认 20 条，最多 50 条 |
 
-模型和异步工具等待传播取消；同步 handler 无法被 asyncio 抢占，返回后检查 deadline。取消 Agent 不自动撤销已排队采集任务。工具错误以安全 ToolResult 交回模型，模型错误终止运行，仅保留安全子码；普通响应和工具数据复用脱敏，并清理当前配置的精确 credential。
+模型和异步工具等待传播取消；同步 handler 无法被 asyncio 抢占，返回后检查 deadline。取消 Agent 不自动撤销已排队采集任务。工具错误以安全 ToolResult 交回模型，模型错误终止运行，仅保留安全子码；普通响应和工具数据复用脱敏，并清理当前配置的精确 credential。`TRUNCATED` 结果返回 `incomplete` 和安全的 `AGENT_MODEL_TRUNCATED` / `MODEL_OUTPUT_TRUNCATED`，可保留已安全脱敏的部分文本，但不标记完成、不自动续写，也不重放已经执行的工具；过滤、取消和未知结束原因同样不会落入 `completed`。
 
 `POST /api/ai/agent/run` 只返回最终安全文本、状态、调用计数和错误码，没有步骤流、对话/报告持久化或断线自动取消。`/#/ai` 禁止重复提交，刷新、切页或后端重启会丢失内存结果；结果未知或已执行工具的失败不自动重放。路由持久状态改进仍属 R09。
 
@@ -109,7 +133,7 @@ SQLite schema v9 是任务状态和索引权威，保存非敏感任务、账号
 
 - **Settings**：SQLite 是持久设置权威，运行时服务是必须同步的应用状态。更新先保存可恢复快照，再保存并应用；任一步失败都恢复 SQLite、运行时和本次新建 owned roots。保存失败保留 `SETTINGS_SAVE_FAILED`；任一补偿不完整返回显式 `SETTINGS_APPLY_FAILED`，绝不返回成功。
 - **默认连接**：先以非默认状态创建 B，再保存 B 的 Credential Manager secret，最后切换 SQLite 默认连接。失败时恢复旧默认并删除 B；若凭据/metadata 清理失败，B 保留为不可用的禁用、可追踪记录并返回 `MODEL_PROFILE_SAVE_FAILED`。更新默认/启用状态同样在默认切换失败时恢复原 profile。
-- **N03 选择与路由**：AI Workspace 将它显示的可用 default 或 fallback `connectionId` 显式发送给 Agent；后端只在 ID 缺失时读取持久默认。连接测试成功的同 provider `TOOL_AGENT` 路由会持久为优先路由，Agent 使用同一解析器；状态仅为 `available` / `unknown` / `unavailable`，完整工具能力探测留给 N04。
+- **N03/N04 选择、路由与能力**：AI Workspace 将它显示的可用 default 或 fallback `connectionId` 显式发送给 Agent；后端只在 ID 缺失时读取持久默认。连接测试成功的同 provider `TOOL_AGENT` 路由会持久为优先路由，Agent 使用同一解析器。N04 在这个实际路由上保留每项能力的目录声明和验证快照；文本可用不自动推导工具、结构化、图像或音频可用。
 
 ## V2 TARGET
 
@@ -124,10 +148,10 @@ Research -> AI 规划 -> 平台/引擎采集 -> Evidence -> Analysis -> Report
 | Research | 所有用户新发起采集归属 Research，底层复用现有 Task；V2-0 不建 Research 表 |
 | Evidence | 报告引用版本化证据；当前 Result Center 继续运行，R04 留到 N09 |
 | Engine | Platform 与 Engine 分离，未来可替换/勾选 MediaCrawler 和第二真实引擎；当前没有 Engine Registry |
-| Model connection | N03 已完成普通“服务商 + API Key”连接；model/endpoint/protocol 内部管理；N04 后才完善多模态/能力状态 |
+| Model connection | N03 已完成普通“服务商 + API Key”连接；N04 增加目录声明与实际路由验证快照、受限图像/音频输入和结束状态；model/endpoint/protocol 仍内部管理，视频工作流仍在 N11/N12 |
 | 分析与前端 | 多平台多来源自适应加权、视频解析、可信报告、AI-only 创建和三导航均为后续目标 |
 
-证据和权重必须可审计；视频解析必须保留来源、时间戳和覆盖率。V2-R1 已重新关闭 R01/R02/R05 并重新验证 N03；R03 保持 CLOSED，R08/R16 仍 OPEN。其他问题按 [Review Debt 账本及 N00-N19 执行表](docs/DEEP_REVIEW_2026-09-13.md#v2-execution-table) 推进，不提前创建表、空类或占位 API。
+证据和权重必须可审计；视频解析必须保留来源、时间戳和覆盖率。V2-R1 已重新关闭 R01/R02/R05 并重新验证 N03；N04 处理 R08 的截断完成语义和 R16 的跨 SSE 秘密边界，但不替代真实 provider、媒体/视频或完整报告验收。其他问题按 [Review Debt 账本及 N00-N19 执行表](docs/DEEP_REVIEW_2026-09-13.md#v2-execution-table) 推进，不提前创建表、空类或占位 API。
 
 ## 范围与维护
 

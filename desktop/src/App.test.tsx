@@ -266,12 +266,19 @@ describe("desktop app", () => {
     expect(await screen.findByText("新建 API 连接")).toBeInTheDocument();
     const openAi = cardContaining("OpenAI", "目录版本", "已配置");
     expect(within(openAi).getAllByText("已配置").length).toBeGreaterThan(0);
+    for (const label of ["文本", "Agent 工具", "结构化输出", "视觉", "音频输入"]) {
+      expect(within(openAi).getByText(label)).toBeInTheDocument();
+    }
+    expect(within(openAi).getAllByText("目录支持，尚未验证").length).toBeGreaterThan(0);
+    expect(within(openAi).getAllByText("不可用").length).toBeGreaterThan(0);
+    expect(within(openAi).queryByText("视频")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("模型名称")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Endpoint（可选）")).not.toBeInTheDocument();
 
     fireEvent.click(within(openAi).getByRole("button", { name: "测试连接" }));
     await waitFor(() => expect(testConnection).toHaveBeenCalledWith("00000000000000000000000000000001"));
-    expect(await screen.findByText("连接成功")).toBeInTheDocument();
+    expect(await screen.findByText("连接/文本验证成功")).toBeInTheDocument();
+    await waitFor(() => expect(within(openAi).getAllByText("已验证可用").length).toBeGreaterThan(0));
 
     fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "new-api-key" } });
     fireEvent.click(screen.getByLabelText("默认"));
@@ -387,6 +394,39 @@ describe("desktop app", () => {
     expect((window as Window & { __ai6_xss?: boolean }).__ai6_xss).toBeUndefined();
     expect(JSON.stringify(runAgent.mock.calls)).not.toContain(aiSecret);
     expect(screen.queryByText(/chain of thought|推理过程/i)).not.toBeInTheDocument();
+  });
+
+  it("labels truncated model output as incomplete while retaining safe partial text", async () => {
+    window.location.hash = "#/ai";
+    const client = new MockTaskApiClient([], false);
+    const partialText = '<img src=x onerror="window.__ai6_partial_xss=true">仍可安全显示的部分结果';
+    const runAgent = vi.spyOn(client, "runAiAgent").mockResolvedValueOnce({
+      text: partialText,
+      status: "incomplete",
+      steps: 2,
+      toolCallsCount: 1,
+      errorCode: "AGENT_MODEL_TRUNCATED",
+      modelErrorCode: null,
+    });
+    render(<App client={client} />);
+
+    await screen.findByText("默认 API 连接");
+    fireEvent.change(screen.getByLabelText("研究需求"), { target: { value: "请总结" } });
+    fireEvent.click(screen.getByRole("button", { name: "运行 AI" }));
+    await waitFor(() => expect(runAgent).toHaveBeenCalledTimes(1));
+
+    const warning = await screen.findByText("响应不完整");
+    const resultCard = warning.closest(".ant-card");
+    if (!(resultCard instanceof HTMLElement)) throw new Error("incomplete result card is missing");
+    expect(resultCard).toHaveTextContent("响应不完整，因为模型输出已达到上限。");
+    expect(resultCard).toHaveTextContent("结果不完整");
+    expect(resultCard).toHaveTextContent("部分结果");
+    const output = within(resultCard).getByLabelText("AI 执行结果");
+    expect(output).toHaveTextContent(partialText);
+    expect(output.querySelector("img")).toBeNull();
+    expect((window as Window & { __ai6_partial_xss?: boolean }).__ai6_partial_xss).toBeUndefined();
+    expect(screen.queryByText("已完成")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "再次运行" })).not.toBeInTheDocument();
   });
 
   it("sends the usable fallback connection displayed by the AI workspace", async () => {

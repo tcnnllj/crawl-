@@ -20,6 +20,18 @@ export type AccountStatus = "unknown" | "logged_out" | "verifying" | "waiting_lo
 export const aiModelProviders = ["openai", "qwen", "deepseek", "claude", "gemini", "custom"] as const;
 export type AiModelProvider = (typeof aiModelProviders)[number];
 
+export const aiCapabilities = ["TEXT", "TOOL_CALLING", "STRUCTURED_OUTPUT", "VISION", "AUDIO_INPUT"] as const;
+export type AiCapability = (typeof aiCapabilities)[number];
+export type AiCapabilityStatus = "available" | "unavailable" | "unknown";
+
+export interface AiCapabilitySnapshot {
+  capability: AiCapability;
+  status: AiCapabilityStatus;
+  catalogDeclared: boolean;
+  verifiedAt: string | null;
+  errorCode: string | null;
+}
+
 export interface AiModelProfileInput {
   name: string;
   provider: AiModelProvider;
@@ -70,6 +82,7 @@ export interface AiProviderPreset {
   displayName: string;
   regionPreset: string | null;
   knownCapabilities: string[];
+  capabilities: AiCapability[];
   catalogVersion: string;
   verifiedAt: string;
 }
@@ -95,6 +108,7 @@ export interface AiConnection {
   credentialPresent: boolean;
   connectionStatus: "configured" | "missing_credential" | "disabled" | "legacy";
   textCapabilityStatus: "available" | "unavailable" | "unknown";
+  capabilities: AiCapabilitySnapshot[];
   catalogVersion: string | null;
   actualModel: string | null;
   legacy: boolean;
@@ -102,7 +116,7 @@ export interface AiConnection {
 
 export interface AgentRunResponse {
   text: string;
-  status: "completed" | "error";
+  status: "completed" | "incomplete" | "error";
   steps: number;
   toolCallsCount: number;
   errorCode: string | null;

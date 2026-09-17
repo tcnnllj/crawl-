@@ -1,4 +1,4 @@
-import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
+import { ApiError, aiCapabilities, type AgentRunRequest, type AgentRunResponse, type AiCapability, type AiCapabilitySnapshot, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiModelProvider, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type Subscriber = (event: TaskEvent) => void;
@@ -68,6 +68,7 @@ export class MockTaskApiClient implements TaskApiClient {
   private readonly accounts = new Map<string, PlatformSession>();
   private readonly aiModels = new Map<string, AiModelProfile>();
   private readonly aiCredentialProfiles = new Set<string>();
+  private readonly verifiedAiCapabilities = new Map<string, ReadonlyMap<AiCapability, string>>();
   private readonly timers = new Map<string, number[]>();
   private settings = structuredClone(mockSettings);
   private sequence = 0;
@@ -224,6 +225,7 @@ export class MockTaskApiClient implements TaskApiClient {
       updatedAt: aiModelTimestamp(++this.aiModelSequence),
     };
     this.aiModels.set(id, updated);
+    this.verifiedAiCapabilities.delete(id);
     if (input.isDefault === true) this.setAiDefault(id);
     else if (wasDefault && (input.isDefault === false || !enabled)) this.setAiDefault(null);
     return this.aiModelResponse(this.requireAiModel(id));
@@ -232,6 +234,7 @@ export class MockTaskApiClient implements TaskApiClient {
   async deleteAiModel(id: string): Promise<void> {
     const model = this.requireAiModel(id);
     this.aiCredentialProfiles.delete(id);
+    this.verifiedAiCapabilities.delete(id);
     this.aiModels.delete(id);
     if (model.isDefault) this.setAiDefault(null);
   }
@@ -241,17 +244,20 @@ export class MockTaskApiClient implements TaskApiClient {
     if (!credential.trim()) throw new ApiError("MODEL_CREDENTIAL_INVALID", "Model credential is invalid.", 400);
     // Only presence is modeled; the credential argument is never retained.
     this.aiCredentialProfiles.add(id);
+    this.verifiedAiCapabilities.delete(id);
     return { credentialPresent: true };
   }
 
   async deleteAiModelCredential(id: string): Promise<AiModelCredentialStatus> {
     this.requireAiModel(id);
     this.aiCredentialProfiles.delete(id);
+    this.verifiedAiCapabilities.delete(id);
     return { credentialPresent: false };
   }
 
   async testAiModel(id: string): Promise<AiModelConnectionResult> {
     const model = this.requireReadyAiModel(id);
+    this.verifiedAiCapabilities.set(id, new Map([["TEXT", now()]]));
     return { provider: model.provider, model: model.model, success: true, latencyMs: 12, errorCode: null };
   }
 
@@ -497,6 +503,25 @@ export class MockTaskApiClient implements TaskApiClient {
   private aiConnectionResponse(model: AiModelProfile): AiConnection {
     const provider = mockAiProviders.find((item) => item.provider === model.provider);
     const legacy = !provider;
+    const verified = this.verifiedAiCapabilities.get(model.id);
+    const candidates = mockAiCapabilityCandidates[model.provider];
+    const capabilities: AiCapabilitySnapshot[] = aiCapabilities.map((capability) => {
+      const catalogDeclared = candidates.includes(capability);
+      const status = !model.enabled
+        ? "unavailable"
+        : !catalogDeclared && model.provider !== "custom"
+          ? "unavailable"
+        : catalogDeclared && verified?.get(capability)
+            ? "available"
+            : "unknown";
+      return {
+        capability,
+        status,
+        catalogDeclared,
+        verifiedAt: status === "available" ? verified?.get(capability) ?? null : null,
+        errorCode: null,
+      };
+    });
     return {
       connectionId: model.id,
       providerPresetId: provider?.providerPresetId ?? "legacy-custom",
@@ -505,7 +530,8 @@ export class MockTaskApiClient implements TaskApiClient {
       isDefault: model.isDefault,
       credentialPresent: this.aiCredentialProfiles.has(model.id),
       connectionStatus: legacy ? "legacy" : !model.enabled ? "disabled" : this.aiCredentialProfiles.has(model.id) ? "configured" : "missing_credential",
-      textCapabilityStatus: !model.enabled ? "unavailable" : this.aiCredentialProfiles.has(model.id) || model.provider === "custom" ? "available" : "unknown",
+      textCapabilityStatus: capabilities.find((item) => item.capability === "TEXT")?.status ?? "unknown",
+      capabilities,
       catalogVersion: provider?.catalogVersion ?? null,
       actualModel: model.model,
       legacy,
@@ -662,8 +688,9 @@ const mockAiProviders: AiProviderPreset[] = [
     displayName: "OpenAI",
     regionPreset: null,
     knownCapabilities: ["text_research", "tool_agent"],
-    catalogVersion: "2026-09-14",
-    verifiedAt: "2026-09-14",
+    capabilities: ["TEXT", "TOOL_CALLING"],
+    catalogVersion: "2026-09-16",
+    verifiedAt: "2026-09-16",
   },
   {
     providerPresetId: "qwen",
@@ -671,8 +698,9 @@ const mockAiProviders: AiProviderPreset[] = [
     displayName: "通义千问",
     regionPreset: null,
     knownCapabilities: ["text_research", "tool_agent"],
-    catalogVersion: "2026-09-14",
-    verifiedAt: "2026-09-14",
+    capabilities: ["TEXT", "TOOL_CALLING"],
+    catalogVersion: "2026-09-16",
+    verifiedAt: "2026-09-16",
   },
   {
     providerPresetId: "deepseek",
@@ -680,10 +708,20 @@ const mockAiProviders: AiProviderPreset[] = [
     displayName: "DeepSeek",
     regionPreset: null,
     knownCapabilities: ["text_research", "tool_agent"],
-    catalogVersion: "2026-09-14",
-    verifiedAt: "2026-09-14",
+    capabilities: ["TEXT", "TOOL_CALLING"],
+    catalogVersion: "2026-09-16",
+    verifiedAt: "2026-09-16",
   },
 ];
+
+const mockAiCapabilityCandidates: Record<AiModelProvider, readonly AiCapability[]> = {
+  openai: ["TEXT", "TOOL_CALLING"],
+  qwen: ["TEXT", "TOOL_CALLING"],
+  deepseek: ["TEXT", "TOOL_CALLING"],
+  claude: ["TEXT", "TOOL_CALLING"],
+  gemini: ["TEXT", "TOOL_CALLING", "STRUCTURED_OUTPUT", "VISION", "AUDIO_INPUT"],
+  custom: [],
+};
 
 function aiModelTimestamp(sequence: number): string {
   return new Date(Date.UTC(2026, 0, 1, 0, 0, sequence)).toISOString();

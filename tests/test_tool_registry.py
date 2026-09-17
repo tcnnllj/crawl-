@@ -91,6 +91,18 @@ def test_schema_validation_rejects_bad_arguments(tmp_path, arguments):
     assert result.error_code == "TOOL_INVALID_ARGUMENTS"
 
 
+def test_tool_argument_byte_budget_is_enforced_before_validation(tmp_path):
+    service, _ = make_service(tmp_path)
+    registry = ToolRegistry(service)
+
+    result = asyncio.run(registry.execute(call(
+        "platform_search", {"platform": "xhs", "keywords": "x" * registry.MAX_ARGUMENT_BYTES}
+    )))
+
+    assert result.success is False
+    assert result.error_code == "TOOL_INVALID_ARGUMENTS"
+
+
 def test_unknown_tool_and_unavailable_capability_are_stable(tmp_path):
     service, _ = make_service(tmp_path)
     registry = ToolRegistry(service)

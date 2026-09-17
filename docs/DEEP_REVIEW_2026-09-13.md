@@ -50,7 +50,7 @@
 | R05 | P1 | 快照写失败可终止唯一调度 worker，后续任务持续排队 | CLOSED — V2-R1 revalidated（V2-0 结论曾撤销） |
 | R06 | P1 | 已校验的来源与报告未作为权威产物交付到最终界面 | 静态确认，部分契约已复现 |
 | R07 | P2 | 预览、导出和结果捕获同步阻塞控制面，分页扫描完整数据 | 已测量 |
-| R08 | P2 | 模型因长度限制中断，Agent 仍返回 completed | 已复现 |
+| R08 | P2 | 模型因长度限制中断，Agent 仍返回 completed | CLOSED — N04 本地模型契约门禁（2026-09-16） |
 | R09 | P2 | AI 路由卸载即丢失输入、运行状态与结果 | 静态确认 |
 | R10 | P2 | 分析静默截断正文，采样限制不保证进入报告 | 已复现 |
 | R11 | P2 | AI 查询载荷重复、超限后数据全丢、报告参数过重、错误码被吞并 | 已复现及静态确认 |
@@ -58,7 +58,7 @@
 | R13 | P2 | 开发模式设置结果目录后，采集写入位置与索引位置可能分离 | 构造配置验证及静态确认 |
 | R14 | P2 | 新建任务缺少提交期间保护 | 静态确认 |
 | R15 | P2 | WebSocket 重连次数累计耗尽后静默停止恢复 | 静态确认 |
-| R16 | P2，接入流式 UI 前修复 | API Key 跨 SSE 片段时可绕过逐片段精确脱敏 | MockTransport 已复现；当前工作区使用 complete |
+| R16 | P2，接入流式 UI 前修复 | API Key 跨 SSE 片段时可绕过逐片段精确脱敏 | CLOSED — N04 本地模型契约门禁（2026-09-16） |
 
 **V2-0 Review Debt Ledger**
 
@@ -71,7 +71,7 @@
 | R05 | CLOSED — V2-R1 revalidated | N02 | V2-0 初判 CLOSED 后重开；`tests/test_tasks.py` 覆盖 queue/read/write、post-launch、wait、snapshot/log/result capture fault、health 与无重复启动 |
 | R06 | OPEN | N15 Sourced Report Delivery | Not fixed in V2-0 |
 | R07 | OPEN | N18 Performance Baseline | Not fixed in V2-0 |
-| R08 | OPEN | N04 Model finish reason/resource budget | Not fixed in V2-0 |
+| R08 | CLOSED — N04 | N04 Model finish reason/resource budget | Original reproduction retained below; normalized `TRUNCATED` is `incomplete`, never completed or replayed; full local gate passed |
 | R09 | OPEN | N16 Research UI state | Not fixed in V2-0 |
 | R10 | OPEN | N15 Report limitations | Not fixed in V2-0 |
 | R11 | OPEN | N10/N15 analysis payload/report contract | Not fixed in V2-0 |
@@ -79,13 +79,19 @@
 | R13 | OPEN | N06 engine/output consistency | Not fixed in V2-0 |
 | R14 | OPEN | N16 AI-only create/idempotency | Not fixed in V2-0 |
 | R15 | OPEN | N16 UI recovery | Not fixed in V2-0 |
-| R16 | OPEN | N04 streaming redaction boundary | Not fixed in V2-0 |
+| R16 | CLOSED — N04 | N04 streaming redaction boundary | Original MockTransport reproduction retained below; cross-SSE configured-secret regression and full local gate passed |
 
 **V2-R1 回归修复与重新验收（2026-09-15）**
 
 R01、R02、R05 的历史顺序均为：原始问题 → V2-0 初次标记 CLOSED → 后续审查重新打开 → 在旧实现上先复现并加入回归 → 修复 → 完整门禁重新验证。R01 改为只信任应用刚创建、marker/rootId 与 SQLite 登记一致的根；R02 将 raw root/reparse 检查扩展到任务快照、日志、导出、删除、账号 profile 与 packaged writable root；R05 让所有调度权威 SQLite 读写故障进入可见 `degraded`，保留已启动 run 的安全所有权并阻止自动重复启动。
 
 N03 的历史顺序为：初始 PASS → 后续审查撤销 → 先复现 UI fallback 未传 ID 和 connection-test/Agent 选不同候选 → 修复 → 重新验证。工作区现在把显示的 usable default/fallback `connectionId` 显式发送；连接测试和 Agent 共享 `TOOL_AGENT` Router，成功 fallback 被记为优先路由。Settings 的 save/apply 失败会恢复 SQLite/运行时/新 root，默认连接创建和更新在失败时保持旧默认并补偿新 profile；补偿不完整返回明确错误，绝不报告成功。
+
+**N04 实现状态（2026-09-16；本地契约门禁已完成）**
+
+N04 以一个公共能力枚举收敛 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION` 和 `AUDIO_INPUT`。目录预设保存的是版本化声明；连接响应保存的是当前实际路由、catalog 版本和逐能力的内存验证快照，只有固定探测成功才显示 `available`。探测最多五个 32-token 的无副作用请求：工具仅要求一个声明而绝不执行，图像/音频仅为微小内部字节。它不读取用户文件、不新增公开上传接口，也不包含 VIDEO、视频抽帧、字幕、时间轴证据或视频研究流程。
+
+Adapter 对普通响应、SSE event/总流、内部媒体、结构化载荷和工具参数施加边界；流式脱敏在片段拼接前工作，并且只有干净 EOF、`COMPLETE` 或 `TOOL_CALL` 才刷新尾部。结束原因归一化后，`TRUNCATED` 由 Agent 返回 `incomplete` / `AGENT_MODEL_TRUNCATED` / `MODEL_OUTPUT_TRUNCATED`；不自动续写，也不重放已执行工具。最终本地门禁为 Python **417 passed，4 skipped**、Desktop **42 passed** 且 build green、`compileall`、根目录与 packaging lock check、`git diff --check`、`cargo check` 与 `cargo test` 全部 green；packaging 没有新增依赖。由此 R08/R16 在 N04 本地模型契约范围内 CLOSED。REAL MODEL / 平台 Agent E2E 仍为 NOT_RUN，不能以这些 mock/local 门禁代替；视频、媒体工作流和安装验收同样未关闭。
 
 **R01 · 清理目录需要验证“应用所有权”**
 
@@ -601,11 +607,11 @@ Crawl4AI 官方文档说明了页面抓取、结构化内容抽取和浏览器/�
 
 首次实现研究/证据表时从当前 schema v9 向前迁移。升级前备份；旧任务保留并标记 legacy，不制造不存在的研究关系。旧启动偏好和 /new 路由迁移到研究首页。新版本数据库不能直接交给旧程序写入；回退使用升级前的备份，并说明新版本运行期间产生的资料如何保留。
 
-SDD 中“无持久研究/报告、多模态未接入、只允许 AI-7 验收”等属于当前实现基线；用户本次需求已经明确下一阶段目标。进入实现时随相应任务更新 SDD/HANDOFF 的设计与阶段，不把方案提前写成已完成能力。
+SDD 仍将无持久研究/报告、真实模型/平台验收和视频工作流列为当前边界；N04 的受限图像/音频基础已通过本地契约门禁，但不替代这些后续目标。进入相应阶段时更新 SDD/HANDOFF，不把方案提前写成已完成能力。
 
 **十、具体执行表**
 
-状态更新至 2026-09-15：N00-N03 已在源码中完成；N01/N02/N03 的相关结论已在 V2-R1 重新验收，N04 及之后仍待执行。估算单位为人日，按熟悉项目的开发者计，包含该项局部测试和文档；不包括真实平台等待、外部账号采购、额外新增平台以及候选引擎选型失败后的完整重做。涉及新功能的全量与真实验收在 N18/N19 单列。模块名称为拟实施位置；待执行行中的“拟新增”不表示文件已经创建。
+状态更新至 2026-09-16：N00-N04 已在源码中完成；N01/N02/N03 的相关结论已在 V2-R1 重新验收，N04 的本地契约门禁已关闭 R08/R16。N05 及之后仍待执行；真实模型/平台 E2E、视频和安装验收不包含在 N04，仍由后续阶段承担。估算单位为人日，按熟悉项目的开发者计，包含该项局部测试和文档；不包括真实平台等待、外部账号采购、额外新增平台以及候选引擎选型失败后的完整重做。涉及新功能的全量与真实验收在 N18/N19 单列。模块名称为拟实施位置；待执行行中的“拟新增”不表示文件已经创建。
 
 | 编号 | 执行任务与交付物 | 主要改动位置 | 前置依赖 | 人日 | 验收标准 |
 | --- | --- | --- | --- | --- | --- |
@@ -614,7 +620,7 @@ SDD 中“无持久研究/报告、多模态未接入、只允许 AI-7 验收”
 | N01 | DONE — V2-R1 revalidated：修复应用所有权清理与导出越界；添加删除预览 | settings.py、result_service.py、安全测试 | N00 | 3–5 | 无任务时用户原文件保留；junction 越界失败；目录归属可证明，覆盖 R01/R02 |
 | N02 | DONE — V2-R1 revalidated：统一任务默认设置/代理/账号互斥、提交幂等和 worker 恢复 | task_service.py、settings.py、account.py、api.py | N00、N01 | 3–4 | AI 和服务入口配置一致；故障不拖死队列；恢复不重复采集，覆盖 R03/R05 |
 | N03 | DONE — V2-R1 revalidated：内置 API 服务目录与自动模型角色路由，沿用凭据存储并交付最小连接卡 | model_settings.py、model_adapter.py、model_catalog.py、model_router.py、Settings/TaskApiClient | N00 | 2–3 | 选服务+Key能运行文本研究；无模型名/Endpoint 必填；Key仅到绑定服务 |
-| N04 | 多模态请求/响应、媒体上传和能力探测契约；修结束原因/资源预算 | model_adapter.py、能力测试 | N03 | 2–3 | 文本、工具、结构化输出及媒体能力分别验证；截断不算完成，覆盖 R08/R16相关边界 |
+| N04 | DONE：能力快照、受限 image/audio 请求、能力探测、结束原因/资源预算与 SSE 脱敏边界；本地契约门禁通过 | model_adapter.py、model_capabilities.py、capability_probe.py、model_settings.py、Settings/TaskApiClient、能力测试 | N03 | 2–3 | 文本、工具、结构化输出及内部 image/audio 能力分别验证；截断不算完成，覆盖 R08/R16 相关边界；不宣称视频工作流 |
 | N05 | 持久化 ResearchRun/批次，异步研究 API、预算、取消与恢复 | 拟新增 research_service/repository；api.py、AgentRuntime | N02、N03 | 3–5 | 即时返回researchId；重启恢复；只管理本研究子任务；不整轮重放 |
 | N06 | 引擎注册、能力矩阵、MediaCrawlerAdapter、独立输出和账号引用 | engine.py、runtime.py、platforms.py、account.py；拟新增 engine_registry/adapters | N02 | 3–4 | 旧引擎不回退；dev/release输出一致；选择和版本有快照，覆盖 R13 |
 | N07 | 第二真实引擎选型验证、adapter、受控切换和打包 | 候选 Crawl4AI adapter、Gateway、packaging | N06 | 4–7 | 两个不同真实引擎至少一项相同平台/操作通过；停止、部分结果和去重可验证 |

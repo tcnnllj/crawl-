@@ -50,6 +50,7 @@ def model_response(text="OK", calls=()):
         provider=ModelProvider.OPENAI,
         model="gpt-test",
         text=text,
+        finish_reason="tool_calls" if calls else "stop",
         tool_calls=list(calls),
     )
 
@@ -107,6 +108,8 @@ def test_provider_connection_api_uses_catalog_without_exposing_credentials_or_ro
         openai = next(item for item in providers.json() if item["providerPresetId"] == "openai")
         assert openai["displayName"] == "OpenAI"
         assert "text_research" in openai["knownCapabilities"]
+        assert openai["capabilities"] == ["TEXT", "TOOL_CALLING"]
+        assert "VIDEO" not in openai["capabilities"]
         assert not {"endpoint", "model", "models", "candidateModels"} & set(openai)
 
         created = client.post("/api/ai/connections", headers=AUTH, json={
@@ -121,6 +124,21 @@ def test_provider_connection_api_uses_catalog_without_exposing_credentials_or_ro
         assert connection["isDefault"] is True
         assert connection["textCapabilityStatus"] == "unknown"
         assert connection["actualModel"] == "gpt-4.1-mini"
+        capabilities = {item["capability"]: item for item in connection["capabilities"]}
+        assert set(capabilities) == {"TEXT", "TOOL_CALLING", "STRUCTURED_OUTPUT", "VISION", "AUDIO_INPUT"}
+        assert capabilities["TEXT"] == {
+            "connectionId": connection["connectionId"],
+            "provider": "openai",
+            "actualModel": "gpt-4.1-mini",
+            "catalogVersion": connection["catalogVersion"],
+            "capability": "TEXT",
+            "status": "unknown",
+            "catalogDeclared": True,
+            "verifiedAt": None,
+            "errorCode": None,
+        }
+        assert capabilities["VISION"]["status"] == "unavailable"
+        assert capabilities["VISION"]["catalogDeclared"] is False
         assert "endpoint" not in connection
         assert SECRET not in created.text
 
@@ -132,7 +150,16 @@ def test_provider_connection_api_uses_catalog_without_exposing_credentials_or_ro
         tested = client.post(f"/api/ai/connections/{connection['connectionId']}/test", headers=AUTH)
         assert tested.status_code == 200
         assert tested.json()["success"] is True
-        assert client.get("/api/ai/connections", headers=AUTH).json()[0]["textCapabilityStatus"] == "available"
+        after_probe = client.get("/api/ai/connections", headers=AUTH).json()[0]
+        assert after_probe["textCapabilityStatus"] == "available"
+        probed_capabilities = {item["capability"]: item for item in after_probe["capabilities"]}
+        assert probed_capabilities["TEXT"]["status"] == "available"
+        assert probed_capabilities["TEXT"]["verifiedAt"] is not None
+        assert probed_capabilities["TOOL_CALLING"] == {
+            **capabilities["TOOL_CALLING"],
+            "status": "unknown",
+            "errorCode": "MODEL_CAPABILITY_NOT_VERIFIED",
+        }
 
         completed = client.post(
             "/api/ai/agent/run",
@@ -161,6 +188,10 @@ def test_connection_test_and_agent_share_candidate_fallback_and_pin_the_run(tmp_
                 raise ModelAdapterError("MODEL_REQUEST_REJECTED", "Candidate is unavailable.")
             if not request.tools:
                 return model_response("OK")
+            if request.tools[0].name == "capability_probe":
+                return model_response("", [ToolCall(
+                    id="probe-call", name="capability_probe", arguments={"ok": True},
+                )])
             self.factory.agent_calls += 1
             if self.factory.agent_calls == 1:
                 return model_response("", [ToolCall(id="call-1", name="not_allowed", arguments={})])
@@ -224,6 +255,7 @@ def test_connection_test_and_agent_share_candidate_fallback_and_pin_the_run(tmp_
         (ModelProvider.OPENAI, "gpt-4.1", False),
         (ModelProvider.OPENAI, "gpt-4.1", True),
         (ModelProvider.OPENAI, "gpt-4.1", True),
+        (ModelProvider.OPENAI, "gpt-4.1", True),
     ]
     assert {config.provider for config in factory.configs} == {ModelProvider.OPENAI}
 
@@ -243,6 +275,7 @@ def test_agent_connection_test_does_not_fallback_to_a_text_only_candidate(tmp_pa
                 provider=ModelProvider.DEEPSEEK,
                 model=self.config.model,
                 text="OK",
+                finish_reason="stop",
             )
 
     repository = SQLiteTaskRepository(tmp_path / "app.db")
@@ -541,10 +574,10 @@ def test_agent_api_never_returns_or_persists_a_provider_echoed_credential(tmp_pa
                             "arguments": json.dumps({"platform": "xhs", "keywords": SECRET}),
                         },
                     }],
-                }}]})
+                    }, "finish_reason": "tool_calls"}]})
             return httpx.Response(200, json={"choices": [{"message": {
                 "content": f"Summary: {SECRET}",
-            }}]})
+            }, "finish_reason": "stop"}]})
 
         return ModelAdapter(config, httpx.MockTransport(handler))
 

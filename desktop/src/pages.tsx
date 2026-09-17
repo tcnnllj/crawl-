@@ -26,9 +26,17 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, StatusTag, TaskTable } from "./components";
-import type { AccountStatus, AgentRunResponse, AiConnection, AiConnectionInput, AiModelConnectionResult, AiModelProvider, AiProviderPreset, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
-import { ApiError } from "./task";
+import type { AccountStatus, AgentRunResponse, AiCapability, AiCapabilitySnapshot, AiConnection, AiConnectionInput, AiModelConnectionResult, AiModelProvider, AiProviderPreset, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
+import { aiCapabilities, ApiError } from "./task";
 import { useTaskApi } from "./taskApi";
+
+const aiCapabilityLabels: Record<AiCapability, string> = {
+  TEXT: "文本",
+  TOOL_CALLING: "Agent 工具",
+  STRUCTURED_OUTPUT: "结构化输出",
+  VISION: "视觉",
+  AUDIO_INPUT: "音频输入",
+};
 
 export function DashboardPage() {
   const api = useTaskApi();
@@ -806,6 +814,7 @@ export function AiModelSettings() {
       setTestStates((items) => ({ ...items, [connection.connectionId]: { status: "failure", error: safeAiError(reason) } }));
     } finally {
       testingProfileIds.current.delete(connection.connectionId);
+      void refreshConnections().catch((reason) => setLoadError(safeAiError(reason)));
     }
   };
 
@@ -836,7 +845,11 @@ export function AiModelSettings() {
             { key: "service", label: "API 服务", children: connection.legacy ? "Legacy / Compatibility" : connection.displayName },
             { key: "credential", label: "API Key", children: <Tag color={connection.credentialPresent ? "success" : "warning"}>{connection.credentialPresent ? "已配置" : "未配置"}</Tag> },
             { key: "status", label: "连接状态", children: connectionStatusLabel(connection.connectionStatus) },
-            { key: "text", label: "文本研究", children: capabilityStatusLabel(connection.textCapabilityStatus) },
+            ...aiCapabilities.map((capability) => ({
+              key: `capability:${capability}`,
+              label: aiCapabilityLabels[capability],
+              children: capabilityStatusLabel(capabilitySnapshot(connection, capability)),
+            })),
             { key: "catalog", label: "目录版本", children: connection.catalogVersion ?? "兼容连接" },
           ]} />
           {connection.legacy && <Alert className="status-alert" type="warning" showIcon title="兼容连接" description="该连接来自旧模型配置；普通设置页不会编辑任意 Endpoint，也不会自动迁移或转发 Key。" />}
@@ -872,25 +885,29 @@ function connectionStatusLabel(status: AiConnection["connectionStatus"]): string
   }[status];
 }
 
-function capabilityStatusLabel(status: AiConnection["textCapabilityStatus"]): string {
-  return {
-    available: "可用",
-    unavailable: "不可用",
-    unknown: "未确认",
-  }[status];
+function capabilitySnapshot(connection: AiConnection, capability: AiCapability): AiCapabilitySnapshot | null {
+  return (connection.capabilities ?? []).find((item) => item.capability === capability) ?? null;
+}
+
+function capabilityStatusLabel(snapshot: AiCapabilitySnapshot | null): string {
+  if (!snapshot) return "未确认";
+  if (snapshot.status === "available") return snapshot.verifiedAt ? "已验证可用" : "可用（验证时间未知）";
+  if (snapshot.status === "unavailable") return "不可用";
+  return snapshot.catalogDeclared ? "目录支持，尚未验证" : "未确认";
 }
 
 function ModelTestResult({ state }: { state?: ModelTestState }) {
-  if (!state) return <Typography.Text type="secondary" className="ai-test-result">连接状态：未测试</Typography.Text>;
-  if (state.status === "testing") return <Typography.Text type="secondary" className="ai-test-result">连接状态：正在测试…</Typography.Text>;
-  if (state.status === "success") return <Alert className="ai-test-result" type="success" showIcon title="连接成功" description={`${aiProviderLabel(state.result?.provider)}${state.result?.latencyMs === undefined || state.result.latencyMs === null ? "" : ` · ${state.result.latencyMs} ms`}`} />;
-  return <Alert className="ai-test-result" type="error" showIcon title="连接失败" description={state.error ?? "模型连接未成功，请检查配置后重试。"} />;
+  if (!state) return <Typography.Text type="secondary" className="ai-test-result">连接/文本：未验证</Typography.Text>;
+  if (state.status === "testing") return <Typography.Text type="secondary" className="ai-test-result">连接/文本：正在验证…</Typography.Text>;
+  if (state.status === "success") return <Alert className="ai-test-result" type="success" showIcon title="连接/文本验证成功" description={`${aiProviderLabel(state.result?.provider)}${state.result?.latencyMs === undefined || state.result.latencyMs === null ? "" : ` · ${state.result.latencyMs} ms`}；各项能力请以当前状态为准。`} />;
+  return <Alert className="ai-test-result" type="error" showIcon title="连接/文本验证失败" description={state.error ?? "模型连接未成功，请检查配置后重试。"} />;
 }
 
 type AgentRunState =
   | { status: "idle" }
   | { status: "running" }
   | { status: "completed"; response: AgentRunResponse }
+  | { status: "incomplete"; response: AgentRunResponse }
   | { status: "failed"; response?: AgentRunResponse; error: string; retryable: boolean };
 
 export function AiWorkspacePage() {
@@ -950,6 +967,8 @@ export function AiWorkspacePage() {
       });
       if (response.status === "completed" && !response.errorCode && !response.modelErrorCode) {
         setRunState({ status: "completed", response });
+      } else if (response.status === "incomplete") {
+        setRunState({ status: "incomplete", response });
       } else {
         setRunState({
           status: "failed",
@@ -995,6 +1014,16 @@ export function AiWorkspacePage() {
         ? <Button size="small" onClick={() => void runAgent()}>再次运行</Button>
         : <Button size="small" onClick={() => navigate("/tasks")}>查看任务</Button>}
     />}
+    {runState.status === "incomplete" && <Card className="section-card" title="AI 执行结果" extra={<Tag color="warning">结果不完整</Tag>}>
+      <Alert type="warning" showIcon title="响应不完整" description="响应不完整，因为模型输出已达到上限。以下内容仅为部分结果。" />
+      <Descriptions size="small" column={2} items={[
+        { key: "status", label: "状态", children: "部分结果" },
+        { key: "steps", label: "执行步骤", children: runState.response.steps },
+        { key: "tools", label: "工具调用", children: runState.response.toolCallsCount },
+      ]} />
+      <Typography.Title level={5}>部分回答</Typography.Title>
+      <pre className="ai-result" aria-label="AI 执行结果">{runState.response.text}</pre>
+    </Card>}
     {runState.status === "completed" && <Card className="section-card" title="AI 执行结果" extra={<Tag color="success">已完成</Tag>}>
       <Descriptions size="small" column={2} items={[
         { key: "status", label: "状态", children: "已完成" },
@@ -1008,7 +1037,7 @@ export function AiWorkspacePage() {
 }
 
 function availableAiConnections(connections: AiConnection[]) {
-  return connections.filter((connection) => connection.enabled && (connection.credentialPresent || connection.legacy) && connection.textCapabilityStatus !== "unavailable");
+  return connections.filter((connection) => connection.enabled && (connection.credentialPresent || connection.legacy) && capabilitySnapshot(connection, "TEXT")?.status !== "unavailable");
 }
 
 function defaultAiConnection(connections: AiConnection[]) {
@@ -1063,6 +1092,7 @@ function safeAiErrorCode(code: string | null | undefined): string {
     AGENT_STEP_LIMIT: "AI 执行步骤达到上限，请缩小或拆分需求后重试。",
     AGENT_CONTEXT_LIMIT: "AI 请求上下文过大，请缩小需求范围后重试。",
     AGENT_TOOL_CALL_LIMIT: "单个执行步骤的工具调用过多，请缩小需求范围后重试。",
+    AGENT_MODEL_TRUNCATED: "模型输出已达到上限，结果不完整。",
     AGENT_MODEL_ERROR: "模型调用失败，请检查模型配置后重试。",
     AGENT_REQUEST_INVALID: "研究需求或运行参数无效，请调整后重试。",
     AGENT_BUSY: "已有 AI 请求正在执行，请等待当前请求完成后再试。",

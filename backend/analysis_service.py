@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .contract import redact_text, sanitize_recursive
 from .model_adapter import ModelAdapterError, ModelMessage, ModelRequest, ModelUsage
+from .model_capabilities import ModelFinish
 
 
 class AnalysisServiceError(RuntimeError):
@@ -292,7 +293,11 @@ class AnalysisService:
 
     async def _complete(self, request: ModelRequest, response_error: str):
         response = await self.model.complete(request)
-        if response.tool_calls or len(response.text) > self.MAX_MODEL_RESPONSE_CHARS:
+        if (
+            response.finish is not ModelFinish.COMPLETE
+            or response.tool_calls
+            or len(response.text) > self.MAX_MODEL_RESPONSE_CHARS
+        ):
             raise AnalysisServiceError(response_error)
         return response
 

@@ -53,7 +53,13 @@ class EmptyInput(BaseModel):
 
 
 def completion(text="", calls=(), provider=ModelProvider.OPENAI):
-    return ModelResponse(provider=provider, model="fake-model", text=text, tool_calls=list(calls))
+    return ModelResponse(
+        provider=provider,
+        model="fake-model",
+        text=text,
+        tool_calls=list(calls),
+        finish_reason="tool_calls" if calls else "stop",
+    )
 
 
 def tool_call(name="platform_search", arguments=None, call_id="call-1"):
@@ -111,6 +117,88 @@ def test_tool_round_trip_is_provider_independent_and_preserves_queued_task_seman
     assert result_message.data["status"] == "queued"
     assert result_message.data["taskId"] == "task-0"
     assert all(request.tools == registry.list() for request in model.requests)
+
+
+def test_truncated_final_model_output_is_incomplete_and_does_not_replay_tools():
+    call = tool_call()
+    tasks = FakeTaskService()
+    model = FakeModel(
+        completion(calls=[call]),
+        ModelResponse(
+            provider=ModelProvider.OPENAI,
+            model="fake-model",
+            text="Partial answer.",
+            finish_reason="length",
+        ),
+    )
+
+    result = asyncio.run(AgentRuntime(model, ToolRegistry(tasks)).run(AgentRequest(prompt="Search.")))
+
+    assert (result.status, result.text, result.error_code, result.model_error_code) == (
+        "incomplete", "Partial answer.", "AGENT_MODEL_TRUNCATED", "MODEL_OUTPUT_TRUNCATED",
+    )
+    assert result.tool_calls_count == 1
+    assert len(tasks.created) == 1
+    assert len(model.requests) == 2
+
+
+@pytest.mark.parametrize("finish_reason", ["length", "max_tokens", "MAX_TOKENS"])
+def test_truncated_finish_reasons_are_never_reported_as_completed(finish_reason):
+    model = FakeModel(ModelResponse(
+        provider=ModelProvider.OPENAI,
+        model="fake-model",
+        text="Partial answer.",
+        finish_reason=finish_reason,
+    ))
+
+    result = asyncio.run(AgentRuntime(model, ToolRegistry(FakeTaskService())).run(
+        AgentRequest(prompt="Answer briefly.")
+    ))
+
+    assert (result.status, result.error_code, result.model_error_code) == (
+        "incomplete", "AGENT_MODEL_TRUNCATED", "MODEL_OUTPUT_TRUNCATED",
+    )
+    assert result.text == "Partial answer."
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "model_error_code"),
+    [("content_filter", "MODEL_OUTPUT_REFUSED"), ("unrecognized-provider-state", "MODEL_FINISH_UNKNOWN")],
+)
+def test_refused_or_unknown_finish_is_never_reported_as_completed(finish_reason, model_error_code):
+    model = FakeModel(ModelResponse(
+        provider=ModelProvider.OPENAI,
+        model="fake-model",
+        text="",
+        finish_reason=finish_reason,
+    ))
+
+    result = asyncio.run(AgentRuntime(model, ToolRegistry(FakeTaskService())).run(
+        AgentRequest(prompt="Answer briefly.")
+    ))
+
+    assert (result.status, result.error_code, result.model_error_code) == (
+        "error", "AGENT_MODEL_ERROR", model_error_code,
+    )
+
+
+def test_stop_with_a_tool_call_executes_the_tool_round():
+    call = tool_call()
+    tasks = FakeTaskService()
+    model = FakeModel(
+        ModelResponse(
+            provider=ModelProvider.GEMINI,
+            model="fake-model",
+            text="",
+            finish_reason="STOP",
+            tool_calls=[call],
+        ),
+        completion("Task queued.", provider=ModelProvider.GEMINI),
+    )
+
+    result = asyncio.run(AgentRuntime(model, ToolRegistry(tasks)).run(AgentRequest(prompt="Search AI.")))
+
+    assert (result.status, result.tool_calls_count, len(tasks.created)) == ("completed", 1, 1)
 
 
 def test_multiple_platform_tools_execute_serially_in_response_order():

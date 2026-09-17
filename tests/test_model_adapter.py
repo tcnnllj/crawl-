@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 
 import httpx
@@ -9,10 +10,13 @@ from backend.model_adapter import (
     ModelAdapter,
     ModelAdapterError,
     ModelConfig,
+    ModelMediaInput,
     ModelMessage,
     ModelProvider,
     ModelRequest,
+    normalize_finish_reason,
 )
+from backend.model_capabilities import ModelFinish, ModelResourceLimits
 from backend.tool_registry import ToolCall, ToolDefinition, ToolResult
 
 
@@ -299,6 +303,651 @@ def test_provider_response_scrubs_the_configured_key_from_text_and_tool_argument
     asyncio.run(scenario())
 
 
+def test_stream_redacts_a_configured_secret_split_across_sse_events():
+    async def scenario():
+        secret = "split-secret-must-never-escape"
+        events = [
+            {"choices": [{"delta": {"content": secret[:11]}, "finish_reason": None}]},
+            {"choices": [{"delta": {"content": secret[11:]}, "finish_reason": "stop"}]},
+        ]
+
+        async def handler(_request):
+            return httpx.Response(
+                200,
+                text="".join(f"data: {json.dumps(event)}\n\n" for event in events),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key=secret),
+            httpx.MockTransport(handler),
+        )
+        emitted = "".join([chunk.text async for chunk in adapter.stream(request())])
+
+        assert secret not in emitted
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("reason", "tool_calls", "expected"),
+    [
+        ("stop", False, ModelFinish.COMPLETE),
+        ("end_turn", False, ModelFinish.COMPLETE),
+        ("STOP", False, ModelFinish.COMPLETE),
+        ("length", False, ModelFinish.TRUNCATED),
+        ("max_tokens", False, ModelFinish.TRUNCATED),
+        ("MAX_TOKENS", False, ModelFinish.TRUNCATED),
+        ("content_filter", False, ModelFinish.CONTENT_FILTERED_OR_REFUSED),
+        ("SAFETY", False, ModelFinish.CONTENT_FILTERED_OR_REFUSED),
+        ("SPII", False, ModelFinish.CONTENT_FILTERED_OR_REFUSED),
+        ("cancelled", False, ModelFinish.CANCELLED),
+        ("tool_calls", True, ModelFinish.TOOL_CALL),
+        ("STOP", True, ModelFinish.TOOL_CALL),
+        ("unrecognized-provider-state", False, ModelFinish.FAILED),
+    ],
+)
+def test_finish_reason_normalization_is_provider_independent(reason, tool_calls, expected):
+    assert normalize_finish_reason(reason, has_tool_calls=tool_calls) is expected
+
+
+def test_missing_provider_finish_is_failed_and_empty_filtered_response_is_preserved():
+    async def scenario():
+        async def handler(_request):
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": ""}, "finish_reason": "content_filter"}],
+            })
+
+        filtered = await ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(handler),
+        ).complete(request())
+        assert filtered.text == ""
+        assert filtered.finish is ModelFinish.CONTENT_FILTERED_OR_REFUSED
+
+        async def missing_finish(_request):
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ambiguous"}}]})
+
+        unknown = await ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(missing_finish),
+        ).complete(request())
+        assert unknown.finish is ModelFinish.FAILED
+
+    asyncio.run(scenario())
+
+
+def test_media_contract_rejects_paths_unknown_mimes_and_empty_payloads():
+    for value in (
+        {"mediaType": "image", "mimeType": "video/mp4", "data": b"not-video"},
+        {"mediaType": "image", "mimeType": "image/png", "data": b""},
+        {"mediaType": "image", "mimeType": "image/png", "data": r"E:\\user\\secret.png"},
+    ):
+        with pytest.raises(ModelAdapterError) as error:
+            ModelMediaInput(**value)
+        assert error.value.code == "MODEL_MEDIA_INVALID"
+
+
+def test_stream_redacts_a_sensitive_assignment_split_across_sse_events():
+    async def scenario():
+        events = [
+            {"choices": [{"delta": {"content": "api_key=not-for-"}, "finish_reason": None}]},
+            {"choices": [{"delta": {"content": "output done"}, "finish_reason": "stop"}]},
+        ]
+
+        async def handler(_request):
+            return httpx.Response(
+                200,
+                text="".join(f"data: {json.dumps(event)}\n\n" for event in events),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(handler),
+        )
+        emitted = "".join([chunk.text async for chunk in adapter.stream(request())])
+
+        assert "not-for-output" not in emitted
+        assert "api_key=***" in emitted
+
+    asyncio.run(scenario())
+
+
+def test_stream_does_not_flush_held_text_after_a_non_normal_finish():
+    async def scenario():
+        secret = "secret-prefix-that-must-not-flush"
+        events = [
+            {"choices": [{"delta": {"content": secret[:12]}, "finish_reason": None}]},
+            {"choices": [{"delta": {}, "finish_reason": "length"}]},
+        ]
+
+        async def handler(_request):
+            return httpx.Response(
+                200,
+                text="".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n",
+                headers={"content-type": "text/event-stream"},
+            )
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key=secret),
+            httpx.MockTransport(handler),
+        )
+        chunks = [chunk async for chunk in adapter.stream(request())]
+
+        assert "".join(chunk.text for chunk in chunks) == ""
+        assert chunks[-1].finish is ModelFinish.TRUNCATED
+
+    asyncio.run(scenario())
+
+
+def test_stream_normal_end_flushes_safe_held_text():
+    async def scenario():
+        events = [
+            {"choices": [{"delta": {"content": "safe http:"}, "finish_reason": None}]},
+            {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+        ]
+
+        async def handler(_request):
+            return httpx.Response(
+                200,
+                text="".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n",
+                headers={"content-type": "text/event-stream"},
+            )
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="configured-secret"),
+            httpx.MockTransport(handler),
+        )
+        assert "".join([chunk.text async for chunk in adapter.stream(request())]) == "safe http:"
+
+    asyncio.run(scenario())
+
+
+def test_stream_redaction_covers_every_exact_secret_split_and_overlapping_secrets():
+    async def emitted(chunks, primary, extra=()):
+        events = [
+            {"choices": [{"delta": {"content": chunk}, "finish_reason": "stop" if index == len(chunks) - 1 else None}]}
+            for index, chunk in enumerate(chunks)
+        ]
+
+        async def handler(_request):
+            return httpx.Response(
+                200,
+                text="".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n",
+                headers={"content-type": "text/event-stream"},
+            )
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key=primary),
+            httpx.MockTransport(handler),
+            redaction_secrets=extra,
+        )
+        return "".join([chunk.text async for chunk in adapter.stream(request())])
+
+    async def scenario():
+        primary = "N04-exact-secret"
+        for split in range(1, len(primary)):
+            assert primary not in await emitted([primary[:split], primary[split:]], primary)
+        assert primary not in await emitted(list(primary), primary)
+
+        shorter = "shared-secret"
+        longer = "shared-secret-with-suffix"
+        for split in range(1, len(longer)):
+            output = await emitted([longer[:split], longer[split:]], primary, (shorter, longer))
+            assert shorter not in output
+            assert longer not in output
+        output = await emitted(
+            [f"{longer} {shorter} {longer}"], primary, (shorter, longer)
+        )
+        assert primary not in output
+        assert shorter not in output
+        assert longer not in output
+        assert output.count("***") >= 3
+
+    asyncio.run(scenario())
+
+
+def test_stream_redaction_handles_split_headers_and_proxy_urls_without_corrupting_normal_words():
+    async def scenario():
+        events = [
+            {"choices": [{"delta": {"content": "Authorization: Bearer provider-"}, "finish_reason": None}]},
+            {"choices": [{"delta": {"content": "secret\nhttp:"}, "finish_reason": None}]},
+            {"choices": [{"delta": {"content": "//proxy-user:proxy-pass@example.test/a?token=url-token design assignment"}, "finish_reason": "stop"}]},
+        ]
+
+        async def handler(_request):
+            return httpx.Response(
+                200,
+                text="".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n",
+                headers={"content-type": "text/event-stream"},
+            )
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="configured-secret"),
+            httpx.MockTransport(handler),
+        )
+        output = "".join([chunk.text async for chunk in adapter.stream(request())])
+
+        assert "provider-secret" not in output
+        assert "proxy-user" not in output
+        assert "proxy-pass" not in output
+        assert "url-token" not in output
+        assert "design assignment" in output
+
+    asyncio.run(scenario())
+
+
+def test_stream_redaction_covers_every_sensitive_syntax_split():
+    async def emitted(chunks):
+        events = [
+            {"choices": [{"delta": {"content": chunk}, "finish_reason": "stop" if index == len(chunks) - 1 else None}]}
+            for index, chunk in enumerate(chunks)
+        ]
+
+        async def handler(_request):
+            return httpx.Response(
+                200,
+                text="".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n",
+                headers={"content-type": "text/event-stream"},
+            )
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="configured-secret"),
+            httpx.MockTransport(handler),
+        )
+        return "".join([chunk.text async for chunk in adapter.stream(request())])
+
+    async def scenario():
+        cases = (
+            ("token: token-value-must-not-escape done", "token-value-must-not-escape"),
+            ("token = spaced-token-value-must-not-escape done", "spaced-token-value-must-not-escape"),
+            ("token[] = bracket-token-value-must-not-escape done", "bracket-token-value-must-not-escape"),
+            ("api-key = hyphen-key-value-must-not-escape done", "hyphen-key-value-must-not-escape"),
+            ("my_token = underscore-key-value-must-not-escape done", "underscore-key-value-must-not-escape"),
+            ("session-id = session-key-value-must-not-escape done", "session-key-value-must-not-escape"),
+            ("Authorization: Bearer header-value-must-not-escape\nnext", "header-value-must-not-escape"),
+            ("Cookie: cookie-value-must-not-escape\nnext", "cookie-value-must-not-escape"),
+            ('{"api_key": "json-value-must-not-escape"}', "json-value-must-not-escape"),
+            ('{"api_key":"json-value-before-space-must-not-escape"} done', "json-value-before-space-must-not-escape"),
+            ('"api_key":"bare-json-value-before-space-must-not-escape" done', "bare-json-value-before-space-must-not-escape"),
+            ('{"api_key" : "spaced-json-value-must-not-escape"}', "spaced-json-value-must-not-escape"),
+        )
+        for value, secret in cases:
+            for split in range(1, len(value)):
+                output = await emitted([value[:split], value[split:]])
+                assert secret not in output, (value, split, output)
+            assert secret not in await emitted(list(value))
+
+        output = await emitted([
+            'prefix {"api_key":"first-secret"} mid {"',
+            'token":"second-secret"} tail',
+        ])
+        assert "first-secret" not in output
+        assert "second-secret" not in output
+
+    asyncio.run(scenario())
+
+
+def test_stream_redaction_keeps_escaped_quoted_values_across_every_split():
+    async def emitted(chunks):
+        events = [
+            {"choices": [{"delta": {"content": chunk}, "finish_reason": "stop" if index == len(chunks) - 1 else None}]}
+            for index, chunk in enumerate(chunks)
+        ]
+
+        async def handler(_request):
+            return httpx.Response(
+                200,
+                text="".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n",
+                headers={"content-type": "text/event-stream"},
+            )
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="configured-secret"),
+            httpx.MockTransport(handler),
+        )
+        return "".join([chunk.text async for chunk in adapter.stream(request())])
+
+    async def scenario():
+        value = r'{"token":"escaped-value-\"must-not-escape"}'
+        for chunks in ([value[:split], value[split:]] for split in range(1, len(value))):
+            output = await emitted(chunks)
+            assert "escaped-value" not in output
+            assert "must-not-escape" not in output
+        output = await emitted([value])
+        assert "escaped-value" not in output
+        assert "must-not-escape" not in output
+        output = await emitted(list(value))
+        assert "escaped-value" not in output
+        assert "must-not-escape" not in output
+
+    asyncio.run(scenario())
+
+
+def test_stream_error_and_cancellation_discard_held_redaction_tail():
+    class PartialThenBlock(httpx.AsyncByteStream):
+        def __init__(self):
+            self.started = asyncio.Event()
+            self.closed = False
+
+        async def __aiter__(self):
+            yield b'data: {"choices":[{"delta":{"content":"held-secret"}}]}\n\n'
+            self.started.set()
+            await asyncio.Event().wait()
+
+        async def aclose(self):
+            self.closed = True
+
+    async def scenario():
+        secret = "held-secret-suffix"
+        error_source = TrackingStream(
+            [b'data: {"choices":[{"delta":{"content":"held-secret"}}]}\n\n'],
+            error=httpx.ReadError("provider disconnected", request=httpx.Request("POST", "https://example.test")),
+        )
+
+        async def errored(_request):
+            return httpx.Response(200, stream=error_source)
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key=secret),
+            httpx.MockTransport(errored),
+        )
+        output = []
+        with pytest.raises(ModelAdapterError) as error:
+            async for chunk in adapter.stream(request()):
+                output.append(chunk.text)
+        assert error.value.code == "MODEL_NETWORK_ERROR"
+        assert "held-secret" not in "".join(output)
+        assert error_source.closed
+
+        cancelled_source = PartialThenBlock()
+
+        async def blocked(_request):
+            return httpx.Response(200, stream=cancelled_source)
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key=secret),
+            httpx.MockTransport(blocked),
+        )
+        stream = adapter.stream(request())
+        task = asyncio.create_task(anext(stream))
+        await cancelled_source.started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert cancelled_source.closed
+
+    asyncio.run(scenario())
+
+
+def test_gemini_uses_only_internal_bytes_for_media_and_validates_structured_output():
+    async def scenario():
+        image = b"\x89PNG\r\n\x1a\ntrusted-artifact"
+        schema = {
+            "type": "object",
+            "properties": {"ok": {"type": "boolean"}},
+            "required": ["ok"],
+            "additionalProperties": False,
+        }
+
+        async def handler(http_request):
+            body = json.loads(http_request.content)
+            assert body["contents"] == [{"role": "user", "parts": [
+                {"text": "Inspect this internal artifact."},
+                {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(image).decode("ascii")}},
+            ]}]
+            assert body["generationConfig"] == {
+                "maxOutputTokens": 1024,
+                "responseMimeType": "application/json",
+                "responseSchema": schema,
+            }
+            return httpx.Response(200, json={
+                "candidates": [{
+                    "content": {"parts": [{"text": '{"ok":true}'}]},
+                    "finishReason": "STOP",
+                }],
+            })
+
+        response = await ModelAdapter(
+            ModelConfig(provider="gemini", model="gemini-test", api_key="synthetic-secret"),
+            httpx.MockTransport(handler),
+        ).complete(ModelRequest(
+            messages=[ModelMessage(role="user", content="Inspect this internal artifact.")],
+            media=[ModelMediaInput(mediaType="image", mimeType="image/png", data=image)],
+            responseSchema=schema,
+        ))
+
+        assert response.finish is ModelFinish.COMPLETE
+        assert response.structured_output == {"ok": True}
+
+    asyncio.run(scenario())
+
+
+def test_media_and_structured_requests_are_rejected_for_non_gemini_protocols():
+    async def scenario():
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(lambda _request: httpx.Response(200, json={})),
+        )
+        with pytest.raises(ModelAdapterError) as error:
+            await adapter.complete(ModelRequest(
+                messages=[ModelMessage(role="user", content="Inspect")],
+                media=[ModelMediaInput(mediaType="image", mimeType="image/png", data=b"trusted")],
+            ))
+        assert error.value.code == "MODEL_CAPABILITY_UNSUPPORTED"
+
+    asyncio.run(scenario())
+
+
+def test_model_response_and_tool_arguments_have_bounded_byte_reads():
+    async def scenario():
+        async def oversized_body(_request):
+            return httpx.Response(200, content=b"{" + b"x" * 128 + b"}")
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(oversized_body),
+            limits=ModelResourceLimits(max_response_bytes=64),
+        )
+        with pytest.raises(ModelAdapterError) as error:
+            await adapter.complete(request())
+        assert error.value.code == "MODEL_RESPONSE_TOO_LARGE"
+
+        async def oversized_arguments(_request):
+            return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [{
+                "id": "call-1", "function": {
+                    "name": "platform_search", "arguments": json.dumps({"value": "x" * 128}),
+                },
+            }]}, "finish_reason": "tool_calls"}]})
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(oversized_arguments),
+            limits=ModelResourceLimits(max_tool_argument_bytes=64),
+        )
+        with pytest.raises(ModelAdapterError) as error:
+            await adapter.complete(request())
+        assert error.value.code == "MODEL_TOOL_ARGUMENT_TOO_LARGE"
+
+    asyncio.run(scenario())
+
+
+def test_resource_limits_accept_exact_boundaries_and_reject_every_overage():
+    async def scenario():
+        response_payload = json.dumps({
+            "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+        }).encode()
+
+        async def exact_response(_request):
+            return httpx.Response(200, content=response_payload)
+
+        exact = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(exact_response),
+            limits=ModelResourceLimits(max_response_bytes=len(response_payload)),
+        )
+        assert (await exact.complete(request())).text == "ok"
+
+        async def too_large_response(_request):
+            return httpx.Response(200, content=response_payload)
+
+        oversized = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(too_large_response),
+            limits=ModelResourceLimits(max_response_bytes=len(response_payload) - 1),
+        )
+        with pytest.raises(ModelAdapterError, match="too large") as error:
+            await oversized.complete(request())
+        assert error.value.code == "MODEL_RESPONSE_TOO_LARGE"
+
+        event = json.dumps({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}).encode()
+        stream_payload = b"data: " + event + b"\n\ndata: [DONE]\n\n"
+
+        async def stream_handler(_request):
+            return httpx.Response(200, content=stream_payload)
+
+        exact_stream = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(stream_handler),
+            limits=ModelResourceLimits(max_sse_event_bytes=len(event)),
+        )
+        assert "".join([chunk.text async for chunk in exact_stream.stream(request())]) == "ok"
+
+        too_large_event = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(stream_handler),
+            limits=ModelResourceLimits(max_sse_event_bytes=len(event) - 1),
+        )
+        with pytest.raises(ModelAdapterError) as error:
+            async for _ in too_large_event.stream(request()):
+                pass
+        assert error.value.code == "MODEL_STREAM_EVENT_TOO_LARGE"
+
+        too_large_stream = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(stream_handler),
+            limits=ModelResourceLimits(
+                max_sse_event_bytes=len(event), max_stream_bytes=len(stream_payload) - 1,
+            ),
+        )
+        with pytest.raises(ModelAdapterError) as error:
+            async for _ in too_large_stream.stream(request()):
+                pass
+        assert error.value.code == "MODEL_STREAM_TOO_LARGE"
+
+        schema = {"type": "object"}
+        schema_bytes = len(json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode())
+        media = ModelMediaInput(mediaType="image", mimeType="image/png", data=b"1234")
+
+        async def gemini_handler(_request):
+            return httpx.Response(200, json={
+                "candidates": [{"content": {"parts": [{"text": "{}"}]}, "finishReason": "STOP"}],
+            })
+
+        exact_media = ModelAdapter(
+            ModelConfig(provider="gemini", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(gemini_handler),
+            limits=ModelResourceLimits(
+                max_media_items=1,
+                max_media_item_bytes=4,
+                max_media_total_bytes=4,
+                max_structured_payload_bytes=schema_bytes,
+            ),
+        )
+        assert (await exact_media.complete(ModelRequest(
+            messages=[ModelMessage(role="user", content="Inspect")], media=[media], responseSchema=schema,
+        ))).structured_output == {}
+
+        for media_items, limits, expected in (
+            ([ModelMediaInput(mediaType="image", mimeType="image/png", data=b"12345")],
+             ModelResourceLimits(max_media_item_bytes=4), "MODEL_MEDIA_TOO_LARGE"),
+            ([media, media], ModelResourceLimits(max_media_items=1), "MODEL_MEDIA_COUNT_EXCEEDED"),
+            ([ModelMediaInput(mediaType="image", mimeType="image/png", data=b"12"),
+              ModelMediaInput(mediaType="image", mimeType="image/png", data=b"34")],
+             ModelResourceLimits(max_media_items=2, max_media_total_bytes=3), "MODEL_MEDIA_TOTAL_TOO_LARGE"),
+        ):
+            adapter = ModelAdapter(
+                ModelConfig(provider="gemini", model="test", api_key="synthetic-secret"),
+                httpx.MockTransport(gemini_handler), limits=limits,
+            )
+            with pytest.raises(ModelAdapterError) as error:
+                await adapter.complete(ModelRequest(
+                    messages=[ModelMessage(role="user", content="Inspect")], media=media_items,
+                ))
+            assert error.value.code == expected
+
+        structured_overage = ModelAdapter(
+            ModelConfig(provider="gemini", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(gemini_handler),
+            limits=ModelResourceLimits(max_structured_payload_bytes=schema_bytes - 1),
+        )
+        with pytest.raises(ModelAdapterError) as error:
+            await structured_overage.complete(ModelRequest(
+                messages=[ModelMessage(role="user", content="Inspect")], responseSchema=schema,
+            ))
+        assert error.value.code == "MODEL_STRUCTURED_PAYLOAD_TOO_LARGE"
+
+    asyncio.run(scenario())
+
+
+def test_sse_parser_accepts_many_individually_bounded_events_in_one_transport_chunk():
+    async def scenario():
+        first = json.dumps({"choices": [{"delta": {"content": "a"}, "finish_reason": None}]}).encode()
+        second = json.dumps({"choices": [{"delta": {"content": "b"}, "finish_reason": "stop"}]}).encode()
+        content = b"data: " + first + b"\n\ndata: " + second + b"\n\ndata: [DONE]\n\n"
+
+        async def handler(_request):
+            return httpx.Response(200, content=content)
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(handler),
+            limits=ModelResourceLimits(max_sse_event_bytes=max(len(first), len(second))),
+        )
+        assert "".join([chunk.text async for chunk in adapter.stream(request())]) == "ab"
+
+    asyncio.run(scenario())
+
+
+def test_sse_parser_tracks_multiline_and_unterminated_event_sizes():
+    async def scenario():
+        lines = [b'{"padding":['] + [b"null,"] * 128 + [
+            b'null],"choices":[{"delta":{"content":"x"},"finish_reason":"stop"}]}'
+        ]
+        payload = b"\n".join(lines)
+        content = b"".join(b"data: " + line + b"\n" for line in lines) + b"\n"
+
+        async def multiline_handler(_request):
+            return httpx.Response(200, content=content)
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(multiline_handler),
+            limits=ModelResourceLimits(max_sse_event_bytes=len(payload)),
+        )
+        assert "".join([chunk.text async for chunk in adapter.stream(request())]) == "x"
+
+        event = json.dumps({
+            "choices": [{"delta": {"content": "x"}, "finish_reason": "stop"}],
+        }).encode()
+
+        async def unterminated_handler(_request):
+            return httpx.Response(200, content=b"data: " + event)
+
+        adapter = ModelAdapter(
+            ModelConfig(provider="openai", model="test", api_key="synthetic-secret"),
+            httpx.MockTransport(unterminated_handler),
+            limits=ModelResourceLimits(max_sse_event_bytes=len(event) - 1),
+        )
+        with pytest.raises(ModelAdapterError) as error:
+            async for _ in adapter.stream(request()):
+                pass
+        assert error.value.code == "MODEL_STREAM_EVENT_TOO_LARGE"
+
+    asyncio.run(scenario())
+
+
 def test_custom_endpoint_uses_openai_protocol_without_required_key():
     async def scenario():
         async def handler(http_request):
@@ -470,7 +1119,7 @@ def test_gemini_tool_definition_mapping_and_function_call_parsing():
                 {"choices": [{"delta": {"content": "Hel"}, "finish_reason": None}]},
                 {"choices": [{"delta": {"content": "lo"}, "finish_reason": "stop"}]},
             ],
-            [("Hel", None), ("lo", "stop")],
+            [("Hello", "stop")],
             "/chat/completions",
         ),
         (
@@ -479,7 +1128,7 @@ def test_gemini_tool_definition_mapping_and_function_call_parsing():
                 {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hi"}},
                 {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
             ],
-            [("Hi", None), ("", "end_turn")],
+            [("Hi", "end_turn")],
             "/messages",
         ),
         (
@@ -755,7 +1404,7 @@ def test_malformed_stream_events_are_stable_and_close_resource(event):
 def test_midstream_connection_error_is_stable_and_closes_resource():
     async def scenario():
         source = TrackingStream(
-            [b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'],
+            [b'data: {"choices":[{"delta":{"content":"Hi."}}]}\n\n'],
             error=httpx.ReadError(
                 "synthetic-secret stream detail",
                 request=httpx.Request("POST", "https://api.openai.com"),
@@ -773,7 +1422,7 @@ def test_midstream_connection_error_is_stable_and_closes_resource():
         with pytest.raises(ModelAdapterError) as error:
             async for chunk in adapter.stream(request()):
                 chunks.append(chunk.text)
-        assert chunks == ["Hi"]
+        assert chunks == ["Hi."]
         assert error.value.code == "MODEL_NETWORK_ERROR"
         assert "synthetic-secret" not in str(error.value)
         assert error.value.__cause__ is None
@@ -784,7 +1433,7 @@ def test_midstream_connection_error_is_stable_and_closes_resource():
 
 def test_stream_timeout_is_total_and_closes_resource():
     async def scenario():
-        event = b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n'
+        event = b'data: {"choices":[{"delta":{"content":"x."}}]}\n\n'
         source = TrackingStream([event, event, event], delay=0.03)
 
         async def streamed(_request):

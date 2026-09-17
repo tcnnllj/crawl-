@@ -2,9 +2,9 @@
 
 本地优先的多平台采集与 AI 分析桌面应用。源码仓库：[tcnnllj/crawl-](https://github.com/tcnnllj/crawl-)。
 
-当前源码已完成 **V2-1 / N03 API 简化与内部模型路由**，版本快照仍为 `1.0.0-ai7`。支持七平台采集、任务/结果/账号管理、API 服务连接和单次 AI 工作区；模型 API Key 仅持久化到当前用户 Windows Credential Manager，普通设置页不再要求填写模型名或 Endpoint。
+当前源码已完成 **V2-2 / N04 模型能力契约与多模态基础** 的本地契约门禁，版本快照仍为 `1.0.0-ai7`。支持七平台采集、任务/结果/账号管理、API 服务连接和单次 AI 工作区；模型 API Key 仅持久化到当前用户 Windows Credential Manager，普通设置页不再要求填写模型名或 Endpoint。
 
-AI 对话和报告仍不持久化，真实模型/平台 Agent E2E 与 clean-install AI 验收尚未完成。Research、版本化 Evidence、可替换引擎和多模态能力仍是后续 V2 目标。
+AI 对话和报告仍不持久化，真实模型/平台 Agent E2E 与 clean-install AI 验收仍为 NOT_RUN。N04 区分目录声明和当前连接已验证的 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 状态，并提供受限内部图像/音频探测；这不是用户媒体上传或视频分析工作流。Research、版本化 Evidence、可替换引擎及视频/时间轴证据仍是后续 V2 目标。
 
 ## 文档入口
 

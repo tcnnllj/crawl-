@@ -42,6 +42,7 @@ def response(payload, usage=None):
         provider=ModelProvider.OPENAI,
         model="fake-model",
         text=json.dumps(payload),
+        finish_reason="stop",
         usage=usage or ModelUsage(),
     )
 
@@ -162,7 +163,9 @@ def test_record_limit_empty_input_missing_dataset_and_data_limit_are_safe(tmp_pa
 
 
 @pytest.mark.parametrize("model_response, code", [
-    (ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="not json"), "ANALYSIS_RESPONSE_INVALID"),
+    (ModelResponse(
+        provider=ModelProvider.OPENAI, model="fake-model", text="not json", finish_reason="stop"
+    ), "ANALYSIS_RESPONSE_INVALID"),
     (response(analysis_payload("made-up")), "ANALYSIS_RESPONSE_INVALID"),
     (ModelAdapterError("MODEL_AUTH_FAILED", "Authorization: provider-secret"), "ANALYSIS_MODEL_ERROR"),
 ])
@@ -281,15 +284,15 @@ def test_registry_and_agent_complete_query_analyze_report_without_crawler(tmp_pa
 
     def report_call(request):
         analysis = request.messages[-1].tool_result.data
-        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[ToolCall(
+        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", finish_reason="tool_calls", tool_calls=[ToolCall(
             id="report", name="generate_report", arguments={"analysis": analysis},
         )])
 
     model = FakeModel(
-        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[ToolCall(
+        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", finish_reason="tool_calls", tool_calls=[ToolCall(
             id="query", name="query_results", arguments={"taskId": task.id, "datasetId": dataset_id},
         )]),
-        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[ToolCall(
+        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", finish_reason="tool_calls", tool_calls=[ToolCall(
             id="analysis", name="analyze_dataset", arguments={
                 "taskId": task.id, "datasetId": dataset_id, "analysisGoal": "Find patterns.",
             },
@@ -297,7 +300,7 @@ def test_registry_and_agent_complete_query_analyze_report_without_crawler(tmp_pa
         response(analysis_payload()),
         report_call,
         response(report_payload()),
-        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="Report complete."),
+        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="Report complete.", finish_reason="stop"),
     )
     registry = ToolRegistry(FakeTaskService(result_service), result_service)
     from backend.agent_runtime import AgentRequest, AgentRuntime
@@ -318,13 +321,13 @@ def test_agent_can_discover_a_new_task_dataset_and_complete_the_controlled_flow(
         task_id = request.messages[-1].tool_result.data["taskId"]
         await wait_for(task_service, task_id, TaskStatus.RUNNING)
         engine.finish()
-        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[
+        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", finish_reason="tool_calls", tool_calls=[
             ToolCall(id="status", name="get_task_status", arguments={"taskId": task_id, "waitSeconds": 1}),
         ])
 
     def query_call(request):
         status = request.messages[-1].tool_result.data
-        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[
+        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", finish_reason="tool_calls", tool_calls=[
             ToolCall(id="query", name="query_results", arguments={
                 "taskId": status["taskId"], "datasetId": status["datasets"][0]["datasetId"],
             }),
@@ -332,7 +335,7 @@ def test_agent_can_discover_a_new_task_dataset_and_complete_the_controlled_flow(
 
     def analysis_call(request):
         page = request.messages[-1].tool_result.data
-        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[
+        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", finish_reason="tool_calls", tool_calls=[
             ToolCall(id="analysis", name="analyze_dataset", arguments={
                 "taskId": page["taskId"], "datasetId": page["datasetId"],
                 "analysisGoal": "Summarize the public signal.",
@@ -340,14 +343,14 @@ def test_agent_can_discover_a_new_task_dataset_and_complete_the_controlled_flow(
         ])
 
     def report_call(request):
-        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[
+        return ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", finish_reason="tool_calls", tool_calls=[
             ToolCall(id="report", name="generate_report", arguments={
                 "analysis": request.messages[-1].tool_result.data,
             }),
         ])
 
     model = FakeModel(
-        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", tool_calls=[
+        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="", finish_reason="tool_calls", tool_calls=[
             ToolCall(id="search", name="platform_search", arguments={"platform": "xhs", "keywords": "AI"}),
         ]),
         complete_search,
@@ -356,7 +359,7 @@ def test_agent_can_discover_a_new_task_dataset_and_complete_the_controlled_flow(
         response(analysis_payload("AI")),
         report_call,
         response(report_payload("AI")),
-        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="Report complete."),
+        ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="Report complete.", finish_reason="stop"),
     )
     registry = ToolRegistry(task_service, result_service)
     registry.TASK_STATUS_POLL_SECONDS = 0.01

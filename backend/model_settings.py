@@ -16,14 +16,14 @@ from .credential_store import (
     CredentialStore,
     CredentialStoreError,
 )
-from .model_catalog import ModelRole, ProviderCatalog, ProviderPresetResponse
+from .capability_probe import CapabilityProbe, CapabilityProbeResult
+from .model_capabilities import CapabilitySnapshot, CapabilityStatus, ModelCapability
+from .model_catalog import ModelRole, ProviderCatalog, ProviderPreset, ProviderPresetResponse
 from .model_adapter import (
     ModelAdapter,
     ModelAdapterError,
     ModelConfig,
-    ModelMessage,
     ModelProvider,
-    ModelRequest,
     normalize_model_api_key,
 )
 from .model_router import ModelRouter, ModelRouterError, ResolvedModel
@@ -185,6 +185,7 @@ class ModelConnectionResponse(BaseModel):
     credential_present: bool = Field(alias="credentialPresent")
     connection_status: str = Field(alias="connectionStatus")
     text_capability_status: str = Field(alias="textCapabilityStatus")
+    capabilities: list[CapabilitySnapshot]
     catalog_version: str | None = Field(default=None, alias="catalogVersion")
     actual_model: str | None = Field(default=None, alias="actualModel")
     legacy: bool = False
@@ -203,6 +204,13 @@ class ModelSettingsService:
         "MODEL_INVALID_CONFIG", "MODEL_REQUEST_INVALID", "MODEL_TIMEOUT",
         "MODEL_NETWORK_ERROR", "MODEL_RESPONSE_INVALID", "MODEL_AUTH_FAILED",
         "MODEL_RATE_LIMITED", "MODEL_SERVICE_ERROR", "MODEL_REQUEST_REJECTED",
+        "MODEL_CAPABILITY_UNSUPPORTED", "MODEL_CAPABILITY_NOT_VERIFIED",
+        "MODEL_FINISH_UNKNOWN", "MODEL_OUTPUT_REFUSED", "MODEL_OUTPUT_CANCELLED",
+        "MODEL_OUTPUT_TRUNCATED", "MODEL_MEDIA_INVALID", "MODEL_MEDIA_COUNT_EXCEEDED",
+        "MODEL_MEDIA_TOO_LARGE", "MODEL_MEDIA_TOTAL_TOO_LARGE", "MODEL_RESPONSE_TOO_LARGE",
+        "MODEL_STREAM_TOO_LARGE", "MODEL_STREAM_EVENT_TOO_LARGE",
+        "MODEL_STRUCTURED_PAYLOAD_TOO_LARGE", "MODEL_STRUCTURED_OUTPUT_INVALID",
+        "MODEL_TOOL_ARGUMENT_TOO_LARGE",
     })
 
     def __init__(
@@ -220,7 +228,7 @@ class ModelSettingsService:
         self.router = ModelRouter(self.catalog)
         self._lock = threading.Lock()
         self._pending_default_profiles: set[str] = set()
-        self._validated_profiles: set[str] = set()
+        self._capability_snapshots: dict[str, dict[ModelCapability, CapabilitySnapshot]] = {}
 
     def list_provider_presets(self) -> list[ProviderPresetResponse]:
         return [ProviderPresetResponse.from_preset(preset) for preset in self.catalog.list_presets()]
@@ -347,6 +355,8 @@ class ModelSettingsService:
             raise
         if value.is_default is False or not enabled:
             self._pending_default_profiles.discard(profile_id)
+        if profile is not current:
+            self._invalidate_capabilities(profile_id)
         return self._connection_response(profile)
 
     def _connect(self):
@@ -471,7 +481,7 @@ class ModelSettingsService:
             raise
         if value.is_default is not None or not value.enabled:
             self._pending_default_profiles.discard(profile_id)
-        self._validated_profiles.discard(profile_id)
+        self._invalidate_capabilities(profile_id)
         return self._response(profile, self.default_profile_id())
 
     def delete_profile(self, profile_id: str) -> None:
@@ -494,7 +504,7 @@ class ModelSettingsService:
             # The profile remains traceable (without a credential) and deletion can be retried.
             raise ModelSettingsError("MODEL_PROFILE_DELETE_FAILED") from exc
         self._pending_default_profiles.discard(profile_id)
-        self._validated_profiles.discard(profile_id)
+        self._invalidate_capabilities(profile_id)
 
     def set_credential(self, profile_id: str, value: str) -> bool:
         profile = self.get_profile(profile_id)
@@ -522,7 +532,7 @@ class ModelSettingsService:
             raise self._credential_error(exc) from None
         finally:
             del secret
-        self._validated_profiles.discard(profile_id)
+        self._invalidate_capabilities(profile_id)
         if profile_id in self._pending_default_profiles:
             self._set_default_profile_id(profile_id)
             self._pending_default_profiles.discard(profile_id)
@@ -537,7 +547,7 @@ class ModelSettingsService:
                 deleted = False
             else:
                 raise self._credential_error(exc) from None
-        self._validated_profiles.discard(profile_id)
+        self._invalidate_capabilities(profile_id)
         return deleted
 
     def resolve_model_config(self, profile_id: str) -> ModelConfig:
@@ -605,6 +615,7 @@ class ModelSettingsService:
             resolved_candidates = self.router.resolve_candidates(profile, "TOOL_AGENT")
         except ModelRouterError as exc:
             raise ModelSettingsError(exc.code) from None
+        self._invalidate_capabilities(profile.id)
         try:
             for resolved in resolved_candidates:
                 config = ModelConfig(
@@ -616,9 +627,23 @@ class ModelSettingsService:
                 )
                 try:
                     model = self.make_model_adapter(config)
-                    await model.complete(ModelRequest(messages=[ModelMessage(role="user", content="Reply with OK.")]))
+                    probe = CapabilityProbe(model)
+                    text_result = await probe.verify(ModelCapability.TEXT)
+                    if not text_result.available:
+                        last_error_code = self._safe_model_error(text_result.error_code)
+                        if last_error_code not in {
+                            "MODEL_REQUEST_REJECTED", "MODEL_RESPONSE_INVALID",
+                            "MODEL_CAPABILITY_NOT_VERIFIED",
+                        }:
+                            break
+                        continue
                     self._remember_route(profile, resolved)
-                    self._validated_profiles.add(profile.id)
+                    results = {ModelCapability.TEXT: text_result}
+                    preset = self.catalog.match_profile(profile.provider, resolved.endpoint)
+                    for capability in self._declared_capabilities(preset):
+                        if capability is not ModelCapability.TEXT:
+                            results[capability] = await probe.verify(capability)
+                    self._record_capability_results(profile, resolved, preset, results)
                     return ModelConnectionResult(
                         provider=config.provider,
                         model=config.model,
@@ -626,8 +651,8 @@ class ModelSettingsService:
                         latencyMs=int((perf_counter() - started) * 1000),
                     )
                 except ModelAdapterError as exc:
-                    last_error_code = exc.code if exc.code in self._MODEL_ERROR_CODES else "MODEL_SERVICE_ERROR"
-                    if exc.code not in {"MODEL_REQUEST_REJECTED", "MODEL_RESPONSE_INVALID"}:
+                    last_error_code = self._safe_model_error(exc.code)
+                    if last_error_code not in {"MODEL_REQUEST_REJECTED", "MODEL_RESPONSE_INVALID"}:
                         break
         except asyncio.CancelledError:
             raise
@@ -635,7 +660,7 @@ class ModelSettingsService:
             last_error_code = "MODEL_SERVICE_ERROR"
         finally:
             del secret
-        self._validated_profiles.discard(profile.id)
+        self._invalidate_capabilities(profile.id)
         first = resolved_candidates[0]
         return ModelConnectionResult(
             provider=first.provider,
@@ -644,6 +669,53 @@ class ModelSettingsService:
             latencyMs=int((perf_counter() - started) * 1000),
             errorCode=last_error_code,
         )
+
+    def _declared_capabilities(self, preset: ProviderPreset | None) -> tuple[ModelCapability, ...]:
+        return preset.capabilities if preset is not None else ()
+
+    def _record_capability_results(
+        self,
+        profile: ModelProfile,
+        resolved: ResolvedModel,
+        preset: ProviderPreset | None,
+        results: dict[ModelCapability, CapabilityProbeResult],
+    ) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        declared = frozenset(self._declared_capabilities(preset))
+        snapshots: dict[ModelCapability, CapabilitySnapshot] = {}
+        for capability in ModelCapability:
+            result = results.get(capability)
+            if result is not None:
+                status = CapabilityStatus.AVAILABLE if result.available else CapabilityStatus.UNKNOWN
+                verified_at = now if result.available else None
+                error_code = None if result.available else self._safe_model_error(result.error_code)
+            elif capability in declared:
+                status = CapabilityStatus.UNKNOWN
+                verified_at = None
+                error_code = None
+            else:
+                status = CapabilityStatus.UNKNOWN if preset is None else CapabilityStatus.UNAVAILABLE
+                verified_at = None
+                error_code = None
+            snapshots[capability] = CapabilitySnapshot(
+                connectionId=profile.id,
+                provider=resolved.provider.value,
+                actualModel=resolved.model,
+                catalogVersion=resolved.catalog_version,
+                capability=capability,
+                status=status,
+                catalogDeclared=capability in declared,
+                verifiedAt=verified_at,
+                errorCode=error_code,
+            )
+        self._capability_snapshots[profile.id] = snapshots
+
+    @classmethod
+    def _safe_model_error(cls, code: str | None) -> str:
+        return code if code in cls._MODEL_ERROR_CODES else "MODEL_SERVICE_ERROR"
+
+    def _invalidate_capabilities(self, profile_id: str) -> None:
+        self._capability_snapshots.pop(profile_id, None)
 
     def _remember_route(self, profile: ModelProfile, resolved: ResolvedModel) -> None:
         if profile.model == resolved.model and profile.base_url == resolved.endpoint:
@@ -665,6 +737,7 @@ class ModelSettingsService:
             raise
         except sqlite3.Error as exc:
             raise ModelSettingsError("MODEL_PROFILE_SAVE_FAILED") from exc
+        self._invalidate_capabilities(profile.id)
 
     def default_profile_id(self) -> str | None:
         if self.settings_service is not None:
@@ -807,14 +880,17 @@ class ModelSettingsService:
         except CredentialStoreError as exc:
             raise self._credential_error(exc) from None
         preset = self.catalog.match_profile(profile.provider, profile.base_url)
+        try:
+            resolved = self.router.resolve(profile, "TOOL_AGENT")
+        except ModelRouterError:
+            resolved = None
+        capabilities = self._connection_capabilities(profile, preset, resolved)
+        text_capability_status = next(
+            snapshot.status.value
+            for snapshot in capabilities
+            if snapshot.capability is ModelCapability.TEXT
+        )
         if preset is None:
-            capability_status = (
-                "unavailable"
-                if not profile.enabled or profile.provider is not ModelProvider.CUSTOM
-                else "available"
-                if profile.id in self._validated_profiles
-                else "unknown"
-            )
             return ModelConnectionResponse(
                 connectionId=profile.id,
                 providerPresetId="legacy-custom" if profile.provider is ModelProvider.CUSTOM else "legacy-unsupported",
@@ -823,16 +899,12 @@ class ModelSettingsService:
                 isDefault=profile.id == default_profile_id,
                 credentialPresent=present,
                 connectionStatus="legacy",
-                textCapabilityStatus=capability_status,
+                textCapabilityStatus=text_capability_status,
+                capabilities=capabilities,
+                catalogVersion=resolved.catalog_version if resolved else None,
+                actualModel=resolved.model if resolved else profile.model,
                 legacy=True,
             )
-        try:
-            resolved = self.router.resolve(profile, "TOOL_AGENT")
-            actual_model = resolved.model
-            catalog_version = resolved.catalog_version
-        except ModelRouterError:
-            actual_model = None
-            catalog_version = preset.catalog_version
         return ModelConnectionResponse(
             connectionId=profile.id,
             providerPresetId=preset.provider_preset_id,
@@ -841,14 +913,54 @@ class ModelSettingsService:
             isDefault=profile.id == default_profile_id,
             credentialPresent=present,
             connectionStatus=("disabled" if not profile.enabled else "configured" if present else "missing_credential"),
-            textCapabilityStatus=(
-                "unavailable"
-                if not profile.enabled
-                else "available"
-                if present and profile.id in self._validated_profiles
-                else "unknown"
-            ),
-            catalogVersion=catalog_version,
-            actualModel=actual_model,
+            textCapabilityStatus=text_capability_status,
+            capabilities=capabilities,
+            catalogVersion=resolved.catalog_version if resolved else preset.catalog_version,
+            actualModel=resolved.model if resolved else None,
             legacy=False,
         )
+
+    def _connection_capabilities(
+        self,
+        profile: ModelProfile,
+        preset: ProviderPreset | None,
+        resolved: ResolvedModel | None,
+    ) -> list[CapabilitySnapshot]:
+        declared = frozenset(self._declared_capabilities(preset))
+        actual_model = resolved.model if resolved else profile.model
+        catalog_version = (
+            resolved.catalog_version if resolved else preset.catalog_version if preset is not None else "legacy"
+        )
+        provider = (resolved.provider if resolved else profile.provider).value
+        cached = self._capability_snapshots.get(profile.id, {})
+        snapshots: list[CapabilitySnapshot] = []
+        for capability in ModelCapability:
+            snapshot = cached.get(capability)
+            if not profile.enabled:
+                status = CapabilityStatus.UNAVAILABLE
+                snapshot = None
+            if snapshot and (
+                snapshot.provider == provider
+                and snapshot.actual_model == actual_model
+                and snapshot.catalog_version == catalog_version
+            ):
+                snapshots.append(snapshot)
+                continue
+            if profile.enabled and preset is None:
+                status = (
+                    CapabilityStatus.UNKNOWN
+                    if profile.provider is ModelProvider.CUSTOM
+                    else CapabilityStatus.UNAVAILABLE
+                )
+            elif profile.enabled:
+                status = CapabilityStatus.UNKNOWN if capability in declared else CapabilityStatus.UNAVAILABLE
+            snapshots.append(CapabilitySnapshot(
+                connectionId=profile.id,
+                provider=provider,
+                actualModel=actual_model,
+                catalogVersion=catalog_version,
+                capability=capability,
+                status=status,
+                catalogDeclared=capability in declared,
+            ))
+        return snapshots

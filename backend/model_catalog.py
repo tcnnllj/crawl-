@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field
 
 from .model_adapter import ModelProvider
+from .model_capabilities import ModelCapability
 
 
 ModelRole = Literal["TEXT_RESEARCH", "TOOL_AGENT"]
@@ -27,6 +28,7 @@ class ProviderPreset:
     protocol: str
     candidate_models: tuple[CandidateModel, ...]
     known_capabilities: tuple[str, ...]
+    capabilities: tuple[ModelCapability, ...]
     safe_defaults: dict[str, int | float | str]
     catalog_version: str
     verified_at: str
@@ -42,6 +44,7 @@ class ProviderPresetResponse(BaseModel):
     display_name: str = Field(alias="displayName")
     region_preset: str | None = Field(alias="regionPreset")
     known_capabilities: list[str] = Field(alias="knownCapabilities")
+    capabilities: list[ModelCapability]
     catalog_version: str = Field(alias="catalogVersion")
     verified_at: str = Field(alias="verifiedAt")
 
@@ -53,13 +56,14 @@ class ProviderPresetResponse(BaseModel):
             displayName=preset.display_name,
             regionPreset=preset.region_preset,
             knownCapabilities=list(preset.known_capabilities),
+            capabilities=list(preset.capabilities),
             catalogVersion=preset.catalog_version,
             verifiedAt=preset.verified_at,
         )
 
 
-CATALOG_VERSION = "2026-09-14"
-VERIFIED_AT = "2026-09-14"
+CATALOG_VERSION = "2026-09-16"
+VERIFIED_AT = "2026-09-16"
 
 
 PRESETS: tuple[ProviderPreset, ...] = (
@@ -74,6 +78,7 @@ PRESETS: tuple[ProviderPreset, ...] = (
             CandidateModel("gpt-4.1", ("TEXT_RESEARCH", "TOOL_AGENT")),
         ),
         known_capabilities=("text_research", "tool_agent"),
+        capabilities=(ModelCapability.TEXT, ModelCapability.TOOL_CALLING),
         safe_defaults={"timeoutSeconds": 60, "maxTokens": 1024},
         catalog_version=CATALOG_VERSION,
         verified_at=VERIFIED_AT,
@@ -90,6 +95,7 @@ PRESETS: tuple[ProviderPreset, ...] = (
             CandidateModel("qwen-max", ("TEXT_RESEARCH", "TOOL_AGENT")),
         ),
         known_capabilities=("text_research", "tool_agent"),
+        capabilities=(ModelCapability.TEXT, ModelCapability.TOOL_CALLING),
         safe_defaults={"timeoutSeconds": 60, "maxTokens": 1024},
         catalog_version=CATALOG_VERSION,
         verified_at=VERIFIED_AT,
@@ -106,6 +112,7 @@ PRESETS: tuple[ProviderPreset, ...] = (
             CandidateModel("deepseek-reasoner", ("TEXT_RESEARCH",)),
         ),
         known_capabilities=("text_research", "tool_agent"),
+        capabilities=(ModelCapability.TEXT, ModelCapability.TOOL_CALLING),
         safe_defaults={"timeoutSeconds": 60, "maxTokens": 1024},
         catalog_version=CATALOG_VERSION,
         verified_at=VERIFIED_AT,
@@ -122,6 +129,7 @@ PRESETS: tuple[ProviderPreset, ...] = (
             CandidateModel("claude-haiku-4-5-20251001", ("TEXT_RESEARCH", "TOOL_AGENT")),
         ),
         known_capabilities=("text_research", "tool_agent"),
+        capabilities=(ModelCapability.TEXT, ModelCapability.TOOL_CALLING),
         safe_defaults={"timeoutSeconds": 60, "maxTokens": 1024},
         catalog_version=CATALOG_VERSION,
         verified_at=VERIFIED_AT,
@@ -138,6 +146,13 @@ PRESETS: tuple[ProviderPreset, ...] = (
             CandidateModel("gemini-2.5-pro", ("TEXT_RESEARCH", "TOOL_AGENT")),
         ),
         known_capabilities=("text_research", "tool_agent"),
+        capabilities=(
+            ModelCapability.TEXT,
+            ModelCapability.TOOL_CALLING,
+            ModelCapability.STRUCTURED_OUTPUT,
+            ModelCapability.VISION,
+            ModelCapability.AUDIO_INPUT,
+        ),
         safe_defaults={"timeoutSeconds": 60, "maxTokens": 1024},
         catalog_version=CATALOG_VERSION,
         verified_at=VERIFIED_AT,

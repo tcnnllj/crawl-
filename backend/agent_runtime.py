@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .contract import redact_text, sanitize_recursive
 from .model_adapter import ModelAdapter, ModelAdapterError, ModelMessage, ModelRequest
+from .model_capabilities import ModelFinish
 from .tool_registry import ToolCall, ToolRegistry, ToolResult
 
 
@@ -38,7 +39,7 @@ class AgentResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     text: str = ""
-    status: Literal["completed", "error"]
+    status: Literal["completed", "incomplete", "error"]
     steps: int
     tool_calls_count: int
     error_code: str | None = None
@@ -49,6 +50,12 @@ _MODEL_ERROR_CODES = frozenset({
     "MODEL_INVALID_CONFIG", "MODEL_REQUEST_INVALID", "MODEL_TIMEOUT",
     "MODEL_NETWORK_ERROR", "MODEL_RESPONSE_INVALID", "MODEL_AUTH_FAILED",
     "MODEL_RATE_LIMITED", "MODEL_SERVICE_ERROR", "MODEL_REQUEST_REJECTED",
+    "MODEL_RESPONSE_TOO_LARGE", "MODEL_STREAM_TOO_LARGE", "MODEL_STREAM_EVENT_TOO_LARGE",
+    "MODEL_MEDIA_INVALID", "MODEL_MEDIA_COUNT_EXCEEDED", "MODEL_MEDIA_TOO_LARGE",
+    "MODEL_MEDIA_TOTAL_TOO_LARGE", "MODEL_STRUCTURED_PAYLOAD_TOO_LARGE",
+    "MODEL_STRUCTURED_OUTPUT_INVALID", "MODEL_TOOL_ARGUMENT_TOO_LARGE",
+    "MODEL_CAPABILITY_UNSUPPORTED", "MODEL_FINISH_UNKNOWN", "MODEL_OUTPUT_REFUSED",
+    "MODEL_OUTPUT_CANCELLED",
 })
 _TOOL_ERROR_CODES = frozenset({
     "TOOL_NOT_FOUND", "TOOL_INVALID_ARGUMENTS", "TOOL_UNAVAILABLE",
@@ -76,6 +83,7 @@ class AgentRuntime:
 
     MAX_TOOL_CALLS_PER_STEP = 8
     MAX_CONTEXT_CHARS = 200_000
+    MAX_OUTPUT_TOKENS = 4_096
 
     def __init__(self, model: ModelAdapter, registry: ToolRegistry):
         self.model = model
@@ -108,14 +116,31 @@ class AgentRuntime:
                     await _checkpoint(deadline)
                     tools = self.registry.list()
                     self._check_context(messages, tools)
-                    model_request = ModelRequest(messages=list(messages), tools=tools)
+                    model_request = ModelRequest(
+                        messages=list(messages), tools=tools, max_tokens=self.MAX_OUTPUT_TOKENS
+                    )
                     await _checkpoint(deadline)
                     steps += 1
                     response = await self.model.complete(model_request)
                     await _checkpoint(deadline)
                     if len(response.text) > self.MAX_CONTEXT_CHARS:
                         raise AgentRuntimeError("AGENT_CONTEXT_LIMIT")
+                    if response.finish is ModelFinish.TRUNCATED:
+                        return AgentResponse(
+                            text=redact_text(response.text), status="incomplete",
+                            steps=steps, tool_calls_count=tool_calls_count,
+                            error_code="AGENT_MODEL_TRUNCATED",
+                            model_error_code="MODEL_OUTPUT_TRUNCATED",
+                        )
+                    if response.finish is ModelFinish.CONTENT_FILTERED_OR_REFUSED:
+                        raise ModelAdapterError("MODEL_OUTPUT_REFUSED", "Model output was refused.")
+                    if response.finish is ModelFinish.CANCELLED:
+                        raise ModelAdapterError("MODEL_OUTPUT_CANCELLED", "Model output was cancelled.")
+                    if response.finish is not ModelFinish.COMPLETE and response.finish is not ModelFinish.TOOL_CALL:
+                        raise ModelAdapterError("MODEL_FINISH_UNKNOWN", "Model output did not finish safely.")
                     if not response.tool_calls:
+                        if response.finish is not ModelFinish.COMPLETE:
+                            raise ModelAdapterError("MODEL_RESPONSE_INVALID", "Model response cannot finish with tools.")
                         if not response.text:
                             raise ModelAdapterError("MODEL_RESPONSE_INVALID", "Model response is empty.")
                         text = redact_text(response.text)
@@ -124,6 +149,8 @@ class AgentRuntime:
                             text=text, status="completed",
                             steps=steps, tool_calls_count=tool_calls_count,
                         )
+                    if response.finish is not ModelFinish.TOOL_CALL:
+                        raise ModelAdapterError("MODEL_RESPONSE_INVALID", "Model response cannot execute tools.")
                     if len(response.tool_calls) > self.MAX_TOOL_CALLS_PER_STEP:
                         raise AgentRuntimeError("AGENT_TOOL_CALL_LIMIT")
                     safe_calls = [
