@@ -65,6 +65,10 @@ class CrawlerTask:
     exit_code: int | None = None
     error_code: str | None = None
     error_message: str | None = None
+    # Set only by the server-side Research execution context.  Manual and
+    # historical tasks deliberately remain unowned.
+    research_id: str | None = None
+    operation_fingerprint: str | None = None
 
     def transition_to(self, status: TaskStatus, now: datetime | None = None) -> None:
         if status == self.status:

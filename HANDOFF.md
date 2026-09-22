@@ -1,6 +1,6 @@
 # MediaCrawler Desktop 接手文档
 
-更新：2026-09-16。先读本文，再读 [SDD](SDD.md) 和当前任务涉及的专题文档；原问题、修复证据与后续计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
+更新：2026-09-22。先读本文，再读 [SDD](SDD.md) 和当前任务涉及的专题文档；原问题、修复证据与后续计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
 
 ## 当前基线
 
@@ -9,11 +9,12 @@ WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
 BASELINE_COMMIT: see current git HEAD for the V2-R1 handoff
 V1_SNAPSHOT: f09ab42 / v1.0.0-ai7
-CURRENT_PHASE: V2-2 / N04 — Model Capability Contract + Multimodal Foundation
+CURRENT_PHASE: V2-3 / N05 — Persistent Research Runtime & Async Research API
 V2_0_PASS: YES
 V2_1_PASS: YES
 N03_PASS: YES — revalidated
 N04_STATUS: PASS — local capability-contract gates complete; real provider/platform E2E remains NOT_RUN
+N05_STATUS: PASS — persistent Research runtime/API local acceptance complete; real provider/platform E2E remains NOT_RUN
 AI_7_STATUS: SOURCE_SNAPSHOT; real E2E / clean-install AI gates remain open
 NEXT_ALLOWED_WORK: proceed only to the user-selected next V2 stage
 UPSTREAM: E:\crawl\MediaCrawler-main
@@ -23,16 +24,20 @@ V2-0 / V2-1 的先前 PASS 在后续审查中被撤销；V2-R1 已以回归测�
 
 ## 实现与待办
 
-CURRENT IMPLEMENTED BASELINE：Task / Result Center / Account Center / Settings / API Connections / 内部 Model Catalog + Router / 单次内存 Agent；Windows 安装版基础链路、七平台真实 Search 和 AI-1 至 AI-6 已完成。V2-R1 证明应用只删除自身新建且登记的根、所有受控写入拒绝 reparse/junction、SQLite 读写故障使 scheduler 明确降级且不重复启动；N03 的 UI 会把实际显示的 default/fallback connectionId 传给 Agent，连接测试与 Agent 使用同一 TOOL_AGENT 路由。N04 已将目录声明与当前实际路由的能力快照分开，并加入受限图像/音频请求、资源边界、finish 归一化和跨 SSE 片段脱敏；本轮本地契约门禁已通过。
+CURRENT IMPLEMENTED BASELINE：Task / Result Center / Account Center / Settings / API Connections / 内部 Model Catalog + Router / 单次内存兼容 Agent，以及当前 N05 的持久 Research 控制面；Windows 安装版基础链路、七平台真实 Search 和 AI-1 至 AI-6 已完成。V2-R1 证明应用只删除自身新建且登记的根、所有受控写入拒绝 reparse/junction、SQLite 读写故障使 scheduler 明确降级且不重复启动；N03 的 UI 会把实际显示的 default/fallback connectionId 传给 Agent，连接测试与 Agent 使用同一 TOOL_AGENT 路由。N04 已将目录声明与当前实际路由的能力快照分开，并加入受限图像/音频请求、资源边界、finish 归一化和跨 SSE 片段脱敏；本轮本地契约门禁已通过。
 
-V2 TARGET：Research、版本化 Evidence、Engine Registry、视频/权重、持久可信报告和三导航仍是后续目标。N04 仅覆盖 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 的模型契约与受限内部图像/音频基础；它不宣称用户媒体上传、视频分析、抽帧、字幕、时间轴证据或视频研究流程。下一开发阶段范围以 Deep Review 的执行表为准；本次不包含 N05 Research 持久化，也不创建 Engine Registry。
+N05 已以 SQLite schema v10 保存 `ResearchRun`、`research_attempts` 和 Research 子任务归属；受认证的异步 Research API 立即返回 `researchId`，以服务端预算、检查点、取消、重启暂停和显式恢复控制执行。Research 创建与采集操作均有持久幂等边界，采集归属只能由服务端 Research context 写入；不保存凭据、原始 provider 错误、隐藏推理或完整隐藏 transcript。完整 Python 回归、前端测试/构建、Rust 检查/测试和包装源校验均已通过；真实 provider/platform Research E2E 仍未运行。
 
-Review Debt 当前 R01、R02、R03、R05、R08、R16 CLOSED（R01/R02/R05 已在 V2-R1 重新验证；R08/R16 仅在 N04 本地模型契约范围内关闭）；R04、R06、R07、R09-R15 仍 OPEN。真实 provider、媒体/视频和安装验收债务未由 N04 关闭。优先级、计划关闭阶段和验证证据以 [Review Debt 账本](docs/DEEP_REVIEW_2026-09-13.md) 为准。
+V2 TARGET：版本化 Evidence、安装式多引擎 Registry、视频/权重、持久可信报告和三导航仍是后续目标。未来目标是多个可安装引擎，MediaCrawler 只是其中一个；用户将可安装、更新、卸载、启用/禁用，并为每次 Research 选择允许的引擎集合。N05 没有实现 Engine Registry、引擎安装管理或引擎选择 UI。N04 仅覆盖 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 的模型契约与受限内部图像/音频基础；它不宣称用户媒体上传、视频分析、抽帧、字幕、时间轴证据或视频研究流程。下一开发阶段范围以 Deep Review 的执行表为准。
+
+Review Debt 当前 R01、R02、R03、R05、R08、R16 CLOSED（R01/R02/R05 已在 V2-R1 重新验证；R08/R16 仅在 N04 本地模型契约范围内关闭）；R04、R06、R07、R09-R15 仍 OPEN。N05 的持久后端尚未迁移现有 UI，因此 R09 与 R14 仍 OPEN；真实 provider、媒体/视频和安装验收债务也未由 N05 关闭。优先级、计划关闭阶段和验证证据以 [Review Debt 账本](docs/DEEP_REVIEW_2026-09-13.md) 为准。
 
 仍需保留的验收与限制：
 
 - AI-7 尚缺至少一个真实 provider、真实平台 Agent 闭环和 clean Windows installed AI 验收；已有平台 Search/旧安装版 PASS 不替代这些验收。
 - N04 capability probe 仅发送最多五个固定 32-token、无副作用请求和微小内部 image/audio bytes；目录能力不是帐户能力证明，`available` 必须来自当前实际路由的探测。没有 VIDEO capability 或视频 UI/API。
+- Research 问题是受限长度（最多 10,000 字符）的产品数据，不进入普通诊断日志。兼容 `POST /api/ai/agent/run` 仍是一次性内存运行；现有 AI Workspace 尚未迁移为持久 Research UI。
+- Research 恢复只从已持久化 attempt、剩余总预算和已拥有任务继续。未知的中断模型结果会暂停并要求显式 resume；不自动重放，也不重新归属手动/历史任务。
 - Installer 未签名，SmartScreen/reputation 和公开分发未完成；上游非商业用途许可约束仍需遵守。
 - 上游完整套件不是全绿，见 [分类基线](docs/UPSTREAM_TEST_BASELINE.md)；Sub-comments 尚未完成真实 smoke。
 - Agent 内存状态、Gemini 签名续轮、同步工具取消和报告完整性限制见 SDD；JSON 整文档解析、Excel 仅元数据、无 watcher 及历史文件变更风险见 [Result Center](docs/RESULT_CENTER.md)。

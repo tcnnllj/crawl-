@@ -86,7 +86,7 @@ def test_settings_migrate_persist_and_apply_without_moving_history(tmp_path):
         }
         assert {key: persisted.configuration[key] for key in expected} == expected
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
         assert connection.execute("SELECT theme FROM application_settings WHERE id=1").fetchone()[0] == "dark"
 
     restarted = SettingsService(repository.path, service, client.app.state.account_service)
@@ -938,7 +938,7 @@ def test_malformed_historical_paths_do_not_break_schema_migration(tmp_path):
         connection.execute(
             """INSERT INTO crawler_tasks VALUES (
             'malformed', 'xhs', 'search', 'x', '{}', 'pending', ?, NULL, NULL, ?,
-            ?, NULL, NULL, NULL, NULL, NULL
+            ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL
             )""",
             (now, now, "bad\0task-path"),
         )
@@ -948,7 +948,7 @@ def test_malformed_historical_paths_do_not_break_schema_migration(tmp_path):
     SQLiteTaskRepository(repository.path)
 
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
         assert connection.execute("SELECT COUNT(*) FROM storage_roots").fetchone()[0] == 0
 
 

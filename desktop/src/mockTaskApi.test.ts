@@ -66,4 +66,15 @@ describe("MockTaskApiClient", () => {
     expect((await client.getLogs(task.id)).some((line) => line.source === "STDERR")).toBe(true);
     vi.useRealTimers();
   });
+
+  it("supports persisted Research creation and cancellation", async () => {
+    const client = new MockTaskApiClient([], false);
+    const request = { question: "分析公开讨论趋势", depth: "standard" as const, idempotencyKey: "research-request-1" };
+    const created = await client.createResearch(request);
+
+    expect((await client.createResearch(request)).researchId).toBe(created.researchId);
+    expect((await client.listResearch()).items).toHaveLength(1);
+    expect((await client.cancelResearch(created.researchId)).state).toBe("cancelled");
+    await expect(client.resumeResearch(created.researchId)).rejects.toMatchObject({ code: "RESEARCH_INVALID_STATE" });
+  });
 });

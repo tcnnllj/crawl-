@@ -1,4 +1,4 @@
-import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
+import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type Research, type ResearchCreateRequest, type ResearchCreateResponse, type ResearchPage, type ResultExport, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type SocketLike = {
@@ -126,6 +126,27 @@ export class HttpTaskApiClient implements TaskApiClient {
   runAiAgent(request: AgentRunRequest): Promise<AgentRunResponse> {
     const timeout = Math.min((request.timeoutSeconds ?? 300) * 1_000 + 15_000, aiRequestTimeoutMs);
     return this.request("/api/ai/agent/run", { method: "POST", body: JSON.stringify(request) }, true, timeout);
+  }
+
+  createResearch(request: ResearchCreateRequest): Promise<ResearchCreateResponse> {
+    return this.request("/api/research", { method: "POST", body: JSON.stringify(request) });
+  }
+
+  listResearch(limit = 20, offset = 0): Promise<ResearchPage> {
+    const search = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    return this.request(`/api/research?${search}`);
+  }
+
+  getResearch(id: string): Promise<Research> {
+    return this.request(`/api/research/${encodeURIComponent(id)}`);
+  }
+
+  cancelResearch(id: string): Promise<Research> {
+    return this.request(`/api/research/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+  }
+
+  resumeResearch(id: string): Promise<Research> {
+    return this.request(`/api/research/${encodeURIComponent(id)}/resume`, { method: "POST" });
   }
 
   clearData(): Promise<DataClearSummary> {

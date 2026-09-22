@@ -484,9 +484,24 @@ class TaskService:
             self.data_root, task_directory / "logs" / "crawler.log"
         )
 
-    async def create_task(self, request: CrawlerRequest, auto_start: bool = False) -> CrawlerTask:
+    async def create_task(
+        self,
+        request: CrawlerRequest,
+        auto_start: bool = False,
+        *,
+        research_id: str | None = None,
+        operation_fingerprint: str | None = None,
+        max_collection_tasks: int | None = None,
+        require_research_running: bool = False,
+    ) -> CrawlerTask:
         if not self._accepting:
             raise RuntimeError("task service is shutting down")
+        if bool(research_id) != bool(operation_fingerprint):
+            raise ValueError("research task ownership requires an operation fingerprint")
+        if research_id and hasattr(self.repository, "get_research_operation"):
+            existing = self.repository.get_research_operation(research_id, operation_fingerprint)
+            if existing is not None:
+                return existing
         if auto_start and self._busy_check():
             raise TaskBusyError("An account operation is currently running.")
         if self._defaults_resolver:
@@ -511,8 +526,17 @@ class TaskService:
             created_at=now,
             updated_at=now,
             output_directory=output_directory,
+            research_id=research_id,
+            operation_fingerprint=operation_fingerprint,
         )
-        self.repository.create(task)
+        if research_id and hasattr(self.repository, "create_or_get_research_task"):
+            task, created = self.repository.create_or_get_research_task(
+                task, max_collection_tasks or 1, require_research_running
+            )
+            if not created:
+                return task
+        else:
+            self.repository.create(task)
         try:
             self._write_snapshot(task)
         except Exception as exc:
@@ -554,6 +578,10 @@ class TaskService:
     async def list_tasks(self) -> list[CrawlerTask]:
         await self._ensure_started()
         return self.repository.list_all()
+
+    async def list_research_tasks(self, research_id: str) -> list[CrawlerTask]:
+        await self._ensure_started()
+        return self.repository.list_by_research_id(research_id)
 
     async def get_logs(self, task_id: str, limit: int = 200) -> list[str]:
         task = await self.get_task(task_id)

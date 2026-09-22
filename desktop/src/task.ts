@@ -123,6 +123,108 @@ export interface AgentRunResponse {
   modelErrorCode: string | null;
 }
 
+export const researchDepths = ["standard", "deep"] as const;
+export type ResearchDepth = (typeof researchDepths)[number];
+
+export type ResearchState = "queued" | "running" | "paused" | "completed" | "partial" | "failed" | "cancelling" | "cancelled";
+export type ResearchPhase = "planning" | "collecting" | "reporting" | "budget_reached";
+
+export interface ResearchCreateRequest {
+  question: string;
+  depth: ResearchDepth;
+  connectionId?: string;
+  idempotencyKey: string;
+}
+
+export interface ResearchCreateResponse {
+  researchId: string;
+  state: ResearchState;
+  createdAt: string;
+}
+
+/** Safe, server-defined limits; never model configuration or pricing data. */
+export interface ResearchBudget {
+  maxModelCalls: number;
+  maxToolCalls: number;
+  maxCollectionTasks: number;
+  deadlineSeconds: number;
+}
+
+export interface ResearchUsage {
+  modelCalls: number;
+  toolCalls: number;
+  collectionTasks: number;
+}
+
+export interface ResearchTaskSummary {
+  tasksCreated: number;
+  tasksQueued: number;
+  tasksRunning: number;
+  tasksCompleted: number;
+  tasksFailed: number;
+}
+
+export interface ResearchOwnedTask {
+  taskId: string;
+  platform: string;
+  crawlerType: CrawlerType;
+  status: TaskStatus;
+  errorCode: string | null;
+}
+
+export interface ResearchAttempt {
+  attemptId: string;
+  ordinal: number;
+  status: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  provider: string | null;
+  actualModel: string | null;
+  catalogVersion: string | null;
+  routeRole: string | null;
+  modelCalls: number;
+  toolCalls: number;
+  collectionTasks: number;
+  completionWatermark: string | null;
+  errorCode: string | null;
+  outcomeUnknown: boolean;
+}
+
+export interface Research {
+  researchId: string;
+  question: string;
+  depth: ResearchDepth;
+  state: ResearchState;
+  phase: ResearchPhase;
+  createdAt: string;
+  updatedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  budget: ResearchBudget;
+  usage: ResearchUsage;
+  taskSummary: ResearchTaskSummary;
+  ownedTasks: ResearchOwnedTask[];
+  currentAttempt: number;
+  resumable: boolean;
+  cancellable: boolean;
+  stopReason: string | null;
+  errorCode: string | null;
+  resultText: string | null;
+  /** Non-secret route metadata; omitted only when unavailable. */
+  provider?: string | null;
+  actualModel?: string | null;
+  catalogVersion?: string | null;
+  routeRole?: string | null;
+  attempts: ResearchAttempt[];
+}
+
+export interface ResearchPage {
+  items: Research[];
+  offset: number;
+  limit: number;
+  total: number;
+}
+
 export interface PlatformSession {
   platform: Platform;
   platformName: string;

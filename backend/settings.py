@@ -121,6 +121,7 @@ class SettingsService:
         self._trusted_data_roots: set[Path] = set()
         self._trusted_result_roots: set[Path] = set()
         self._owned_root_ids: dict[Path, str] = {}
+        self._research_service = None
         self._lock = threading.RLock()
         with self._connect() as connection:
             for row in connection.execute("SELECT kind, path, trusted, owner_id FROM storage_roots"):
@@ -143,6 +144,9 @@ class SettingsService:
                     trusted_roots.add(trusted)
                     self._owned_root_ids[trusted] = str(row["owner_id"])
         self._apply(self.get())
+
+    def set_research_service(self, research_service) -> None:
+        self._research_service = research_service
 
     def _connect(self):
         connection = sqlite3.connect(self.database, timeout=10)
@@ -744,6 +748,7 @@ class SettingsService:
             self.task_service.scheduler.active_task_id
             or self.task_service.repository.oldest_queued()
             or bool(getattr(self.accounts, "is_busy", False))
+            or bool(self._research_service and self._research_service.has_active_or_queued())
         ):
             raise SettingsError("DATA_BUSY", "Stop active and queued operations before clearing data.", 409)
 
@@ -787,6 +792,8 @@ class SettingsService:
             connection.execute("DELETE FROM result_files")
             connection.execute("DELETE FROM task_results")
             connection.execute("DELETE FROM crawler_tasks")
+            connection.execute("DELETE FROM research_attempts")
+            connection.execute("DELETE FROM research_runs")
             connection.execute("DELETE FROM storage_roots")
             connection.executemany(
                 """INSERT INTO storage_roots (kind, path, trusted, owner_id)

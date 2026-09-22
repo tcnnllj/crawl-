@@ -1,12 +1,12 @@
 # MediaCrawler Desktop SDD
 
-更新：2026-09-16。本文维护当前设计与 V2 迁移边界；阶段状态和验证记录见 [HANDOFF](HANDOFF.md)，问题与执行计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
+更新：2026-09-22。本文维护当前设计与 V2 迁移边界；阶段状态和验证记录见 [HANDOFF](HANDOFF.md)，问题与执行计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
 
 ## CURRENT IMPLEMENTED BASELINE
 
-当前是本地优先的多平台采集与分析桌面应用，已具备 Task、Result Center、Account Center、Settings、API Connections、内部 Model Catalog/Router 和单次内存 Agent 工作区。Windows 安装版基础链路、七平台真实 Search 已验证，AI-1 至 AI-6 已完成；AI-7 为源码快照，真实模型/平台 Agent E2E 与 clean-install AI 验收仍未完成。
+当前是本地优先的多平台采集与分析桌面应用，已具备 Task、Result Center、Account Center、Settings、API Connections、内部 Model Catalog/Router、单次内存兼容 Agent，以及当前 N05 的持久 Research 控制面。Windows 安装版基础链路、七平台真实 Search 已验证，AI-1 至 AI-6 已完成；AI-7 为源码快照，真实模型/平台 Agent E2E 与 clean-install AI 验收仍未完成。
 
-V2-0 / V2-1 曾被标记完成，后续审查撤销了 R01、R02、R05 与 N03 的结论；V2-R1 已以回归和完整门禁重新验证。普通 API 接入仍是“选择内置服务商并保存 Key”，真实模型、Endpoint、协议和角色候选由内部目录/路由管理。N04 已将模型能力快照、受限探测、结束状态和内部图像/音频请求表示加入此边界，且其本地契约门禁已通过；它不创建用户媒体上传、视频处理、Research、版本化 Evidence、Engine Registry 或持久 Report。真实模型/平台 Agent E2E 仍为 NOT_RUN，完整证据见 [HANDOFF](HANDOFF.md)。
+V2-0 / V2-1 曾被标记完成，后续审查撤销了 R01、R02、R05 与 N03 的结论；V2-R1 已以回归和完整门禁重新验证。普通 API 接入仍是“选择内置服务商并保存 Key”，真实模型、Endpoint、协议和角色候选由内部目录/路由管理。N04 已将模型能力快照、受限探测、结束状态和内部图像/音频请求表示加入此边界，且其本地契约门禁已通过；它不创建用户媒体上传、视频处理、版本化 Evidence、Engine Registry 或持久 Report。N05 已通过本地持久性/API 验收；它不迁移现有 UI，也不实现 Engine Registry、Evidence、视频或报告产品流程。真实模型/平台 Agent E2E 仍为 NOT_RUN，完整证据见 [HANDOFF](HANDOFF.md)。
 
 ## 架构与边界
 
@@ -15,7 +15,10 @@ Desktop UI -> TaskApiClient -> localhost FastAPI -> TaskService
 -> Scheduler -> CrawlerGateway -> MediaCrawler CLI / PlatformAdapter
 -> Result Center + SQLite index
 
-AI Workspace -> AgentRuntime -> ModelAdapter + ToolRegistry
+Research API -> ResearchService -> SQLiteResearchRepository
+-> AgentRuntime -> ToolRegistry -> TaskService -> Scheduler
+
+AI Workspace compatibility route -> AgentRuntime -> ModelAdapter + ToolRegistry
 ToolRegistry -> TaskService / AnalysisService -> ResultService
 ```
 
@@ -26,7 +29,8 @@ ToolRegistry -> TaskService / AnalysisService -> ResultService
 | CrawlerGateway | CLI 参数和进程控制；Task/UI 不接触 shell、CLI flags 或上游模块。见 [Process Runtime](docs/PROCESS_RUNTIME.md) |
 | PlatformRegistry / PlatformAdapter | 平台能力、数量边界、登录、结果集及错误映射只维护在 [platforms.py](backend/platforms.py)。见 [平台矩阵](docs/PLATFORMS.md)、[扩展规则](docs/MULTI_PLATFORM.md) |
 | ResultService | 结果归属、读取、预览和导出的唯一业务边界。见 [Result Center](docs/RESULT_CENTER.md) |
-| ModelAdapter / ToolRegistry | 模型协议翻译与受控工具执行分离；AI 沿用现有任务和结果链路 |
+| ResearchService / SQLiteResearchRepository | 持久 Research 生命周期、总预算、attempt/checkpoint、取消、恢复、Research→Task 归属和安全投影；不复制 CrawlerTask 状态机，也不直接控制 crawler PID。见 [Task Runtime](docs/TASK_RUNTIME.md) 和 [API Control Plane](docs/API_CONTROL_PLANE.md) |
+| ModelAdapter / ToolRegistry | 模型协议翻译与受控工具执行分离；Research 用仅服务端可构造的 context 将子任务交给既有 TaskService，模型工具参数不能提供 `researchId` |
 
 开发模式使用仓库 Python/uv 和相邻 `../MediaCrawler-main/`；release 使用 bundled `backend.exe` 和 audited engine，默认可写数据位于 AppLocalData。启动、就绪认证和关闭契约见 [Backend Integration](docs/DESKTOP_BACKEND_INTEGRATION.md)。
 
@@ -87,7 +91,7 @@ get_task_status, query_results, analyze_dataset, generate_report
 
 `platform_*` 的平台枚举、名称和搜索下限派生自 PlatformRegistry。工具保留未提供字段的 unset 语义，交由 TaskService 解析默认配置；采集工具返回 `taskId/status`，不表示采集完成。`get_task_status` 仅经 TaskService 有界等待，终态经 ResultService 返回本任务脱敏 dataset 元信息；ID 必须来自工具返回或用户明确提供，未知 ID 为 `TOOL_INVALID_ARGUMENTS`。
 
-[agent_runtime.py](backend/agent_runtime.py) 提供单次内存 `AgentRuntime.run(AgentRequest) -> AgentResponse`。每个 Agent HTTP 请求创建新的 ModelAdapter、ToolRegistry 和 Runtime，每个 API 进程同时只允许一个 Agent Run；重叠请求返回 `409 AGENT_BUSY`。
+[agent_runtime.py](backend/agent_runtime.py) 是有界的单次执行原语。兼容 `POST /api/ai/agent/run` 为每个请求创建新的 ModelAdapter、ToolRegistry 和 Runtime；N05 的 ResearchService 也为其已持久化的 attempt 创建受控 Runtime。二者共享同一服务端 Agent gate，因此不会重叠执行或各自另建并发锁。
 
 | 资源 | 当前限制 |
 | --- | --- |
@@ -99,9 +103,19 @@ get_task_status, query_results, analyze_dataset, generate_report
 | 等待任务 | 最多 120 秒，可传播取消 |
 | query_results | 必须指定 taskId/datasetId；默认 20 条，最多 50 条 |
 
-模型和异步工具等待传播取消；同步 handler 无法被 asyncio 抢占，返回后检查 deadline。取消 Agent 不自动撤销已排队采集任务。工具错误以安全 ToolResult 交回模型，模型错误终止运行，仅保留安全子码；普通响应和工具数据复用脱敏，并清理当前配置的精确 credential。`TRUNCATED` 结果返回 `incomplete` 和安全的 `AGENT_MODEL_TRUNCATED` / `MODEL_OUTPUT_TRUNCATED`，可保留已安全脱敏的部分文本，但不标记完成、不自动续写，也不重放已经执行的工具；过滤、取消和未知结束原因同样不会落入 `completed`。
+模型和异步工具等待传播取消；同步 handler 无法被 asyncio 抢占，返回后检查 deadline。兼容 Agent 取消不自动撤销已排队采集任务；Research 的取消仅经 TaskService 停止本 Research 已拥有的非终态子任务。工具错误以安全 ToolResult 交回模型，模型错误终止运行，仅保留安全子码；普通响应和工具数据复用脱敏，并清理当前配置的精确 credential。`TRUNCATED` 结果返回 `incomplete` 和安全的 `AGENT_MODEL_TRUNCATED` / `MODEL_OUTPUT_TRUNCATED`，可保留已安全脱敏的部分文本，但不标记完成、不自动续写，也不重放已经执行的工具；过滤、取消和未知结束原因同样不会落入 `completed`。
 
-`POST /api/ai/agent/run` 只返回最终安全文本、状态、调用计数和错误码，没有步骤流、对话/报告持久化或断线自动取消。`/#/ai` 禁止重复提交，刷新、切页或后端重启会丢失内存结果；结果未知或已执行工具的失败不自动重放。路由持久状态改进仍属 R09。
+`POST /api/ai/agent/run` 仍是兼容的一次性路径：只返回最终安全文本、状态、调用计数和错误码，没有步骤流、对话/报告持久化或断线自动取消。`/#/ai` 禁止重复提交，刷新、切页或后端重启会丢失该内存结果；结果未知或已执行工具的失败不自动重放。持久 Research 已可经 API 查询，但现有 UI 尚未迁移到它，故 R09 与 R14 仍属 N16 范围并保持 OPEN。
+
+### N05 Research control plane（本地验收已通过）
+
+SQLite schema v10 增加 `ResearchRun`、`research_attempts` 与 `crawler_tasks.research_id` / `operation_fingerprint`。ResearchRun 保存问题（最多 10,000 字符）、深度、独立的 state 与 phase、时间戳、连接 ID、总预算和使用量、当前 attempt、停止原因/安全错误码、可恢复性、已脱敏的用户可见结果，以及在实际路由解析后才记录的 provider、实际模型、目录版本和角色。attempt 保存 ordinal、状态、路由元数据、checkpoint fingerprint、调用/任务计数、完成水位、安全错误码和未知结果标记。它们不保存 API Key、Credential Manager secret、Authorization/Cookie/proxy password、原始 provider 错误、隐藏推理、内部 prompt 或完整隐藏 transcript；问题也不进入普通诊断日志。
+
+Research state 为 `queued`、`running`、`paused`、`completed`、`partial`、`failed`、`cancelling` 或 `cancelled`；业务 phase 仅为当前路径可真实达到的 `planning`、`collecting`、`reporting` 和 `budget_reached`。state 不与 phase 混用：例如预算耗尽为 `partial` / `budget_reached`。`standard` 与 `deep` 仅映射到服务端固定总预算（模型调用、工具调用、采集任务和 deadline）；客户端不能提交底层模型参数。使用量先在持久边界预留，resume 只能消耗剩余预算和原 deadline，不会静默重置。
+
+`POST /api/research` 先持久创建，再由后台 worker 排队执行并立即返回 `researchId`。显式 `idempotencyKey` 与规范请求绑定：同键同请求返回原 Research，同键不同请求返回安全冲突。启动恢复会把中断中的 attempt 标为结果未知、Research 暂停并要求显式 resume；不会自动重放模型调用。resume 创建新的 attempt，并重用已确认的任务操作。worker/repository 故障会通过安全 health/error 状态显式降级，而非把 queued Research 静默搁置。
+
+Research 子任务的 `researchId` 只从服务端 Research context 传入 TaskService，不能由模型 ToolCall 提供。每个 Research 采集操作以 Research ID、工具名和已验证且保留 unset 语义的显式参数生成确定性 fingerprint，发生 TaskService 默认填充之前；已存在的相同 Research-owned 操作返回既有任务。`research_id` 和 fingerprint 不可重新指派，Research A 不能控制或收养 Research B 的任务，手动和历史任务保持 `researchId=null`。ResearchService 只查询/停止这些已拥有任务，TaskService、Scheduler 和 CrawlerGateway 仍是任务状态、默认值、平台/账号校验和进程控制的权威来源。
 
 ### 分析与报告
 
@@ -120,11 +134,11 @@ get_task_status, query_results, analyze_dataset, generate_report
 
 ## V2-0 基础规则
 
-SQLite schema v9 是任务状态和索引权威，保存非敏感任务、账号、设置、数据根与 Model Profile；`storage_roots.owner_id` 将可信根绑定到 marker 的稳定 root ID，旧行默认不拥有删除权。迁移沿用 `PRAGMA user_version`。`task.json` 仅为脱敏诊断快照，原始采集文件仍是结果记录内容来源。
+SQLite schema v10 是任务状态、Research 控制面和索引权威，保存非敏感任务、Research 元数据/attempt、账号、设置、数据根与 Model Profile；`storage_roots.owner_id` 将可信根绑定到 marker 的稳定 root ID，旧行默认不拥有删除权。迁移沿用 `PRAGMA user_version`。v9 升级保留既有任务、结果、设置、存储根、连接和凭据引用；历史/手动任务不补造 Research 归属。`task.json` 仅为脱敏诊断快照，原始采集文件仍是结果记录内容来源。
 
 - **文件所有权（R01）**：用户选择数据/结果父目录，应用只认领自己刚创建并立即标记/登记的唯一子目录；已存在的同名目录、历史根和平台形状内容均不自动认领。`.mediacrawler-owner.json` 含 productId、formatVersion、rootId；删除同时要求 marker、root ID、登记和路径可信，并在递归删除前重新验证。
 - **路径安全（R02）**：[path_safety.py](backend/path_safety.py) 先保留原始 root 身份并检查 root/祖先/目标的 reparse/junction，再做 canonical containment；清理、任务快照、日志、导出、结果打开和 packaged writable root 都复用它。关键 mkdir、写入/replace 和删除边界重新检查。未使用 Windows handle identity，检查与实际文件操作之间仍存在 TOCTOU 窗口。
-- **任务入口（R03）**：HTTP、ToolRegistry 和未来 ResearchService 都是输入转换层；TaskService 统一默认数量、comments/subcomments、proxy、browser mode、平台校验和 account busy。明确值与 unset 分开；账号操作期间创建并启动/启动任务明确拒绝，HTTP 为 `ACCOUNT_BUSY`，工具为 `TOOL_BUSY`。
+- **任务入口（R03）**：HTTP、ToolRegistry 和 ResearchService 都是输入转换层；TaskService 统一默认数量、comments/subcomments、proxy、browser mode、平台校验和 account busy。明确值与 unset 分开；账号操作期间创建并启动/启动任务明确拒绝，HTTP 为 `ACCOUNT_BUSY`，工具为 `TOOL_BUSY`。Research ownership/fingerprint 在 TaskService 默认填充前由服务端 context 计算，不能通过模型参数伪造。
 - **调度可靠性（R05）**：快照、日志、事件和结果捕获异常只产生安全诊断，不终止整个 worker。所有决定调度的 SQLite 读/写失败都会进入 `degraded` 并停止启动新任务（包括已唤醒队列）；health 暴露 `schedulerHealth`。已有 crawler run 保持受控停止/回收，worker 已退出或 degraded 时不自动冒险恢复造成重复采集。
 
 任务日志/快照/导出位于有效数据根的 `tasks/<task-id>/`；SQLite 仍使用启动时数据库位置。结果根和历史索引归属见 [Result Center](docs/RESULT_CENTER.md)。当前范围索引不证明原文件不可变，R04 保持 OPEN，等待版本化 Evidence。
@@ -145,13 +159,13 @@ Research -> AI 规划 -> 平台/引擎采集 -> Evidence -> Analysis -> Report
 
 | 概念 | 后续目标与迁移边界 |
 | --- | --- |
-| Research | 所有用户新发起采集归属 Research，底层复用现有 Task；V2-0 不建 Research 表 |
+| Research | N05 当前实现已持久化 Research 与其 attempt/子任务归属，底层复用现有 Task；现有手动创建与 AI Workspace 尚未迁移，N16 才会交付 Research UI 与 AI-only 创建入口 |
 | Evidence | 报告引用版本化证据；当前 Result Center 继续运行，R04 留到 N09 |
-| Engine | Platform 与 Engine 分离，未来可替换/勾选 MediaCrawler 和第二真实引擎；当前没有 Engine Registry |
+| Engine | Platform 与 Engine 分离；未来是多个可安装引擎，MediaCrawler 是其中一个。用户将可安装、更新、卸载、启用/禁用，并为每次 Research 选择允许引擎集合；N06 的 Installable Multi-Engine Registry Foundation 尚未实现 |
 | Model connection | N03 已完成普通“服务商 + API Key”连接；N04 增加目录声明与实际路由验证快照、受限图像/音频输入和结束状态；model/endpoint/protocol 仍内部管理，视频工作流仍在 N11/N12 |
 | 分析与前端 | 多平台多来源自适应加权、视频解析、可信报告、AI-only 创建和三导航均为后续目标 |
 
-证据和权重必须可审计；视频解析必须保留来源、时间戳和覆盖率。V2-R1 已重新关闭 R01/R02/R05 并重新验证 N03；N04 处理 R08 的截断完成语义和 R16 的跨 SSE 秘密边界，但不替代真实 provider、媒体/视频或完整报告验收。其他问题按 [Review Debt 账本及 N00-N19 执行表](docs/DEEP_REVIEW_2026-09-13.md#v2-execution-table) 推进，不提前创建表、空类或占位 API。
+证据和权重必须可审计；视频解析必须保留来源、时间戳和覆盖率。V2-R1 已重新关闭 R01/R02/R05 并重新验证 N03；N04 处理 R08 的截断完成语义和 R16 的跨 SSE 秘密边界，但不替代真实 provider、媒体/视频或完整报告验收。N05 当前实现不使 R09/R14 提前关闭，也不把未来 Evidence 或多引擎目标写成已实现。其他问题按 [Review Debt 账本及 N00-N19 执行表](docs/DEEP_REVIEW_2026-09-13.md#v2-execution-table) 推进，不提前创建空类或占位 API。
 
 ## 范围与维护
 

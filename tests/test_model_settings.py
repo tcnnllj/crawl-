@@ -58,7 +58,7 @@ def test_model_profiles_persist_only_non_secret_fields_and_default(tmp_path):
     raw = repository.path.read_bytes()
     assert SECRET.encode() not in raw
     with sqlite3.connect(repository.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
         row = connection.execute("SELECT credential_ref FROM model_profiles").fetchone()
         assert row[0] == credential_target(created.id)
 

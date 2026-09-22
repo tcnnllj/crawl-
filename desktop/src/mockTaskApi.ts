@@ -1,4 +1,4 @@
-import { ApiError, aiCapabilities, type AgentRunRequest, type AgentRunResponse, type AiCapability, type AiCapabilitySnapshot, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiModelProvider, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
+import { ApiError, aiCapabilities, type AgentRunRequest, type AgentRunResponse, type AiCapability, type AiCapabilitySnapshot, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiModelProvider, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type Research, type ResearchCreateRequest, type ResearchCreateResponse, type ResearchPage, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type Subscriber = (event: TaskEvent) => void;
@@ -6,6 +6,7 @@ type Subscriber = (event: TaskEvent) => void;
 const now = () => new Date().toISOString();
 const copy = (task: Task): Task => ({ ...task });
 const copyAiModel = (model: AiModelProfile): AiModelProfile => ({ ...model });
+const copyResearch = (research: Research): Research => structuredClone(research);
 
 function seedTasks(): Task[] {
   const createdAt = new Date(Date.now() - 3_600_000).toISOString();
@@ -70,9 +71,12 @@ export class MockTaskApiClient implements TaskApiClient {
   private readonly aiCredentialProfiles = new Set<string>();
   private readonly verifiedAiCapabilities = new Map<string, ReadonlyMap<AiCapability, string>>();
   private readonly timers = new Map<string, number[]>();
+  private readonly research = new Map<string, Research>();
+  private readonly researchIdempotency = new Map<string, { researchId: string; request: string }>();
   private settings = structuredClone(mockSettings);
   private sequence = 0;
   private aiModelSequence = mockAiModels.length;
+  private researchSequence = 0;
   private failNext = false;
 
   constructor(
@@ -274,12 +278,108 @@ export class MockTaskApiClient implements TaskApiClient {
     };
   }
 
+  async createResearch(request: ResearchCreateRequest): Promise<ResearchCreateResponse> {
+    if (!request.question || !request.idempotencyKey) {
+      throw new ApiError("INVALID_INPUT", "Research request is invalid.", 400);
+    }
+    const canonicalRequest = JSON.stringify({
+      question: request.question, depth: request.depth, connectionId: request.connectionId ?? null,
+    });
+    const prior = this.researchIdempotency.get(request.idempotencyKey);
+    if (prior) {
+      if (prior.request !== canonicalRequest) {
+        throw new ApiError("RESEARCH_IDEMPOTENCY_CONFLICT", "Idempotency key conflicts with an existing Research.", 409);
+      }
+      const existing = this.requireResearch(prior.researchId);
+      return { researchId: existing.researchId, state: existing.state, createdAt: existing.createdAt };
+    }
+    const timestamp = now();
+    const researchId = `research_mock_${String(++this.researchSequence).padStart(4, "0")}`;
+    const research: Research = {
+      researchId,
+      question: request.question,
+      depth: request.depth,
+      state: "queued",
+      phase: "planning",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      startedAt: null,
+      finishedAt: null,
+      budget: request.depth === "deep"
+        ? { maxModelCalls: 8, maxToolCalls: 24, maxCollectionTasks: 8, deadlineSeconds: 300 }
+        : { maxModelCalls: 4, maxToolCalls: 12, maxCollectionTasks: 4, deadlineSeconds: 180 },
+      usage: { modelCalls: 0, toolCalls: 0, collectionTasks: 0 },
+      taskSummary: { tasksCreated: 0, tasksQueued: 0, tasksRunning: 0, tasksCompleted: 0, tasksFailed: 0 },
+      ownedTasks: [],
+      currentAttempt: 0,
+      resumable: false,
+      cancellable: true,
+      stopReason: null,
+      errorCode: null,
+      resultText: null,
+      provider: null,
+      actualModel: null,
+      catalogVersion: null,
+      routeRole: null,
+      attempts: [],
+    };
+    this.research.set(researchId, research);
+    this.researchIdempotency.set(request.idempotencyKey, { researchId, request: canonicalRequest });
+    return { researchId: research.researchId, state: research.state, createdAt: research.createdAt };
+  }
+
+  async listResearch(limit = 20, offset = 0): Promise<ResearchPage> {
+    const items = [...this.research.values()]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.researchId.localeCompare(a.researchId));
+    return { items: items.slice(offset, offset + limit).map(copyResearch), offset, limit, total: items.length };
+  }
+
+  async getResearch(id: string): Promise<Research> {
+    return copyResearch(this.requireResearch(id));
+  }
+
+  async cancelResearch(id: string): Promise<Research> {
+    const research = this.requireResearch(id);
+    if (!research.cancellable) throw new ApiError("RESEARCH_INVALID_STATE", "Research cannot be cancelled.", 409);
+    const timestamp = now();
+    Object.assign(research, {
+      state: "cancelled",
+      updatedAt: timestamp,
+      finishedAt: timestamp,
+      resumable: false,
+      cancellable: false,
+      stopReason: "CANCELLED_BY_USER",
+    });
+    return copyResearch(research);
+  }
+
+  async resumeResearch(id: string): Promise<Research> {
+    const research = this.requireResearch(id);
+    if (!research.resumable || !["paused", "partial"].includes(research.state)) {
+      throw new ApiError("RESEARCH_INVALID_STATE", "Research cannot be resumed.", 409);
+    }
+    Object.assign(research, {
+      state: "queued",
+      phase: "planning",
+      updatedAt: now(),
+      finishedAt: null,
+      currentAttempt: research.currentAttempt + 1,
+      resumable: false,
+      cancellable: true,
+      stopReason: null,
+      errorCode: null,
+    });
+    return copyResearch(research);
+  }
+
   async clearData(): Promise<DataClearSummary> {
     const tasks = this.tasks.size;
     for (const timers of this.timers.values()) timers.forEach(window.clearTimeout);
     this.tasks.clear();
     this.logs.clear();
     this.timers.clear();
+    this.research.clear();
+    this.researchIdempotency.clear();
     return { tasks, paths: tasks };
   }
 
@@ -570,6 +670,12 @@ export class MockTaskApiClient implements TaskApiClient {
     const task = this.tasks.get(id);
     if (!task) throw new ApiError("TASK_NOT_FOUND", "任务不存在。");
     return task;
+  }
+
+  private requireResearch(id: string): Research {
+    const research = this.research.get(id);
+    if (!research) throw new ApiError("RESEARCH_NOT_FOUND", "Research was not found.", 404);
+    return research;
   }
 
   private setStatus(id: string, status: TaskStatus): Task {

@@ -136,10 +136,15 @@ class ToolRegistry:
     MAX_ARGUMENT_BYTES = DEFAULT_MODEL_RESOURCE_LIMITS.max_tool_argument_bytes
     TASK_STATUS_POLL_SECONDS = 1
 
-    def __init__(self, task_service: TaskService, result_service=None, analysis_service=None):
+    def __init__(
+        self, task_service: TaskService, result_service=None, analysis_service=None, research_context=None
+    ):
         self.task_service = task_service
         self.result_service = result_service or task_service.result_service
         self.analysis_service = analysis_service
+        # This is server-owned execution context.  It is deliberately absent
+        # from every model-visible input schema.
+        self.research_context = research_context
         self._tools: dict[str, _RegisteredTool] = {}
         self.register(
             _definition(
@@ -278,6 +283,11 @@ class ToolRegistry:
                 errorMessage="Crawler is currently busy.",
             )
         except Exception as exc:
+            if getattr(exc, "code", None) == "RESEARCH_BUDGET_REACHED":
+                return ToolResult(
+                    callId=call.id, toolName=call.name, success=False,
+                    errorCode="RESEARCH_BUDGET_REACHED", errorMessage="Research budget was reached.",
+                )
             if getattr(exc, "code", None) in {
                 "ANALYSIS_INVALID_INPUT", "ANALYSIS_DATA_TOO_LARGE", "ANALYSIS_MODEL_ERROR",
                 "ANALYSIS_RESPONSE_INVALID", "REPORT_INVALID_INPUT", "REPORT_MODEL_ERROR",
@@ -315,7 +325,7 @@ class ToolRegistry:
         if "sub_comments" in value.model_fields_set:
             request_data["subComments"] = value.sub_comments
         request = CrawlerRequest(**request_data)
-        return _task(await self.task_service.create_task(request, auto_start=True))
+        return _task(await self._create_collection_task("platform_search", value, request))
 
     async def _platform_detail(self, value: _PlatformDetailInput) -> dict:
         request_data = dict(
@@ -330,7 +340,7 @@ class ToolRegistry:
         if "sub_comments" in value.model_fields_set:
             request_data["subComments"] = value.sub_comments
         request = CrawlerRequest(**request_data)
-        return _task(await self.task_service.create_task(request, auto_start=True))
+        return _task(await self._create_collection_task("platform_detail", value, request))
 
     async def _platform_comments(self, value: _PlatformCommentsInput) -> dict:
         request = CrawlerRequest(
@@ -342,7 +352,14 @@ class ToolRegistry:
             subComments=value.sub_comments,
             saveOption="jsonl",
         )
-        return _task(await self.task_service.create_task(request, auto_start=True))
+        return _task(await self._create_collection_task("platform_comments", value, request))
+
+    async def _create_collection_task(self, tool_name: str, value: BaseModel, request: CrawlerRequest):
+        if self.research_context is not None:
+            return await self.research_context.create_collection_task(
+                self.task_service, tool_name, value, request
+            )
+        return await self.task_service.create_task(request, auto_start=True)
 
     async def _get_task_status(self, value: _TaskStatusInput) -> dict:
         if self.result_service is None:

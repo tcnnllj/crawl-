@@ -2,9 +2,11 @@
 
 本地优先的多平台采集与 AI 分析桌面应用。源码仓库：[tcnnllj/crawl-](https://github.com/tcnnllj/crawl-)。
 
-当前源码已完成 **V2-2 / N04 模型能力契约与多模态基础** 的本地契约门禁，版本快照仍为 `1.0.0-ai7`。支持七平台采集、任务/结果/账号管理、API 服务连接和单次 AI 工作区；模型 API Key 仅持久化到当前用户 Windows Credential Manager，普通设置页不再要求填写模型名或 Endpoint。
+当前源码已完成 **V2-2 / N04 模型能力契约与多模态基础** 的本地契约门禁，以及 **V2-3 / N05 持久 Research Runtime 与异步 Research API** 的本地验收。版本快照仍为 `1.0.0-ai7`。支持七平台采集、任务/结果/账号管理、API 服务连接、单次 AI 工作区，以及可持久查询/取消/恢复的 Research 控制面；模型 API Key 仅持久化到当前用户 Windows Credential Manager，普通设置页不再要求填写模型名或 Endpoint。
 
-AI 对话和报告仍不持久化，真实模型/平台 Agent E2E 与 clean-install AI 验收仍为 NOT_RUN。N04 区分目录声明和当前连接已验证的 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 状态，并提供受限内部图像/音频探测；这不是用户媒体上传或视频分析工作流。Research、版本化 Evidence、可替换引擎及视频/时间轴证据仍是后续 V2 目标。
+兼容的 `/api/ai/agent/run` 与现有 AI Workspace 仍是一次性内存运行；持久 Research 则保存安全的用户可见结果、预算、attempt/checkpoint 和服务器创建的子任务归属，且后台重启后可重新发现。它不保存 API Key、Cookie、原始 provider 错误或隐藏推理；未知中断结果暂停并要求显式恢复，不自动重放。真实模型/平台 Agent E2E 与 clean-install AI 验收仍为 NOT_RUN。N04 区分目录声明和当前连接已验证的 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 状态，并提供受限内部图像/音频探测；这不是用户媒体上传或视频分析工作流。
+
+版本化 Evidence、视频/时间轴证据、持久报告产品流程、N16 的 Research UI/AI-only 创建迁移，以及 Installable Multi-Engine Registry Foundation 都仍是后续 V2 目标。未来引擎目标是多个可安装引擎，MediaCrawler 只是其中一个；用户将可启用/禁用并为 Research 选择允许集合。N05 未实现 Engine Registry 或引擎选择 UI，R09/R14 仍 OPEN。
 
 ## 文档入口
 

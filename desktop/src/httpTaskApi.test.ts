@@ -240,6 +240,45 @@ describe("HttpTaskApiClient", () => {
     expect(JSON.stringify(fetcher.mock.calls)).not.toContain(aiSecret);
   });
 
+  it("uses authenticated Research routes", async () => {
+    const research = {
+      researchId: "research_real",
+      question: "分析公开讨论趋势",
+      depth: "standard",
+      state: "queued",
+      phase: "planning",
+      createdAt: task.createdAt,
+      updatedAt: task.createdAt,
+      startedAt: null,
+      finishedAt: null,
+    };
+    const resumable = { ...research, researchId: "research_paused", state: "paused", resumable: true, cancellable: false };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => response(research, 202))
+      .mockImplementationOnce(() => response({ items: [research], offset: 5, limit: 25, total: 1 }))
+      .mockImplementationOnce(() => response(research))
+      .mockImplementationOnce(() => response({ ...research, state: "cancelled", resumable: false, cancellable: false }))
+      .mockImplementationOnce(() => response({ ...resumable, state: "queued", currentAttempt: 1, resumable: false, cancellable: true }));
+    const client = new HttpTaskApiClient({ baseUrl: "http://127.0.0.1:8765", token: "session-secret" }, fetcher);
+    const request = { question: research.question, depth: "standard" as const, connectionId: aiProfile.id, idempotencyKey: "research-request-1" };
+
+    expect((await client.createResearch(request)).researchId).toBe(research.researchId);
+    expect((await client.listResearch(25, 5)).total).toBe(1);
+    expect((await client.getResearch(research.researchId)).question).toBe(research.question);
+    expect((await client.cancelResearch(research.researchId)).state).toBe("cancelled");
+    expect((await client.resumeResearch(resumable.researchId)).currentAttempt).toBe(1);
+
+    expect(fetcher.mock.calls.map((call) => [String(call[0]), call[1]?.method ?? "GET"])).toEqual([
+      ["http://127.0.0.1:8765/api/research", "POST"],
+      ["http://127.0.0.1:8765/api/research?limit=25&offset=5", "GET"],
+      ["http://127.0.0.1:8765/api/research/research_real", "GET"],
+      ["http://127.0.0.1:8765/api/research/research_real/cancel", "POST"],
+      ["http://127.0.0.1:8765/api/research/research_paused/resume", "POST"],
+    ]);
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(request);
+    expect(fetcher.mock.calls.every((call) => new Headers(call[1]?.headers).get("Authorization") === "Bearer session-secret")).toBe(true);
+  });
+
   it("uses WebSocket subprotocol auth, reconnects from a fresh snapshot, and cleans up", async () => {
     vi.useFakeTimers();
     const sockets: FakeSocket[] = [];

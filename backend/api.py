@@ -47,6 +47,16 @@ from .model_settings import (
     ModelSettingsService,
 )
 from .model_catalog import ProviderPresetResponse
+from .research import (
+    MAX_RESEARCH_QUESTION_CHARS,
+    ResearchAttempt,
+    ResearchError,
+    ResearchPhase,
+    ResearchRun,
+    ResearchService,
+    ResearchState,
+    SQLiteResearchRepository,
+)
 from .settings import SettingsError, SettingsService, SettingsUpdate
 from .task import CrawlerTask, TaskStateError
 from .task_repository import SQLiteTaskRepository, TaskNotFoundError
@@ -204,6 +214,114 @@ class AgentRunResponse(BaseModel):
         )
 
 
+class ResearchCreateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid", hide_input_in_errors=True)
+
+    question: str = Field(min_length=1, max_length=MAX_RESEARCH_QUESTION_CHARS, repr=False)
+    depth: Literal["standard", "deep"] = "standard"
+    connection_id: str | None = Field(default=None, alias="connectionId", pattern=r"^[0-9a-f]{32}$")
+    idempotency_key: str = Field(alias="idempotencyKey", min_length=1, max_length=200, repr=False)
+
+
+class ResearchCreateResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    research_id: str = Field(alias="researchId")
+    state: str
+    created_at: datetime = Field(alias="createdAt")
+
+
+class ResearchTaskSummaryResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    tasks_created: int = Field(alias="tasksCreated")
+    tasks_queued: int = Field(alias="tasksQueued")
+    tasks_running: int = Field(alias="tasksRunning")
+    tasks_completed: int = Field(alias="tasksCompleted")
+    tasks_failed: int = Field(alias="tasksFailed")
+
+
+class ResearchOwnedTaskResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    task_id: str = Field(alias="taskId")
+    platform: str
+    crawler_type: str = Field(alias="crawlerType")
+    status: str
+    error_code: str | None = Field(alias="errorCode")
+
+
+class ResearchAttemptResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    attempt_id: str = Field(alias="attemptId")
+    ordinal: int
+    status: str
+    started_at: datetime | None = Field(alias="startedAt")
+    finished_at: datetime | None = Field(alias="finishedAt")
+    provider: str | None
+    actual_model: str | None = Field(alias="actualModel")
+    catalog_version: str | None = Field(alias="catalogVersion")
+    route_role: str | None = Field(alias="routeRole")
+    model_calls: int = Field(alias="modelCalls")
+    tool_calls: int = Field(alias="toolCalls")
+    collection_tasks: int = Field(alias="collectionTasks")
+    completion_watermark: str | None = Field(alias="completionWatermark")
+    error_code: str | None = Field(alias="errorCode")
+    outcome_unknown: bool = Field(alias="outcomeUnknown")
+
+    @classmethod
+    def from_attempt(cls, attempt: ResearchAttempt):
+        return cls(
+            attemptId=attempt.id, ordinal=attempt.ordinal, status=attempt.status,
+            startedAt=attempt.started_at, finishedAt=attempt.finished_at,
+            provider=attempt.provider, actualModel=attempt.actual_model,
+            catalogVersion=attempt.catalog_version, routeRole=attempt.route_role,
+            modelCalls=attempt.model_calls, toolCalls=attempt.tool_calls,
+            collectionTasks=attempt.collection_tasks,
+            completionWatermark=attempt.completion_watermark, errorCode=attempt.error_code,
+            outcomeUnknown=attempt.outcome_unknown,
+        )
+
+
+class ResearchResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    research_id: str = Field(alias="researchId")
+    question: str
+    depth: str
+    state: str
+    phase: str
+    created_at: datetime = Field(alias="createdAt")
+    updated_at: datetime = Field(alias="updatedAt")
+    started_at: datetime | None = Field(alias="startedAt")
+    finished_at: datetime | None = Field(alias="finishedAt")
+    budget: dict[str, int]
+    usage: dict[str, int]
+    task_summary: ResearchTaskSummaryResponse = Field(alias="taskSummary")
+    owned_tasks: list[ResearchOwnedTaskResponse] = Field(alias="ownedTasks")
+    current_attempt: int = Field(alias="currentAttempt")
+    resumable: bool
+    cancellable: bool
+    stop_reason: str | None = Field(alias="stopReason")
+    error_code: str | None = Field(alias="errorCode")
+    result_text: str | None = Field(alias="resultText")
+    provider: str | None
+    actual_model: str | None = Field(alias="actualModel")
+    catalog_version: str | None = Field(alias="catalogVersion")
+    route_role: str | None = Field(alias="routeRole")
+    attempts: list[ResearchAttemptResponse]
+
+
+class ResearchListResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    items: list[ResearchResponse]
+    limit: int
+    offset: int
+    total: int
+
+
 class PlatformCapabilitiesResponse(BaseModel):
     search: bool
     detail: bool
@@ -338,6 +456,10 @@ def create_app(
     api_token = token or os.environ.get("MEDIACRAWLER_API_TOKEN") or secrets.token_urlsafe(32)
     broker = TaskEventBroker()
     agent_run_lock = asyncio.Lock()
+    research = ResearchService(
+        SQLiteResearchRepository(service.repository.path), service, model_settings, agent_run_lock
+    )
+    settings.set_research_service(research)
 
     def publish(event_type: str, task_id: str, timestamp: datetime, data: dict) -> None:
         broker.publish(TaskEvent(TaskEventType(event_type), task_id, timestamp, data))
@@ -347,7 +469,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await service.startup()
+        await research.startup()
         yield
+        await research.shutdown()
         await accounts.shutdown()
         await service.shutdown()
 
@@ -356,6 +480,7 @@ def create_app(
     app.state.account_service = accounts
     app.state.settings_service = settings
     app.state.model_settings_service = model_settings
+    app.state.research_service = research
     app.state.credential_store = store
     app.state.event_broker = broker
     app.state.api_token = api_token
@@ -442,6 +567,29 @@ def create_app(
             status_code=exc.status_code,
         )
 
+    @app.exception_handler(ResearchError)
+    async def research_error_handler(_request: Request, exc: ResearchError):
+        status = {
+            "RESEARCH_NOT_FOUND": 404,
+            "RESEARCH_IDEMPOTENCY_CONFLICT": 409,
+            "RESEARCH_INVALID_STATE": 409,
+            "RESEARCH_BUDGET_REACHED": 409,
+            "RESEARCH_CONNECTION_UNAVAILABLE": 409,
+            "RESEARCH_WORKER_DEGRADED": 503,
+        }.get(exc.code, 500)
+        messages = {
+            "RESEARCH_NOT_FOUND": "Research not found.",
+            "RESEARCH_IDEMPOTENCY_CONFLICT": "Idempotency key was used for a different request.",
+            "RESEARCH_INVALID_STATE": "Research cannot perform that action in its current state.",
+            "RESEARCH_BUDGET_REACHED": "Research budget was reached.",
+            "RESEARCH_CONNECTION_UNAVAILABLE": "Research connection is unavailable; update it and resume again.",
+            "RESEARCH_WORKER_DEGRADED": "Research worker is unavailable.",
+        }
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": messages.get(exc.code, "Research request failed.")}},
+            status_code=status,
+        )
+
     @app.exception_handler(Exception)
     async def internal_error_handler(_request: Request, _exc: Exception):
         return JSONResponse(
@@ -461,6 +609,7 @@ def create_app(
             "apiVersion": "1",
             "scheduler": "running" if service.scheduler.is_running else "stopped",
             "schedulerHealth": service.scheduler.health,
+            "researchWorkerHealth": research.health,
             "activeTaskId": service.scheduler.active_task_id,
         }
 
@@ -593,6 +742,92 @@ def create_app(
     )
     async def test_model_profile(profile_id: str):
         return await model_settings.test_connection(profile_id)
+
+    async def research_response(run: ResearchRun) -> ResearchResponse:
+        tasks = await research.owned_tasks(run.id)
+        statuses = [task.status.value for task in tasks]
+        summary = ResearchTaskSummaryResponse(
+            tasksCreated=len(tasks),
+            tasksQueued=sum(status in {"pending", "queued", "starting", "waiting_login"} for status in statuses),
+            tasksRunning=sum(status in {"running", "stopping"} for status in statuses),
+            tasksCompleted=sum(status == "completed" for status in statuses),
+            tasksFailed=sum(status in {"failed", "cancelled"} for status in statuses),
+        )
+        return ResearchResponse(
+            researchId=run.id, question=run.question, depth=run.depth, state=run.state.value,
+            phase=run.phase.value, createdAt=run.created_at, updatedAt=run.updated_at,
+            startedAt=run.started_at, finishedAt=run.finished_at,
+            budget=run.budget.model_dump(by_alias=True), usage=run.usage.model_dump(by_alias=True),
+            taskSummary=summary,
+            ownedTasks=[ResearchOwnedTaskResponse(
+                taskId=task.id, platform=task.platform, crawlerType=task.crawler_type,
+                status=task.status.value, errorCode=task.error_code,
+            ) for task in tasks],
+            currentAttempt=run.current_attempt, resumable=run.resumable,
+            cancellable=run.state not in {
+                ResearchState.COMPLETED, ResearchState.PARTIAL, ResearchState.FAILED,
+                ResearchState.CANCELLED,
+            },
+            stopReason=run.stop_reason, errorCode=run.error_code, resultText=run.result_text,
+            provider=run.provider, actualModel=run.actual_model, catalogVersion=run.catalog_version,
+            routeRole=run.route_role,
+            attempts=[ResearchAttemptResponse.from_attempt(item) for item in research.attempts(run.id)],
+        )
+
+    @app.post(
+        "/api/research",
+        response_model=ResearchCreateResponse,
+        status_code=202,
+        dependencies=[Depends(require_token)],
+    )
+    async def create_research(request: ResearchCreateRequest):
+        connection_id = request.connection_id or model_settings.default_profile_id()
+        if not connection_id:
+            raise ModelSettingsError("AI_CONNECTION_REQUIRED")
+        run, _created = research.create(
+            request.question, request.depth, connection_id, request.idempotency_key
+        )
+        return ResearchCreateResponse(
+            researchId=run.id, state=run.state.value, createdAt=run.created_at
+        )
+
+    @app.get(
+        "/api/research",
+        response_model=ResearchListResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def list_research(
+        limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)
+    ):
+        runs = research.list(limit, offset)
+        return ResearchListResponse(
+            items=[await research_response(run) for run in runs],
+            limit=limit, offset=offset, total=research.repository.count(),
+        )
+
+    @app.get(
+        "/api/research/{research_id}",
+        response_model=ResearchResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def get_research(research_id: str):
+        return await research_response(research.get(research_id))
+
+    @app.post(
+        "/api/research/{research_id}/cancel",
+        response_model=ResearchResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def cancel_research(research_id: str):
+        return await research_response(await research.cancel(research_id))
+
+    @app.post(
+        "/api/research/{research_id}/resume",
+        response_model=ResearchResponse,
+        dependencies=[Depends(require_token)],
+    )
+    async def resume_research(research_id: str):
+        return await research_response(research.resume(research_id))
 
     @app.post(
         "/api/ai/agent/run",

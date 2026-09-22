@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from typing import Literal
 
@@ -72,10 +73,38 @@ def _safe_tool_error_message(call: ToolCall, error_code: str | None) -> str:
     return "Tool call failed."
 
 
-async def _checkpoint(deadline: float) -> None:
+async def _checkpoint(deadline: float, cancel_event: asyncio.Event | None = None) -> None:
     await asyncio.sleep(0)
+    if cancel_event and cancel_event.is_set():
+        raise asyncio.CancelledError
     if asyncio.get_running_loop().time() >= deadline:
         raise TimeoutError
+
+
+async def _call_observer(observer, method: str) -> None:
+    if observer is None:
+        return
+    callback = observer.before_model_call if method == "before_model_call" else observer.before_tool_call
+    result = callback()
+    if inspect.isawaitable(result):
+        await result
+
+
+async def _await_or_cancel(awaitable, cancel_event: asyncio.Event | None):
+    if cancel_event is None:
+        return await awaitable
+    operation = asyncio.create_task(awaitable)
+    cancellation = asyncio.create_task(cancel_event.wait())
+    try:
+        done, _ = await asyncio.wait({operation, cancellation}, return_when=asyncio.FIRST_COMPLETED)
+        if cancellation in done:
+            raise asyncio.CancelledError
+        return operation.result()
+    finally:
+        for child in (operation, cancellation):
+            if not child.done():
+                child.cancel()
+        await asyncio.gather(operation, cancellation, return_exceptions=True)
 
 
 class AgentRuntime:
@@ -99,7 +128,12 @@ class AgentRuntime:
         if size > self.MAX_CONTEXT_CHARS:
             raise AgentRuntimeError("AGENT_CONTEXT_LIMIT")
 
-    async def run(self, request: AgentRequest) -> AgentResponse:
+    async def run(
+        self,
+        request: AgentRequest,
+        observer=None,
+        cancel_event: asyncio.Event | None = None,
+    ) -> AgentResponse:
         steps = tool_calls_count = 0
         model_error_code = None
         try:
@@ -113,16 +147,17 @@ class AgentRuntime:
                 messages.append(ModelMessage(role="user", content=redact_text(request.prompt)))
                 for _ in range(request.max_steps):
                     # A checkpoint also honors cancellation/deadlines for immediately-ready handlers.
-                    await _checkpoint(deadline)
+                    await _checkpoint(deadline, cancel_event)
                     tools = self.registry.list()
                     self._check_context(messages, tools)
                     model_request = ModelRequest(
                         messages=list(messages), tools=tools, max_tokens=self.MAX_OUTPUT_TOKENS
                     )
-                    await _checkpoint(deadline)
+                    await _checkpoint(deadline, cancel_event)
+                    await _call_observer(observer, "before_model_call")
                     steps += 1
-                    response = await self.model.complete(model_request)
-                    await _checkpoint(deadline)
+                    response = await _await_or_cancel(self.model.complete(model_request), cancel_event)
+                    await _checkpoint(deadline, cancel_event)
                     if len(response.text) > self.MAX_CONTEXT_CHARS:
                         raise AgentRuntimeError("AGENT_CONTEXT_LIMIT")
                     if response.finish is ModelFinish.TRUNCATED:
@@ -144,7 +179,7 @@ class AgentRuntime:
                         if not response.text:
                             raise ModelAdapterError("MODEL_RESPONSE_INVALID", "Model response is empty.")
                         text = redact_text(response.text)
-                        await _checkpoint(deadline)
+                        await _checkpoint(deadline, cancel_event)
                         return AgentResponse(
                             text=text, status="completed",
                             steps=steps, tool_calls_count=tool_calls_count,
@@ -164,10 +199,13 @@ class AgentRuntime:
                     ))
                     self._check_context(messages, tools)
                     for safe_call in safe_calls:
-                        await _checkpoint(deadline)
+                        await _checkpoint(deadline, cancel_event)
+                        await _call_observer(observer, "before_tool_call")
                         tool_calls_count += 1
-                        result = await self.registry.execute(safe_call)
-                        await _checkpoint(deadline)
+                        result = await _await_or_cancel(self.registry.execute(safe_call), cancel_event)
+                        await _checkpoint(deadline, cancel_event)
+                        if result.error_code == "RESEARCH_BUDGET_REACHED":
+                            raise AgentRuntimeError("RESEARCH_BUDGET_REACHED")
                         # Correlation comes from the call, never from handler output.
                         if result.success:
                             safe_result = ToolResult(
@@ -183,7 +221,7 @@ class AgentRuntime:
                             )
                         messages.append(ModelMessage(role="tool", tool_result=safe_result))
                         self._check_context(messages, tools)
-                await _checkpoint(deadline)
+                await _checkpoint(deadline, cancel_event)
                 raise AgentRuntimeError("AGENT_STEP_LIMIT")
         except asyncio.CancelledError:
             raise
@@ -195,8 +233,8 @@ class AgentRuntime:
                 model_error_code = exc.code
         except AgentRuntimeError as exc:
             error_code = exc.code
-        except Exception:
-            error_code = "AGENT_ERROR"
+        except Exception as exc:
+            error_code = exc.__dict__.get("code") or "AGENT_ERROR"
         return AgentResponse(
             status="error", steps=steps, tool_calls_count=tool_calls_count,
             error_code=error_code, model_error_code=model_error_code,
