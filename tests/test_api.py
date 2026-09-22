@@ -106,6 +106,20 @@ def test_platform_registry_is_authenticated_and_explicit(tmp_path):
     assert "creators" in by_id["tieba"]["result"]["datasets"]
     assert "creators" not in by_id["dy"]["result"]["datasets"]
 
+
+def test_engine_registry_api_is_authenticated_and_projects_the_catalog(tmp_path):
+    client, _, _ = setup_api(tmp_path)
+    with client:
+        assert client.get("/api/engines").status_code == 401
+        engines = client.get("/api/engines", headers=AUTH).json()
+
+    assert [engine["engineId"] for engine in engines] == ["mediacrawler"]
+    engine = engines[0]
+    assert engine["installationStatus"] == "installed"
+    assert engine["enabled"] is True
+    assert engine["health"] == "healthy"
+    assert {"platform", "operation"} <= engine["capabilities"][0].keys()
+
     unsupported = client.post(
         "/api/tasks",
         headers=AUTH,

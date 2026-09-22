@@ -2,7 +2,7 @@
 
 ## Task and run
 
-`CrawlerTask` is the persisted collection intent and history. `CrawlerRun` remains an in-memory process handle. Task code calls the engine interface and never subprocesses, shell commands, or CLI flags directly. A task may have nullable `research_id` and `operation_fingerprint`: both are set together only when ResearchService creates it through its server-side context. Existing/manual tasks remain unowned (`research_id=null`) and are never retroactively adopted.
+`CrawlerTask` is the persisted collection intent and history. `CrawlerRun` remains an in-memory process handle. Task code calls the registry-backed engine adapter and never subprocesses, shell commands, or CLI flags directly. New tasks freeze nullable-safe `engine_id`/`engine_version` provenance at selection time; old tasks remain unattributed and are never assigned a fabricated version. A task may have nullable `research_id` and `operation_fingerprint`: both are set together only when ResearchService creates it through its server-side context. Existing/manual tasks remain unowned (`research_id=null`) and are never retroactively adopted.
 
 ## States
 
@@ -17,7 +17,7 @@ STARTING|WAITING_LOGIN|RUNNING → STOPPING → CANCELLED
 
 ## Persistence
 
-`SQLiteTaskRepository` uses short standard-library `sqlite3` connections and atomic transactions. SQLite is authoritative, uses `PRAGMA user_version=10`, and stays at the startup database path (development default: `data/app.db`). v10 adds Research tables plus nullable `research_id` / `operation_fingerprint` columns and indexes while retaining old task rows. Settings resolves writable task storage to an owned `MediaCrawlerDesktop` child; trusted roots bind a registered `owner_id` to the marker root ID. `<effective-data-root>/tasks/<task-id>/task.json` is only a redacted diagnostic snapshot. Ownership and migration rules are in [SDD](../SDD.md).
+`SQLiteTaskRepository` uses short standard-library `sqlite3` connections and atomic transactions. SQLite is authoritative, uses `PRAGMA user_version=10`, and stays at the startup database path (development default: `data/app.db`). v10 adds Research tables plus nullable `research_id` / `operation_fingerprint` columns and indexes while retaining old task rows. N06 stores engine provenance in the additive `task_engine_provenance` side table so legacy positional task rows remain readable. Settings resolves writable task storage to an owned `MediaCrawlerDesktop` child; trusted roots bind a registered `owner_id` to the marker root ID. `<effective-data-root>/tasks/<task-id>/task.json` is only a redacted diagnostic snapshot. Ownership and migration rules are in [SDD](../SDD.md).
 
 For Research-created tasks, the repository preserves ownership immutably: a task cannot be reassigned to another Research or changed into/out of Research ownership. A deterministic fingerprint is derived from the Research ID, tool name and validated explicit operation before TaskService applies mutable defaults; the `(research_id, operation_fingerprint)` uniqueness boundary returns the existing task on replay. This is collection idempotency, not a second task state machine. ResearchService may list/stop only its owned nonterminal tasks through TaskService; TaskService/Scheduler remain authoritative for validation, defaults, task transitions, account locking and process control.
 
@@ -25,7 +25,7 @@ Runtime-only credentials, including cookies, stay in current service memory. SQL
 
 ## Scheduler and results
 
-One event-driven worker selects the oldest queued row by `created_at, rowid`, runs one crawler process, and persists every state boundary. Duplicate start is idempotent while queued or active; retry remains unimplemented. TaskService applies defaults and account availability rules for both HTTP and AI entrypoints.
+One event-driven worker selects the oldest queued row by `created_at, rowid`, asks `EngineSelector` for the frozen task engine, runs one crawler process through the matching adapter, and persists every state boundary. Duplicate start is idempotent while queued or active; retry remains unimplemented. TaskService applies defaults and account availability rules for both HTTP and AI entrypoints.
 
 `ResultService` owns result attribution. The scheduler captures a ResultService snapshot immediately before launch and another after the task reaches a terminal state, then indexes task-owned record ranges without moving or rewriting upstream output files.
 

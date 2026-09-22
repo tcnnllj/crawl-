@@ -27,6 +27,8 @@ class TaskRepository(Protocol):
 
 
 class SQLiteTaskRepository:
+    # Keep the public schema marker stable; the additive N06 columns are
+    # backfilled idempotently below so existing clients seeing version 10 keep working.
     SCHEMA_VERSION = 10
 
     def __init__(self, path: Path | None = None):
@@ -286,6 +288,22 @@ class SQLiteTaskRepository:
                     "WHERE research_id IS NOT NULL AND operation_fingerprint IS NOT NULL"
                 )
                 connection.execute("PRAGMA user_version = 10")
+            # N06 provenance is additive and isolated so legacy positional
+            # inserts against crawler_tasks remain valid.
+            if version <= self.SCHEMA_VERSION:
+                connection.execute("""CREATE TABLE IF NOT EXISTS task_engine_provenance (
+                    task_id TEXT PRIMARY KEY REFERENCES crawler_tasks(id) ON DELETE CASCADE,
+                    engine_id TEXT,
+                    engine_version TEXT,
+                    engine_selection_reason TEXT
+                )""")
+                research_columns = {row[1] for row in connection.execute("PRAGMA table_info(research_runs)")}
+                if "allowed_engine_ids_json" not in research_columns:
+                    connection.execute("ALTER TABLE research_runs ADD COLUMN allowed_engine_ids_json TEXT")
+                attempt_columns = {row[1] for row in connection.execute("PRAGMA table_info(research_attempts)")}
+                for name in ("engine_id", "engine_version"):
+                    if name not in attempt_columns:
+                        connection.execute(f"ALTER TABLE research_attempts ADD COLUMN {name} TEXT")
 
     @staticmethod
     def _values(task: CrawlerTask) -> tuple:
@@ -320,17 +338,25 @@ class SQLiteTaskRepository:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 self._values(task),
             )
+            self._save_engine_metadata(connection, task)
 
     def update(self, task: CrawlerTask) -> None:
         with self._lock, self._connect() as connection:
             existing = connection.execute(
-                "SELECT research_id, operation_fingerprint FROM crawler_tasks WHERE id=?", (task.id,)
+                "SELECT t.research_id, t.operation_fingerprint, p.engine_id, p.engine_version "
+                "FROM crawler_tasks t LEFT JOIN task_engine_provenance p ON p.task_id=t.id "
+                "WHERE t.id=?", (task.id,)
             ).fetchone()
             if existing is None:
                 raise TaskNotFoundError(task.id)
             if (
                 existing["research_id"] != task.research_id
                 or existing["operation_fingerprint"] != task.operation_fingerprint
+                or (existing["engine_id"] is not None and existing["engine_id"] != task.engine_id)
+                or (
+                    existing["engine_version"] is not None
+                    and existing["engine_version"] != task.engine_version
+                )
             ):
                 raise RuntimeError("research task ownership is immutable")
             cursor = connection.execute(
@@ -342,6 +368,21 @@ class SQLiteTaskRepository:
             )
             if cursor.rowcount != 1:
                 raise TaskNotFoundError(task.id)
+            self._save_engine_metadata(connection, task)
+
+    @staticmethod
+    def _save_engine_metadata(connection, task: CrawlerTask) -> None:
+        if task.engine_id is None and task.engine_version is None and task.engine_selection_reason is None:
+            return
+        connection.execute(
+            """INSERT INTO task_engine_provenance
+               (task_id, engine_id, engine_version, engine_selection_reason)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(task_id) DO UPDATE SET
+                 engine_id=excluded.engine_id, engine_version=excluded.engine_version,
+                 engine_selection_reason=excluded.engine_selection_reason""",
+            (task.id, task.engine_id, task.engine_version, task.engine_selection_reason),
+        )
 
     @staticmethod
     def _task(row: sqlite3.Row) -> CrawlerTask:
@@ -364,11 +405,21 @@ class SQLiteTaskRepository:
             error_message=row["error_message"],
             research_id=row["research_id"],
             operation_fingerprint=row["operation_fingerprint"],
+            engine_id=row["engine_id"] if "engine_id" in row.keys() else None,
+            engine_version=row["engine_version"] if "engine_version" in row.keys() else None,
+            engine_selection_reason=row["engine_selection_reason"]
+            if "engine_selection_reason" in row.keys() else None,
         )
 
     def _query(self, sql: str, parameters: tuple = ()) -> list[CrawlerTask]:
         with self._connect() as connection:
-            return [self._task(row) for row in connection.execute(sql, parameters).fetchall()]
+            query = sql.replace(
+                "SELECT * FROM crawler_tasks",
+                "SELECT t.*, p.engine_id, p.engine_version, p.engine_selection_reason "
+                "FROM crawler_tasks t LEFT JOIN task_engine_provenance p ON p.task_id=t.id",
+            )
+            query = query.replace("ORDER BY created_at, rowid", "ORDER BY t.created_at, t.rowid")
+            return [self._task(row) for row in connection.execute(query, parameters).fetchall()]
 
     def get(self, task_id: str) -> CrawlerTask:
         tasks = self._query("SELECT * FROM crawler_tasks WHERE id=?", (task_id,))
@@ -424,7 +475,9 @@ class SQLiteTaskRepository:
             raise ValueError("research task requires ownership and an operation fingerprint")
         with self._lock, self._connect() as connection:
             existing = connection.execute(
-                "SELECT * FROM crawler_tasks WHERE research_id=? AND operation_fingerprint=?",
+                "SELECT t.*, p.engine_id, p.engine_version, p.engine_selection_reason "
+                "FROM crawler_tasks t LEFT JOIN task_engine_provenance p ON p.task_id=t.id "
+                "WHERE t.research_id=? AND t.operation_fingerprint=?",
                 (task.research_id, task.operation_fingerprint),
             ).fetchone()
             if existing is not None:
@@ -448,4 +501,5 @@ class SQLiteTaskRepository:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 self._values(task),
             )
+            self._save_engine_metadata(connection, task)
         return task, True

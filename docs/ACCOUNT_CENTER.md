@@ -4,7 +4,9 @@ Phase 10 建立本地平台会话管理，Phase 13 将同一机制扩展到 XHS�
 
 ## 运行链路
 
-`Accounts UI → authenticated localhost API → AccountService → PlatformAdapter → managed browser profile → upstream login/session`
+`Accounts UI → authenticated localhost API → AccountService → EngineAdapter → PlatformAdapter → managed browser profile → upstream login/session`
+
+N06 keeps account credentials out of `EngineDefinition`; account operations use the selected engine's safe platform reference and the existing managed profile boundary. No engine-specific secret is persisted or exposed through the Engine API.
 
 账号探测复用上游真实 `pong()` 与 QR 登录流程。产品用无效的内部 creator 哨兵让 CLI 在 session 检查或登录完成后不采集内容；每个平台的 Account 操作与 Task 使用同一个、平台间隔离的 managed profile：
 

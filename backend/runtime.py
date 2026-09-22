@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import shutil
 import sys
@@ -62,11 +64,31 @@ class RuntimeResolver:
     def result_root(self) -> Path:
         if self._result_root is not None:
             return self._result_root
-        default = self.data_root / "results" if self.packaged else self.engine_root / "data"
+        # ponytail: one product-owned output root in every runtime mode; the
+        # old development fallback caused R13 (crawler and indexer diverged).
+        default = self.data_root / "results"
         return Path(os.path.abspath(os.environ.get("MEDIACRAWLER_RESULTS_ROOT", default)))
 
     def set_result_root(self, path: Path) -> None:
         self._result_root = Path(os.path.abspath(path))
+
+    def engine_version(self) -> str:
+        """Return a truthful runtime identity, never an invented semver."""
+        manifest = self.engine_root / "runtime-manifest.json"
+        if manifest.is_file():
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8-sig"))
+                for key in ("version", "buildId", "build_id", "revision", "id"):
+                    value = data.get(key)
+                    if isinstance(value, (str, int)) and str(value).strip():
+                        return str(value)
+            except (OSError, ValueError, TypeError):
+                pass
+        source = self.engine_root / "main.py"
+        try:
+            return f"sha256:{hashlib.sha256(source.read_bytes()).hexdigest()[:16]}"
+        except OSError:
+            return "unknown"
 
     @property
     def work_root(self) -> Path:

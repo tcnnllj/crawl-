@@ -9,12 +9,13 @@ WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
 BASELINE_COMMIT: see current git HEAD for the V2-R1 handoff
 V1_SNAPSHOT: f09ab42 / v1.0.0-ai7
-CURRENT_PHASE: V2-3 / N05 — Persistent Research Runtime & Async Research API
+CURRENT_PHASE: V2-4 / N06 — Installable Multi-Engine Registry Foundation
 V2_0_PASS: YES
 V2_1_PASS: YES
 N03_PASS: YES — revalidated
 N04_STATUS: PASS — local capability-contract gates complete; real provider/platform E2E remains NOT_RUN
 N05_STATUS: PASS — persistent Research runtime/API local acceptance complete; real provider/platform E2E remains NOT_RUN
+N06_STATUS: PASS — registry/adapter/provenance foundation and R13 local acceptance complete; N07 real second engine remains NOT_RUN
 AI_7_STATUS: SOURCE_SNAPSHOT; real E2E / clean-install AI gates remain open
 NEXT_ALLOWED_WORK: proceed only to the user-selected next V2 stage
 UPSTREAM: E:\crawl\MediaCrawler-main
@@ -24,13 +25,13 @@ V2-0 / V2-1 的先前 PASS 在后续审查中被撤销；V2-R1 已以回归测�
 
 ## 实现与待办
 
-CURRENT IMPLEMENTED BASELINE：Task / Result Center / Account Center / Settings / API Connections / 内部 Model Catalog + Router / 单次内存兼容 Agent，以及当前 N05 的持久 Research 控制面；Windows 安装版基础链路、七平台真实 Search 和 AI-1 至 AI-6 已完成。V2-R1 证明应用只删除自身新建且登记的根、所有受控写入拒绝 reparse/junction、SQLite 读写故障使 scheduler 明确降级且不重复启动；N03 的 UI 会把实际显示的 default/fallback connectionId 传给 Agent，连接测试与 Agent 使用同一 TOOL_AGENT 路由。N04 已将目录声明与当前实际路由的能力快照分开，并加入受限图像/音频请求、资源边界、finish 归一化和跨 SSE 片段脱敏；本轮本地契约门禁已通过。
+CURRENT IMPLEMENTED BASELINE：Task / Result Center / Account Center / Settings / API Connections / 内部 Model Catalog + Router / 单次内存兼容 Agent，以及 N05 的持久 Research 控制面和 N06 的 Engine Registry/Adapter 基础。V2-R1 证明应用只删除自身新建且登记的根、所有受控写入拒绝 reparse/junction、SQLite 读写故障使 scheduler 明确降级且不重复启动；N03 的 UI 会把实际显示的 default/fallback connectionId 传给 Agent，连接测试与 Agent 使用同一 TOOL_AGENT 路由。N04 已将目录声明与当前实际路由的能力快照分开，并加入受限图像/音频请求、资源边界、finish 归一化和跨 SSE 片段脱敏；N06 以 EngineCatalog/Registry/Selector、MediaCrawlerAdapter、任务/Research provenance 和开发/打包一致的结果目录关闭 R13。
 
-N05 已以 SQLite schema v10 保存 `ResearchRun`、`research_attempts` 和 Research 子任务归属；受认证的异步 Research API 立即返回 `researchId`，以服务端预算、检查点、取消、重启暂停和显式恢复控制执行。Research 创建与采集操作均有持久幂等边界，采集归属只能由服务端 Research context 写入；不保存凭据、原始 provider 错误、隐藏推理或完整隐藏 transcript。完整 Python 回归、前端测试/构建、Rust 检查/测试和包装源校验均已通过；真实 provider/platform Research E2E 仍未运行。
+N05 已以 SQLite schema v10 保存 `ResearchRun`、`research_attempts` 和 Research 子任务归属；N06 在不改变历史行语义的前提下增加允许引擎集合、任务/attempt 的 engineId/engineVersion 快照，以及只读 `GET /api/engines`。引擎启用状态持久化在应用数据库的 side table；未来安装只允许受信 Catalog 身份，N06 不实现安装/更新/卸载 UI。Research 创建与采集操作均有持久幂等边界，采集归属只能由服务端 Research context 写入；不保存凭据、原始 provider 错误、隐藏推理或完整隐藏 transcript。完整 Python 回归、前端测试/构建、Rust 检查/测试和包装源校验均已通过；真实 provider/platform Research E2E 仍未运行。
 
-V2 TARGET：版本化 Evidence、安装式多引擎 Registry、视频/权重、持久可信报告和三导航仍是后续目标。未来目标是多个可安装引擎，MediaCrawler 只是其中一个；用户将可安装、更新、卸载、启用/禁用，并为每次 Research 选择允许的引擎集合。N05 没有实现 Engine Registry、引擎安装管理或引擎选择 UI。N04 仅覆盖 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 的模型契约与受限内部图像/音频基础；它不宣称用户媒体上传、视频分析、抽帧、字幕、时间轴证据或视频研究流程。下一开发阶段范围以 Deep Review 的执行表为准。
+V2 TARGET：版本化 Evidence、真实多引擎安装/适配、视频/权重、持久可信报告和三导航仍是后续目标。未来目标是多个可安装引擎，MediaCrawler 只是其中一个；用户将可安装、更新、卸载、启用/禁用，并为每次 Research 选择允许的引擎集合。N06 只交付 Registry foundation、MediaCrawlerAdapter、fake-engine 架构证明和只读 Engine API；多个真实可安装引擎与前端安装管理属于 N07/N08。N04 仅覆盖 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 的模型契约与受限内部图像/音频基础；它不宣称用户媒体上传、视频分析、抽帧、字幕、时间轴证据或视频研究流程。下一开发阶段范围以 Deep Review 的执行表为准。
 
-Review Debt 当前 R01、R02、R03、R05、R08、R16 CLOSED（R01/R02/R05 已在 V2-R1 重新验证；R08/R16 仅在 N04 本地模型契约范围内关闭）；R04、R06、R07、R09-R15 仍 OPEN。N05 的持久后端尚未迁移现有 UI，因此 R09 与 R14 仍 OPEN；真实 provider、媒体/视频和安装验收债务也未由 N05 关闭。优先级、计划关闭阶段和验证证据以 [Review Debt 账本](docs/DEEP_REVIEW_2026-09-13.md) 为准。
+Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 的统一 configured output root 回归关闭）；R04、R06、R07、R09-R12、R14、R15 仍 OPEN。N05 的持久后端尚未迁移现有 UI，因此 R09 与 R14 仍 OPEN；真实 provider、第二个真实引擎、媒体/视频和安装验收债务也未由 N06 关闭。优先级、计划关闭阶段和验证证据以 [Review Debt 账本](docs/DEEP_REVIEW_2026-09-13.md) 为准。
 
 仍需保留的验收与限制：
 
@@ -55,7 +56,7 @@ Review Debt 当前 R01、R02、R03、R05、R08、R16 CLOSED（R01/R02/R05 已在
 
 | 验证 | 结果 |
 | --- | --- |
-| Python full | 417 passed，4 skipped |
+| Python full | 433 passed，4 skipped |
 | compileall / `git diff --check` | GREEN |
 | 根目录及 packaging lock check | GREEN；packaging 无新增依赖 |
 | Frontend test / build | 42 passed / GREEN |

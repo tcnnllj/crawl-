@@ -126,6 +126,7 @@ class ResearchRun(BaseModel):
     route_role: str | None = Field(alias="routeRole")
     idempotency_key: str = Field(exclude=True)
     request_fingerprint: str = Field(exclude=True)
+    allowed_engine_ids: tuple[str, ...] | None = Field(default=None, alias="allowedEngineIds")
 
 
 class ResearchAttempt(BaseModel):
@@ -148,6 +149,8 @@ class ResearchAttempt(BaseModel):
     completion_watermark: str | None = Field(alias="completionWatermark")
     error_code: str | None = Field(alias="errorCode")
     outcome_unknown: bool = Field(alias="outcomeUnknown")
+    engine_id: str | None = Field(default=None, alias="engineId")
+    engine_version: str | None = Field(default=None, alias="engineVersion")
 
 
 def can_resume(run: ResearchRun, now: datetime | None = None) -> bool:
@@ -166,10 +169,20 @@ def default_budget(depth: str) -> ResearchBudget:
     raise ResearchError("RESEARCH_INVALID_DEPTH")
 
 
-def request_fingerprint(question: str, depth: str, connection_id: str | None) -> str:
+def request_fingerprint(
+    question: str,
+    depth: str,
+    connection_id: str | None,
+    allowed_engine_ids: tuple[str, ...] | list[str] | None = None,
+) -> str:
     # Idempotency is explicit.  The question is merely part of the canonical request.
     payload = json.dumps(
-        {"question": question, "depth": depth, "connectionId": connection_id},
+        {
+            "question": question,
+            "depth": depth,
+            "connectionId": connection_id,
+            "allowedEngineIds": sorted(allowed_engine_ids or ()),
+        },
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -232,6 +245,8 @@ class SQLiteResearchRepository:
             routeRole=row["route_role"],
             idempotency_key=row["idempotency_key"],
             request_fingerprint=row["request_fingerprint"],
+            allowedEngineIds=tuple(json.loads(row["allowed_engine_ids_json"]))
+            if row["allowed_engine_ids_json"] else None,
         )
 
     @staticmethod
@@ -247,6 +262,7 @@ class SQLiteResearchRepository:
             toolCalls=row["tool_calls"], collectionTasks=row["collection_tasks"],
             completionWatermark=row["completion_watermark"], errorCode=row["error_code"],
             outcomeUnknown=bool(row["outcome_unknown"]),
+            engineId=row["engine_id"], engineVersion=row["engine_version"],
         )
 
     @staticmethod
@@ -262,6 +278,8 @@ class SQLiteResearchRepository:
             json.dumps(run.usage.model_dump(by_alias=True), sort_keys=True),
             run.current_attempt, run.stop_reason, run.error_code, int(run.resumable),
             run.result_text, run.provider, run.actual_model, run.catalog_version, run.route_role,
+            json.dumps(list(run.allowed_engine_ids), sort_keys=True)
+            if run.allowed_engine_ids is not None else None,
             run.id,
         )
 
@@ -271,8 +289,10 @@ class SQLiteResearchRepository:
         depth: str,
         connection_id: str | None,
         idempotency_key: str,
+        allowed_engine_ids: tuple[str, ...] | list[str] | None = None,
     ) -> tuple[ResearchRun, bool]:
-        fingerprint = request_fingerprint(question, depth, connection_id)
+        normalized_allowed = tuple(sorted(set(allowed_engine_ids or ()))) or None
+        fingerprint = request_fingerprint(question, depth, connection_id, normalized_allowed)
         with self._lock, self._connect() as connection:
             existing = connection.execute(
                 "SELECT * FROM research_runs WHERE idempotency_key=?", (idempotency_key,)
@@ -291,20 +311,23 @@ class SQLiteResearchRepository:
                 currentAttempt=0, stopReason=None, errorCode=None, resumable=False, resultText=None,
                 provider=None, actualModel=None, catalogVersion=None, routeRole=None,
                 idempotency_key=idempotency_key, request_fingerprint=fingerprint,
+                allowedEngineIds=normalized_allowed,
             )
             connection.execute(
                 """INSERT INTO research_runs (
                     id, question, depth, state, phase, created_at, updated_at, started_at, finished_at,
                     deadline_at, connection_id, budget_json, usage_json, current_attempt, stop_reason,
                     error_code, resumable, idempotency_key, request_fingerprint, result_text, provider,
-                    actual_model, catalog_version, route_role
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    actual_model, catalog_version, route_role, allowed_engine_ids_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     run.id, run.question, run.depth, run.state.value, run.phase.value,
                     run.created_at.isoformat(), run.updated_at.isoformat(), None, None, None,
                     run.connection_id, json.dumps(run.budget.model_dump(by_alias=True), sort_keys=True),
                     json.dumps(run.usage.model_dump(by_alias=True), sort_keys=True), 0, None, None, 0,
                     idempotency_key, fingerprint, None, None, None, None, None,
+                    json.dumps(list(normalized_allowed), sort_keys=True)
+                    if normalized_allowed is not None else None,
                 ),
             )
         return run, True
@@ -365,7 +388,8 @@ class SQLiteResearchRepository:
                 """UPDATE research_runs SET question=?, depth=?, state=?, phase=?, created_at=?,
                     updated_at=?, started_at=?, finished_at=?, deadline_at=?, connection_id=?, budget_json=?,
                     usage_json=?, current_attempt=?, stop_reason=?, error_code=?, resumable=?, result_text=?,
-                    provider=?, actual_model=?, catalog_version=?, route_role=? WHERE id=?""",
+                    provider=?, actual_model=?, catalog_version=?, route_role=?,
+                    allowed_engine_ids_json=? WHERE id=?""",
                 self._run_values(run),
             )
             if cursor.rowcount != 1:
@@ -390,11 +414,13 @@ class SQLiteResearchRepository:
                 """INSERT INTO research_attempts (
                     id, research_id, ordinal, status, started_at, finished_at, provider, actual_model,
                     catalog_version, route_role, checkpoint_fingerprint, model_calls, tool_calls,
-                    collection_tasks, completion_watermark, error_code, outcome_unknown
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    collection_tasks, completion_watermark, error_code, outcome_unknown,
+                    engine_id, engine_version
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     attempt.id, attempt.research_id, attempt.ordinal, attempt.status, None, None, None,
                     None, None, None, attempt.checkpoint_fingerprint, 0, 0, 0, None, None, 0,
+                    attempt.engine_id, attempt.engine_version,
                 ),
             )
             cursor = connection.execute(
@@ -440,11 +466,13 @@ class SQLiteResearchRepository:
                 """INSERT INTO research_attempts (
                     id, research_id, ordinal, status, started_at, finished_at, provider, actual_model,
                     catalog_version, route_role, checkpoint_fingerprint, model_calls, tool_calls,
-                    collection_tasks, completion_watermark, error_code, outcome_unknown
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    collection_tasks, completion_watermark, error_code, outcome_unknown,
+                    engine_id, engine_version
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     attempt.id, attempt.research_id, attempt.ordinal, attempt.status, None, None, None,
                     None, None, None, attempt.checkpoint_fingerprint, 0, 0, 0, None, None, 0,
+                    attempt.engine_id, attempt.engine_version,
                 ),
             )
         return queued, attempt
@@ -471,7 +499,8 @@ class SQLiteResearchRepository:
             cursor = connection.execute(
                 """UPDATE research_attempts SET status=?, started_at=?, finished_at=?, provider=?,
                     actual_model=?, catalog_version=?, route_role=?, checkpoint_fingerprint=?, model_calls=?,
-                    tool_calls=?, collection_tasks=?, completion_watermark=?, error_code=?, outcome_unknown=?
+                    tool_calls=?, collection_tasks=?, completion_watermark=?, error_code=?, outcome_unknown=?,
+                    engine_id=?, engine_version=?
                     WHERE id=?""",
                 (
                     attempt.status, attempt.started_at.isoformat() if attempt.started_at else None,
@@ -479,7 +508,7 @@ class SQLiteResearchRepository:
                     attempt.actual_model, attempt.catalog_version, attempt.route_role,
                     attempt.checkpoint_fingerprint, attempt.model_calls, attempt.tool_calls,
                     attempt.collection_tasks, attempt.completion_watermark, attempt.error_code,
-                    int(attempt.outcome_unknown), attempt.id,
+                     int(attempt.outcome_unknown), attempt.engine_id, attempt.engine_version, attempt.id,
                 ),
             )
             if cursor.rowcount != 1:
@@ -614,7 +643,14 @@ class ResearchExecutionContext:
                 operation_fingerprint=fingerprint,
                 max_collection_tasks=self.budget.max_collection_tasks,
                 require_research_running=True,
+                allowed_engine_ids=run.allowed_engine_ids,
             )
+            attempt = self.repository.current_attempt(self.research_id, run.current_attempt)
+            if attempt and attempt.engine_id is None and task.engine_id:
+                self.repository.save_attempt(attempt.model_copy(update={
+                    "engine_id": task.engine_id,
+                    "engine_version": task.engine_version,
+                }))
         except RuntimeError as exc:
             if str(exc) == "RESEARCH_COLLECTION_BUDGET_REACHED":
                 raise ResearchBudgetExceeded() from None
@@ -692,12 +728,15 @@ class ResearchService:
         self._health = "stopped"
 
     def create(
-        self, question: str, depth: str, connection_id: str | None, idempotency_key: str
+        self, question: str, depth: str, connection_id: str | None, idempotency_key: str,
+        allowed_engine_ids: tuple[str, ...] | list[str] | None = None,
     ) -> tuple[ResearchRun, bool]:
         if self._shutting_down or self.health["status"] != "running":
             raise ResearchWorkerDegradedError()
         try:
-            run, created = self.repository.create_or_get(question, depth, connection_id, idempotency_key)
+            run, created = self.repository.create_or_get(
+                question, depth, connection_id, idempotency_key, allowed_engine_ids
+            )
         except sqlite3.Error:
             self._degrade("RESEARCH_REPOSITORY_FAILED", "Research state could not be saved.")
             raise ResearchWorkerDegradedError() from None

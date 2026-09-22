@@ -4,9 +4,9 @@
 
 ## CURRENT IMPLEMENTED BASELINE
 
-当前是本地优先的多平台采集与分析桌面应用，已具备 Task、Result Center、Account Center、Settings、API Connections、内部 Model Catalog/Router、单次内存兼容 Agent，以及当前 N05 的持久 Research 控制面。Windows 安装版基础链路、七平台真实 Search 已验证，AI-1 至 AI-6 已完成；AI-7 为源码快照，真实模型/平台 Agent E2E 与 clean-install AI 验收仍未完成。
+当前是本地优先的多平台采集与分析桌面应用，已具备 Task、Result Center、Account Center、Settings、API Connections、内部 Model Catalog/Router、单次内存兼容 Agent、N05 持久 Research 控制面和 N06 Engine Registry foundation。Windows 安装版基础链路、七平台真实 Search 已验证，AI-1 至 AI-6 已完成；AI-7 为源码快照，真实模型/平台 Agent E2E、第二个真实引擎与 clean-install AI 验收仍未完成。
 
-V2-0 / V2-1 曾被标记完成，后续审查撤销了 R01、R02、R05 与 N03 的结论；V2-R1 已以回归和完整门禁重新验证。普通 API 接入仍是“选择内置服务商并保存 Key”，真实模型、Endpoint、协议和角色候选由内部目录/路由管理。N04 已将模型能力快照、受限探测、结束状态和内部图像/音频请求表示加入此边界，且其本地契约门禁已通过；它不创建用户媒体上传、视频处理、版本化 Evidence、Engine Registry 或持久 Report。N05 已通过本地持久性/API 验收；它不迁移现有 UI，也不实现 Engine Registry、Evidence、视频或报告产品流程。真实模型/平台 Agent E2E 仍为 NOT_RUN，完整证据见 [HANDOFF](HANDOFF.md)。
+V2-0 / V2-1 曾被标记完成，后续审查撤销了 R01、R02、R05 与 N03 的结论；V2-R1 已以回归和完整门禁重新验证。普通 API 接入仍是“选择内置服务商并保存 Key”，真实模型、Endpoint、协议和角色候选由内部目录/路由管理。N04 已将模型能力快照、受限探测、结束状态和内部图像/音频请求表示加入此边界，且其本地契约门禁已通过；它不创建用户媒体上传、视频处理、版本化 Evidence 或持久 Report。N05 已通过本地持久性/API 验收；N06 现在提供受信 EngineCatalog、EngineRegistry/Selector、MediaCrawlerAdapter、能力/健康过滤、任务与 Research 快照和统一 dev/release 输出根，但不实现真实第二引擎、安装 UI 或持久报告产品流程。真实模型/平台 Agent E2E 仍为 NOT_RUN，完整证据见 [HANDOFF](HANDOFF.md)。
 
 ## 架构与边界
 
@@ -161,7 +161,7 @@ Research -> AI 规划 -> 平台/引擎采集 -> Evidence -> Analysis -> Report
 | --- | --- |
 | Research | N05 当前实现已持久化 Research 与其 attempt/子任务归属，底层复用现有 Task；现有手动创建与 AI Workspace 尚未迁移，N16 才会交付 Research UI 与 AI-only 创建入口 |
 | Evidence | 报告引用版本化证据；当前 Result Center 继续运行，R04 留到 N09 |
-| Engine | Platform 与 Engine 分离；未来是多个可安装引擎，MediaCrawler 是其中一个。用户将可安装、更新、卸载、启用/禁用，并为每次 Research 选择允许引擎集合；N06 的 Installable Multi-Engine Registry Foundation 尚未实现 |
+| Engine | Platform 与 Engine 分离；当前 N06 已实现受信目录、Registry/Selector、MediaCrawlerAdapter、能力/健康过滤、启用状态和 provenance 快照。未来仍是多个可安装引擎，MediaCrawler 是其中一个；至少两个独立真实引擎的重叠能力只是后续可替换性最低证明，真实安装/更新/卸载和 UI 属于 N07/N08 |
 | Model connection | N03 已完成普通“服务商 + API Key”连接；N04 增加目录声明与实际路由验证快照、受限图像/音频输入和结束状态；model/endpoint/protocol 仍内部管理，视频工作流仍在 N11/N12 |
 | 分析与前端 | 多平台多来源自适应加权、视频解析、可信报告、AI-only 创建和三导航均为后续目标 |
 

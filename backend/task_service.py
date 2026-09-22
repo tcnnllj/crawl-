@@ -10,6 +10,13 @@ from typing import Callable, Protocol
 from uuid import uuid4
 
 from .contract import CrawlerRequest, redact_text
+from .engine import (
+    EngineRegistry,
+    LegacyEngineAdapter,
+    MediaCrawlerCliEngine,
+    MediaCrawlerAdapter,
+    RegistryTaskEngine,
+)
 from .path_safety import PathSafetyError, assert_contained_without_reparse, ensure_directory, ensure_file_target
 from .platforms import PlatformRuntimeParser, get_platform_adapter
 from .runtime import LogLine, ProcessResult
@@ -275,7 +282,13 @@ class TaskScheduler:
                     capture_started = True
                 except Exception as exc:
                     self._record_error("RESULT_CAPTURE_FAILED", str(exc), degraded=False)
-            run = await self.engine.start(self._configuration(task), self._log_sink(task, parser))
+            config = self._configuration(task)
+            if hasattr(self.engine, "start_for") and task.engine_id:
+                run = await self.engine.start_for(
+                    task.engine_id, config, self._log_sink(task, parser)
+                )
+            else:
+                run = await self.engine.start(config, self._log_sink(task, parser))
             self._active_run_id = run.id
             if self._health == "degraded":
                 raise SchedulerDegradedError("authoritative task state failed during crawler startup")
@@ -405,16 +418,26 @@ class TaskService:
         data_root: Path | None = None,
         event_sink: TaskEventSink | None = None,
         result_service: ResultService | None = None,
+        registry: EngineRegistry | None = None,
     ):
         self.repository = repository
         self.engine = engine
+        if registry is None:
+            adapter = (
+                MediaCrawlerAdapter(engine.gateway, engine)
+                if isinstance(engine, MediaCrawlerCliEngine)
+                else LegacyEngineAdapter(engine)
+            )
+            registry = EngineRegistry((adapter,), state_path=repository.path)
+        self.engine_registry = registry
+        self.dispatcher = RegistryTaskEngine(registry)
         self.data_root = Path(
             os.path.abspath(data_root or Path(__file__).resolve().parents[1] / "data")
         )
         self.result_service = result_service
         self.scheduler = TaskScheduler(
             repository,
-            engine,
+            self.dispatcher,
             self._write_snapshot,
             self._log_path,
             event_sink,
@@ -493,6 +516,7 @@ class TaskService:
         operation_fingerprint: str | None = None,
         max_collection_tasks: int | None = None,
         require_research_running: bool = False,
+        allowed_engine_ids: tuple[str, ...] | list[str] | None = None,
     ) -> CrawlerTask:
         if not self._accepting:
             raise RuntimeError("task service is shutting down")
@@ -507,6 +531,9 @@ class TaskService:
         if self._defaults_resolver:
             self._defaults_resolver(request)
         request = get_platform_adapter(request.platform).create_task(request)
+        selection = self.engine_registry.select(
+            request.platform, request.crawler_type, allowed_engine_ids
+        )
         await self._ensure_started()
         now = utc_now()
         task_id = f"task_{uuid4().hex}"
@@ -528,6 +555,9 @@ class TaskService:
             output_directory=output_directory,
             research_id=research_id,
             operation_fingerprint=operation_fingerprint,
+            engine_id=selection.engine_id,
+            engine_version=selection.engine_version,
+            engine_selection_reason=selection.reason,
         )
         if research_id and hasattr(self.repository, "create_or_get_research_task"):
             task, created = self.repository.create_or_get_research_task(
@@ -552,6 +582,12 @@ class TaskService:
             raise RuntimeError("task service is shutting down")
         await self._ensure_started()
         task = self.repository.get(task_id)
+        if task.engine_id is None:
+            selection = self.engine_registry.select(task.platform, task.crawler_type)
+            task.engine_id = selection.engine_id
+            task.engine_version = selection.engine_version
+            task.engine_selection_reason = selection.reason
+            self.scheduler._save(task)
         if task.status == TaskStatus.PENDING:
             if self._busy_check():
                 raise TaskBusyError("An account operation is currently running.")

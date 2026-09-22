@@ -1,6 +1,6 @@
 # Result Center
 
-Result Center indexes each crawler run's output without moving or rewriting upstream files. SQLite owns task/result attribution; matched result files remain the record authority. Settings selects an owned `MediaCrawlerDesktop` result root; production defaults to AppLocalData. Legacy indexed roots remain readable. Development engine/output-root consistency is still tracked as R13 in [Deep Review](DEEP_REVIEW_2026-09-13.md).
+Result Center indexes each crawler run's output without moving or rewriting upstream files. SQLite owns task/result attribution; matched result files remain the record authority. Settings selects an owned `MediaCrawlerDesktop` result root; production defaults to AppLocalData. Legacy indexed roots remain readable. N06 routes development and packaged MediaCrawler execution through the same configured result root, and new tasks freeze engine identity/version; R13 is closed by that invariant. Real multi-engine output normalization remains a later stage.
 
 ## Attribution
 

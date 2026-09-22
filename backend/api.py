@@ -26,7 +26,13 @@ from .account import (
 from .agent_runtime import AgentRequest, AgentResponse, AgentRuntime
 from .credential_store import CredentialStore, create_credential_store
 from .contract import CrawlerRequest
-from .engine import CrawlerGateway, MediaCrawlerCliEngine
+from .engine import (
+    CrawlerGateway,
+    EngineSelectionError,
+    MediaCrawlerAdapter,
+    MediaCrawlerCliEngine,
+    EngineRegistry,
+)
 from .events import TaskEvent, TaskEventBroker, TaskEventType
 from .path_safety import ensure_directory
 from .platforms import get_platform_adapter, list_platforms
@@ -92,6 +98,8 @@ class TaskResponse(BaseModel):
     exit_code: int | None = Field(alias="exitCode")
     error_code: str | None = Field(alias="errorCode")
     error_message: str | None = Field(alias="errorMessage")
+    engine_id: str | None = Field(alias="engineId")
+    engine_version: str | None = Field(alias="engineVersion")
 
     @classmethod
     def from_task(cls, task: CrawlerTask):
@@ -110,6 +118,8 @@ class TaskResponse(BaseModel):
             exit_code=task.exit_code,
             error_code=task.error_code,
             error_message=task.error_message,
+            engineId=task.engine_id,
+            engineVersion=task.engine_version,
         )
 
 
@@ -221,6 +231,7 @@ class ResearchCreateRequest(BaseModel):
     depth: Literal["standard", "deep"] = "standard"
     connection_id: str | None = Field(default=None, alias="connectionId", pattern=r"^[0-9a-f]{32}$")
     idempotency_key: str = Field(alias="idempotencyKey", min_length=1, max_length=200, repr=False)
+    allowed_engine_ids: list[str] | None = Field(default=None, alias="allowedEngineIds", max_length=32)
 
 
 class ResearchCreateResponse(BaseModel):
@@ -269,6 +280,8 @@ class ResearchAttemptResponse(BaseModel):
     completion_watermark: str | None = Field(alias="completionWatermark")
     error_code: str | None = Field(alias="errorCode")
     outcome_unknown: bool = Field(alias="outcomeUnknown")
+    engine_id: str | None = Field(alias="engineId")
+    engine_version: str | None = Field(alias="engineVersion")
 
     @classmethod
     def from_attempt(cls, attempt: ResearchAttempt):
@@ -281,6 +294,8 @@ class ResearchAttemptResponse(BaseModel):
             collectionTasks=attempt.collection_tasks,
             completionWatermark=attempt.completion_watermark, errorCode=attempt.error_code,
             outcomeUnknown=attempt.outcome_unknown,
+            engineId=attempt.engine_id,
+            engineVersion=attempt.engine_version,
         )
 
 
@@ -310,6 +325,7 @@ class ResearchResponse(BaseModel):
     actual_model: str | None = Field(alias="actualModel")
     catalog_version: str | None = Field(alias="catalogVersion")
     route_role: str | None = Field(alias="routeRole")
+    allowed_engine_ids: tuple[str, ...] | None = Field(alias="allowedEngineIds")
     attempts: list[ResearchAttemptResponse]
 
 
@@ -401,6 +417,9 @@ def create_default_task_service() -> TaskService:
     gateway = CrawlerGateway(manager, resolver)
     engine = MediaCrawlerCliEngine(gateway)
     task_repository = SQLiteTaskRepository(data_root / "app.db")
+    registry = EngineRegistry(
+        (MediaCrawlerAdapter(gateway, engine),), state_path=task_repository.path
+    )
     result_service = ResultService(
         SQLiteResultRepository(task_repository.path),
         task_repository,
@@ -408,13 +427,15 @@ def create_default_task_service() -> TaskService:
         data_root,
         result_root=resolver.result_root,
     )
-    return TaskService(task_repository, engine, data_root, result_service=result_service)
+    return TaskService(
+        task_repository, engine, data_root, result_service=result_service, registry=registry
+    )
 
 
 def create_default_account_service(task_service: TaskService) -> AccountService:
     return AccountService(
         SQLiteAccountRepository(task_service.repository.path),
-        task_service.engine,
+        task_service.dispatcher,
         lambda: bool(
             task_service.scheduler.active_task_id
             or task_service.repository.oldest_queued()
@@ -535,6 +556,12 @@ def create_app(
             status_code=409,
         )
 
+    @app.exception_handler(EngineSelectionError)
+    async def engine_selection_handler(_request: Request, exc: EngineSelectionError):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}}, status_code=409
+        )
+
     @app.exception_handler(ResultError)
     async def result_error_handler(_request: Request, exc: ResultError):
         status = {
@@ -620,6 +647,16 @@ def create_app(
     )
     async def platforms():
         return [definition.as_dict() for definition in list_platforms()]
+
+    @app.get("/api/engines", dependencies=[Depends(require_token)])
+    async def engines():
+        definitions = sorted(
+            service.engine_registry.definitions(), key=lambda item: item.engine_id
+        )
+        for item in definitions:
+            if item.health.value == "unknown":
+                service.engine_registry.refresh_health(item.engine_id)
+        return [item.as_dict() for item in definitions]
 
     @app.get("/api/settings", dependencies=[Depends(require_token)])
     async def get_settings():
@@ -771,6 +808,7 @@ def create_app(
             stopReason=run.stop_reason, errorCode=run.error_code, resultText=run.result_text,
             provider=run.provider, actualModel=run.actual_model, catalogVersion=run.catalog_version,
             routeRole=run.route_role,
+            allowedEngineIds=run.allowed_engine_ids,
             attempts=[ResearchAttemptResponse.from_attempt(item) for item in research.attempts(run.id)],
         )
 
@@ -785,7 +823,8 @@ def create_app(
         if not connection_id:
             raise ModelSettingsError("AI_CONNECTION_REQUIRED")
         run, _created = research.create(
-            request.question, request.depth, connection_id, request.idempotency_key
+            request.question, request.depth, connection_id, request.idempotency_key,
+            request.allowed_engine_ids,
         )
         return ResearchCreateResponse(
             researchId=run.id, state=run.state.value, createdAt=run.created_at

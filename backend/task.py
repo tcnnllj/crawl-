@@ -69,6 +69,10 @@ class CrawlerTask:
     # historical tasks deliberately remain unowned.
     research_id: str | None = None
     operation_fingerprint: str | None = None
+    # Nullable for migrated history: provenance is never fabricated.
+    engine_id: str | None = None
+    engine_version: str | None = None
+    engine_selection_reason: str | None = None
 
     def transition_to(self, status: TaskStatus, now: datetime | None = None) -> None:
         if status == self.status:

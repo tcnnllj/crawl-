@@ -4,8 +4,8 @@
 
 - `ProcessManager` launches one argv with `asyncio.create_subprocess_exec`, separately drains stdout/stderr, bounds in-memory logs, waits, terminates and kills only that PID tree.
 - `CrawlerGateway` combines the Phase 1 command builder with the resolved runtime. It contains no CLI flag mapping.
-- `MediaCrawlerCliEngine` exposes in-memory run IDs, status, logs, wait and stop, with one active run per engine instance.
-- `RuntimeResolver` resolves `MEDIACRAWLER_ENGINE_ROOT` or the adjacent `MediaCrawler-main`, requires `main.py` and `uv`, and supplies a child-only UTF-8/no-bytecode environment.
+- `MediaCrawlerCliEngine` exposes in-memory run IDs, status, logs, wait and stop, with one active run per engine instance. N06 exposes it through `MediaCrawlerAdapter` and a registry dispatcher; the scheduler remains one FIFO process authority.
+- `RuntimeResolver` resolves `MEDIACRAWLER_ENGINE_ROOT` or the adjacent `MediaCrawler-main`, requires `main.py` and `uv`, supplies a child-only UTF-8/no-bytecode environment, and uses the same product-owned result root in development and packaged mode. The adapter reports a manifest build ID or source digest as engine version; it does not invent semver.
 
 ## Stop strategy
 

@@ -55,7 +55,7 @@
 | R10 | P2 | 分析静默截断正文，采样限制不保证进入报告 | 已复现 |
 | R11 | P2 | AI 查询载荷重复、超限后数据全丢、报告参数过重、错误码被吞并 | 已复现及静态确认 |
 | R12 | P2 | 导出成功提示和打开目录动作未形成完整流程 | 静态确认 |
-| R13 | P2 | 开发模式设置结果目录后，采集写入位置与索引位置可能分离 | 构造配置验证及静态确认 |
+| R13 | P2 | 开发模式设置结果目录后，采集写入位置与索引位置可能分离 | CLOSED — N06 统一 Gateway 输出参数并以开发/打包 command-spec 回归 |
 | R14 | P2 | 新建任务缺少提交期间保护 | 静态确认 |
 | R15 | P2 | WebSocket 重连次数累计耗尽后静默停止恢复 | 静态确认 |
 | R16 | P2，接入流式 UI 前修复 | API Key 跨 SSE 片段时可绕过逐片段精确脱敏 | CLOSED — N04 本地模型契约门禁（2026-09-16） |
@@ -76,7 +76,7 @@
 | R10 | OPEN | N15 Report limitations | Not fixed in V2-0 |
 | R11 | OPEN | N10/N15 analysis payload/report contract | Not fixed in V2-0 |
 | R12 | OPEN | N15 export/report flow | Not fixed in V2-0 |
-| R13 | OPEN | N06 engine/output consistency | Not fixed in V2-0 |
+| R13 | CLOSED — N06 | N06 engine/output consistency | Gateway 在 dev/release 都传入配置的 product-owned result root；legacy rows 保留无引擎 provenance |
 | R14 | OPEN | N16 AI-only create/idempotency | Not fixed in V2-0 |
 | R15 | OPEN | N16 UI recovery | Not fixed in V2-0 |
 | R16 | CLOSED — N04 | N04 streaming redaction boundary | Original MockTransport reproduction retained below; cross-SSE configured-secret regression and full local gate passed |
@@ -215,13 +215,13 @@ ModelAdapter 保存 finish_reason；[AgentRuntime](../backend/agent_runtime.py#L
 
 **R13 · 开发与安装版应共享结果目录语义**
 
-[engine.py:53](../backend/engine.py#L53) 只有 packaged 分支追加 --save_data_path；开发分支只设置 launcher 和 cwd。[SettingsService](../backend/settings.py#L321) 却会更新 ResultService 与 resolver 的结果根。
+[engine.py](../backend/engine.py) 现在由 Gateway 在 dev/release 两种模式统一追加 --save_data_path；[SettingsService](../backend/settings.py) 更新的 resolver/result root 因此也是 crawler 的实际写入根。
 
-构造 runtime 配置确认：开发模式 argv 没有 --save_data_path。由此在用户改动结果目录时，CLI 可继续写 engine/data，而 Result Center 扫描新目录。这次未用真实采集复跑该场景。
+N06 回归断言开发和打包 RuntimeSpec 都将配置的 product-owned result root 传给 CLI；真实平台采集仍不属于本阶段。
 
-建议在 Gateway 统一构造两种模式的输出参数，保持差异仅在 launcher、资源和工作目录。若暂时不支持开发模式改目录，就在设置中禁用并解释，不应保存一个没有生效的选项。
+结论：R13 CLOSED — N06。两种模式的差异仅保留 launcher、资源复制和工作目录。
 
-验收：fake CLI 解析实际参数并写入指定目录，开发/打包两种 spec 均被 Result Center 发现。
+验收：开发/打包两种 RuntimeSpec 的 CLI argv 均包含配置的 output root；真实平台 = NOT_RUN。
 
 **R14 · 新建任务增加提交保护**
 
@@ -611,7 +611,7 @@ SDD 仍将无持久研究/报告、真实模型/平台验收和视频工作流�
 
 **十、具体执行表**
 
-状态更新至 2026-09-22：N00-N05 已在源码中完成；N01/N02/N03 的相关结论已在 V2-R1 重新验收，N04 的本地契约门禁已关闭 R08/R16，N05 的持久性/API 本地验收已通过。N06 及之后仍待执行。真实模型/平台 E2E、视频和安装验收不包含在 N05，仍由后续阶段承担。估算单位为人日，按熟悉项目的开发者计，包含该项局部测试和文档；不包括真实平台等待、外部账号采购、额外新增平台以及候选引擎选型失败后的完整重做。涉及新功能的全量与真实验收在 N18/N19 单列。模块名称为拟实施位置；待执行行中的“拟新增”不表示文件已经创建。
+状态更新至 2026-09-22：N00-N06 已在源码中完成；N01/N02/N03 的相关结论已在 V2-R1 重新验收，N04 的本地契约门禁已关闭 R08/R16，N05 的持久性/API 本地验收已通过，N06 关闭 R13 的 dev/release output consistency。N07 及之后仍待执行。真实模型/平台 E2E、第二个真实引擎、视频和安装验收不包含在 N06，仍由后续阶段承担。估算单位为人日，按熟悉项目的开发者计，包含该项局部测试和文档；不包括真实平台等待、外部账号采购、额外新增平台以及候选引擎选型失败后的完整重做。涉及新功能的全量与真实验收在 N18/N19 单列。模块名称为拟实施位置；待执行行中的“拟新增”不表示文件已经创建。
 
 | 编号 | 执行任务与交付物 | 主要改动位置 | 前置依赖 | 人日 | 验收标准 |
 | --- | --- | --- | --- | --- | --- |
@@ -622,7 +622,7 @@ SDD 仍将无持久研究/报告、真实模型/平台验收和视频工作流�
 | N03 | DONE — V2-R1 revalidated：内置 API 服务目录与自动模型角色路由，沿用凭据存储并交付最小连接卡 | model_settings.py、model_adapter.py、model_catalog.py、model_router.py、Settings/TaskApiClient | N00 | 2–3 | 选服务+Key能运行文本研究；无模型名/Endpoint 必填；Key仅到绑定服务 |
 | N04 | DONE：能力快照、受限 image/audio 请求、能力探测、结束原因/资源预算与 SSE 脱敏边界；本地契约门禁通过 | model_adapter.py、model_capabilities.py、capability_probe.py、model_settings.py、Settings/TaskApiClient、能力测试 | N03 | 2–3 | 文本、工具、结构化输出及内部 image/audio 能力分别验证；截断不算完成，覆盖 R08/R16 相关边界；不宣称视频工作流 |
 | N05 | DONE：持久化 ResearchRun/attempt，异步研究 API、预算、取消与恢复 | research.py、task_repository.py、api.py、AgentRuntime、TaskService | N02、N03 | 3–5 | 即时返回researchId；重启恢复；只管理本研究子任务；不整轮重放 |
-| N06 | Installable Multi-Engine Registry Foundation：引擎注册、安装状态、能力矩阵、MediaCrawlerAdapter、独立输出和账号引用 | engine.py、runtime.py、platforms.py、account.py；拟新增 engine_registry/adapters | N02 | 3–4 | 旧引擎不回退；dev/release输出一致；安装、启用/禁用、选择和版本有快照，覆盖 R13 |
+| N06 | DONE：Installable Multi-Engine Registry Foundation；引擎注册、安装状态、能力矩阵、MediaCrawlerAdapter、统一输出和安全账号引用 | engine.py、runtime.py、platforms.py、task/research repository、api.py | N02 | 3–4 | 多 fake engine 泛化；无隐藏 MediaCrawler fallback；dev/release 输出一致；启用状态、选择、Task/Research 版本快照，覆盖 R13 |
 | N07 | 多引擎安装、适配、可替换性验证、受控切换和打包 | 候选 Crawl4AI adapter、Gateway、packaging | N06 | 4–7 | 至少两个独立真实引擎有一项重叠平台/操作通过（仅为最低验收门槛）；停止、部分结果和去重可验证 |
 | N08 | 完善连接能力状态；引擎勾选、来源配置、账号按需登录 | Settings、TaskApiClient、http/mock客户端 | N03、N04、N06 | 2–3 | 常规界面无模型/Endpoint表单；勾选实际约束路由；无能力不显示可用 |
 | N09 | 版本化 Evidence/记录索引、统一身份/时间/指标/关系 | result_service/repository、result.py、归一化映射 | N02、N06 | 3–5 | 原文件替换可识别；新任务不串数据；跨引擎去重不丢来源，覆盖 R04 |

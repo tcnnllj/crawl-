@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.account import AccountOperationError, AccountService, AccountStatus, SQLiteAccountRepository
-from backend.api import create_app
+from backend.api import create_app, create_default_account_service
 from backend.engine import AccountProfileInUseError, CrawlerGateway
 from backend.path_safety import PathSafetyError
 from backend.runtime import LogLine, ProcessResult, RuntimeSpec
@@ -162,6 +162,22 @@ def test_account_api_is_authenticated_and_uses_stable_contract(tmp_path):
         assert task_busy.json()["error"]["code"] == "ACCOUNT_BUSY"
 
     assert account_engine.active == 0
+
+
+def test_default_account_service_uses_the_registry_dispatcher(tmp_path):
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    engine = FakeAccountEngine()
+    task_service = TaskService(repository, engine, tmp_path / "data")
+    service = create_default_account_service(task_service)
+
+    async def scenario():
+        assert service.engine is task_service.dispatcher
+        await service.verify("xhs")
+        engine.emit(0, "[XiaoHongShuClient.pong] Login state result: False")
+        await wait_account(service, "xhs", AccountStatus.LOGGED_OUT)
+        await service.shutdown()
+
+    asyncio.run(scenario())
 
 
 def test_managed_profile_cleanup_is_exact_and_refuses_in_use(monkeypatch, tmp_path):
