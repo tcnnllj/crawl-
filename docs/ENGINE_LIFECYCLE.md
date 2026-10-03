@@ -196,6 +196,48 @@ final product release acceptance are outside this N07 optional-engine review.
    directory. Result Center discovers this adapter-neutral path; it does not
    infer success from a process exit alone.
 
+## Desktop UI / control-plane surface (N08)
+
+The Desktop Settings page exposes an "引擎" (Engines) pane that consumes the
+Engine API above through the shared `TaskApiClient`; pages never call
+`fetch` directly.  The pane renders the authoritative `/api/engines`
+projection joined with `/api/engine-catalog` for the catalog release
+(`currentVersion`), and polls that projection locally while visible so a
+reload or an operation from another session converges on server state.
+
+UI rules that mirror this document:
+
+- installation, enablement, and health are three separate visible axes.
+  `installed` is never rendered as `enabled`, and `enabled` is never rendered
+  as `healthy`.
+- lifecycle buttons are catalog-only: the client sends exactly the engine ID
+  and `{}`.  There is no URL, path, version, executable, pip spec, or shell
+  command input anywhere in the UI, and the UI never renders a download URL,
+  filesystem install root, interpreter command, or argv.
+- install is offered only for catalog optional engines in `not_installed` or
+  `failed`; update only when `currentVersion != installedVersion`; uninstall
+  only for an installed optional engine and only after an explicit
+  confirmation that explains history is retained.  The bundled engine shows
+  "内置引擎" and has no uninstall.  Enable/disable is offered only for
+  installed optional engines (the lifecycle endpoint rejects other cases) and
+  a first install starts disabled.
+- lifecycle failures surface only stable safe error codes mapped to user
+  text (`ENGINE_DOWNLOAD_*`, `ENGINE_INTEGRITY_FAILED`,
+  `ENGINE_HEALTH_*`, `ENGINE_TASKS_ACTIVE`, ...); raw exceptions, staging
+  paths, and command output are never shown.  A failed update that retained
+  the previous working version keeps rendering the old `installedVersion` as
+  the valid installed state.
+- capability rows show only the catalog/registry capability matrix (for
+  `yt-dlp`: public Bilibili `detail`, account-free), never upstream
+  theoretical support.
+
+Research creation may send `allowedEngineIds` through the existing Research
+contract; an omitted allowlist means the server-owned default selection.  A
+created Research's `allowedEngineIds` projection is frozen and read-only —
+the N08 client contract carries it, while the Research screen itself is N16.
+Lifecycle actions remain outside `ToolRegistry`, so no model/agent can
+install, update, uninstall, enable, or disable an engine.
+
 ## Network and execution boundary
 
 The downloader accepts only catalog-owned HTTPS URLs on the fixed allowlist

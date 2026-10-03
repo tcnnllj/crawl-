@@ -114,7 +114,10 @@ All Engine API routes require the normal local Bearer token.  `GET /api/engines`
 projects the registered engines and their installation, enablement, health,
 adapter-version and capability state.  `GET /api/engine-catalog` is a separate
 read-only projection of the closed optional-engine catalog, including release
-pins and its legal-review flag.
+pins and its legal-review flag.  Each catalog entry also projects
+`currentVersion`, the release that `install`/`update` resolve, so a client can
+derive `updateAvailable` by comparing it with an installed engine's
+`installedVersion` without hardcoding versions.
 
 The five mutation routes accept only a catalog engine ID and an empty JSON
 object (`{}`).  They do not accept an executable path, URL, version, hash,

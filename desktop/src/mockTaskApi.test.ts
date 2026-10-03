@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { MockTaskApiClient } from "./mockTaskApi";
-import type { CreateTaskRequest } from "./task";
+import { researchEngineSnapshot, type CreateTaskRequest } from "./task";
 
 const request: CreateTaskRequest = {
   platform: "xhs",
@@ -78,3 +78,133 @@ describe("MockTaskApiClient", () => {
     await expect(client.resumeResearch(created.researchId)).rejects.toMatchObject({ code: "RESEARCH_INVALID_STATE" });
   });
 });
+
+  it("supports the trusted catalog and a fresh not-installed optional engine", async () => {
+    const client = new MockTaskApiClient([], false);
+    const engines = await client.listEngines();
+    expect(engines.map((engine) => engine.engineId)).toEqual(["mediacrawler", "yt-dlp"]);
+
+    const builtIn = engines[0];
+    expect(builtIn.installationType).toBe("bundled");
+    expect(builtIn.installationStatus).toBe("installed");
+    expect(builtIn.health).toBe("healthy");
+
+    const optional = engines[1];
+    expect(optional.installationType).toBe("optional");
+    expect(optional.installationStatus).toBe("not_installed");
+    expect(optional.enabled).toBe(false);
+    expect(optional.capabilities).toEqual([{ platform: "bili", operation: "detail", media: false, requiresAccount: false, supportsCancel: true }]);
+
+    const catalog = await client.getEngineCatalog();
+    expect(catalog[0].currentVersion).toBe("2026.08.19");
+    expect(catalog[0].versions.map((version) => version.version)).toEqual(["2026.08.19", "2026.07.04"]);
+  });
+
+  it("installs, keeps the optional engine disabled after first install, and enables/disables it", async () => {
+    vi.useFakeTimers();
+    const client = new MockTaskApiClient([], true, 10);
+    const installing = client.installEngine("yt-dlp");
+    expect((await client.listEngines())[1].installationStatus).toBe("installing");
+    await vi.advanceTimersByTimeAsync(100);
+    const installed = await installing;
+    expect(installed.installationStatus).toBe("installed");
+    expect(installed.installedVersion).toBe("2026.08.19");
+    expect(installed.enabled).toBe(false);
+    vi.useRealTimers();
+
+    await expect(client.enableEngine("yt-dlp")).resolves.toMatchObject({ enabled: true });
+    await expect(client.disableEngine("yt-dlp")).resolves.toMatchObject({ enabled: false });
+    await expect(client.enableEngine("mediacrawler")).rejects.toMatchObject({ code: "ENGINE_UNKNOWN" });
+    await expect(client.installEngine("mediacrawler")).rejects.toMatchObject({ code: "ENGINE_UNKNOWN" });
+  });
+
+  it("fails a fresh install without registering a phantom engine", async () => {
+    vi.useFakeTimers();
+    const client = new MockTaskApiClient([], true, 10);
+    client.failNextEngineInstall();
+    const installing = client.installEngine("yt-dlp");
+    const rejection = expect(installing).rejects.toMatchObject({ code: "ENGINE_DOWNLOAD_FAILED" });
+    await vi.advanceTimersByTimeAsync(100);
+    await rejection;
+    const engine = (await client.listEngines())[1];
+    expect(engine.installationStatus).toBe("failed");
+    expect(engine.installedVersion).toBeNull();
+    expect(engine.enabled).toBe(false);
+    expect(engine.lastErrorCode).toBe("ENGINE_DOWNLOAD_FAILED");
+    vi.useRealTimers();
+  });
+
+  it("updates an outdated engine and keeps the old working version on a failed update", async () => {
+    vi.useFakeTimers();
+    const client = new MockTaskApiClient([], true, 10);
+    client.setEngineState("yt-dlp", { installationStatus: "installed", installedVersion: "2026.07.04", enabled: true, health: "healthy" });
+
+    client.failNextEngineUpdate();
+    const failedUpdate = client.updateEngine("yt-dlp");
+    const updateRejection = expect(failedUpdate).rejects.toMatchObject({ code: "ENGINE_INTEGRITY_FAILED" });
+    expect((await client.listEngines())[1].installationStatus).toBe("updating");
+    await vi.advanceTimersByTimeAsync(100);
+    await updateRejection;
+    const rolledBack = (await client.listEngines())[1];
+    expect(rolledBack.installationStatus).toBe("installed");
+    expect(rolledBack.installedVersion).toBe("2026.07.04");
+    expect(rolledBack.enabled).toBe(true);
+
+    const updating = client.updateEngine("yt-dlp");
+    await vi.advanceTimersByTimeAsync(100);
+    const updated = await updating;
+    expect(updated.installedVersion).toBe("2026.08.19");
+    expect(updated.enabled).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("rejects uninstall while the engine owns active work and uninstalls cleanly afterwards", async () => {
+    vi.useFakeTimers();
+    const client = new MockTaskApiClient([], true, 10);
+    client.setEngineState("yt-dlp", { installationStatus: "installed", installedVersion: "2026.08.19", enabled: true, health: "healthy" });
+
+    client.rejectNextEngineUninstall();
+    await expect(client.uninstallEngine("yt-dlp")).rejects.toMatchObject({ code: "ENGINE_TASKS_ACTIVE", status: 409 });
+    expect((await client.listEngines())[1].installationStatus).toBe("installed");
+
+    const uninstalling = client.uninstallEngine("yt-dlp");
+    expect((await client.listEngines())[1].installationStatus).toBe("uninstalling");
+    await vi.advanceTimersByTimeAsync(100);
+    const uninstalled = await uninstalling;
+    expect(uninstalled.installationStatus).toBe("not_installed");
+    expect(uninstalled.installedVersion).toBeNull();
+    expect(uninstalled.enabled).toBe(false);
+    expect(uninstalled.health).toBe("unknown");
+    vi.useRealTimers();
+  });
+
+  it("keeps enablement separate from health and rejects enablement when not installed", async () => {
+    const client = new MockTaskApiClient([], false);
+    client.setEngineState("yt-dlp", { installationStatus: "installed", installedVersion: "2026.08.19", enabled: true, health: "unhealthy" });
+    const engine = (await client.listEngines())[1];
+    expect(engine.enabled).toBe(true);
+    expect(engine.health).toBe("unhealthy");
+    expect(engine.installationStatus).toBe("installed");
+
+    await expect(client.enableEngine("mediacrawler")).rejects.toMatchObject({ code: "ENGINE_UNKNOWN" });
+    client.setEngineState("yt-dlp", { installationStatus: "not_installed", installedVersion: null, enabled: false });
+    await expect(client.enableEngine("yt-dlp")).rejects.toMatchObject({ code: "ENGINE_NOT_INSTALLED", status: 409 });
+  });
+
+  it("freezes the allowed engine snapshot on Research creation", async () => {
+    const client = new MockTaskApiClient([], false);
+    const request = { question: "分析公开讨论趋势", depth: "standard" as const, idempotencyKey: "research-request-engines", allowedEngineIds: ["yt-dlp", "mediacrawler", "yt-dlp"] };
+    const created = await client.createResearch(request);
+    const research = await client.getResearch(created.researchId);
+    expect(research.allowedEngineIds).toEqual(["mediacrawler", "yt-dlp"]);
+
+    // The snapshot is a read-only projection: cancellation/resume never alter it.
+    const snapshot = researchEngineSnapshot(research);
+    snapshot!.push("phantom");
+    expect(researchEngineSnapshot(await client.getResearch(created.researchId))).toEqual(["mediacrawler", "yt-dlp"]);
+    await client.cancelResearch(created.researchId);
+    expect((await client.getResearch(created.researchId)).allowedEngineIds).toEqual(["mediacrawler", "yt-dlp"]);
+
+    // The same key with a different allowlist is an idempotency conflict.
+    await expect(client.createResearch({ ...request, allowedEngineIds: ["mediacrawler"] })).rejects.toMatchObject({ code: "RESEARCH_IDEMPOTENCY_CONFLICT" });
+  });

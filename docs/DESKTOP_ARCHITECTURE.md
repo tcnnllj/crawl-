@@ -25,7 +25,7 @@ desktop/
 /#/tasks/:id         Task overview, controls, and logs
 /#/results           Result Center preview, search, export, and folder access
 /#/accounts          Platform session verification and managed login controls
-/#/settings          Local settings, Environment Doctor, and diagnostics report
+/#/settings          Local settings, engine management, Environment Doctor, and diagnostics report
 /#/ai                One-shot natural-language Agent workspace
 ```
 
@@ -33,26 +33,34 @@ The UI is Simplified Chinese. Status labels are centralized and mirror all backe
 
 ## Task client boundary
 
-Components obtain `TaskApiClient` from `TaskApiProvider`. The interface covers health, platforms, accounts, tasks, results, settings, diagnostics, AI provider presets, AI connections/credentials/connection tests/Agent runs, persistent Research create/list/detail/cancel/resume, legacy AI model profiles, logs, and event subscription. Components contain no `fetch`, `WebSocket`, Python, SQLite, or CLI knowledge. N05 supplies the typed Research client contract, but does not add a Research screen or migrate the current AI Workspace.
+Components obtain `TaskApiClient` from `TaskApiProvider`. The interface covers health, platforms, accounts, tasks, results, settings, diagnostics, AI provider presets, AI connections/credentials/connection tests/Agent runs, persistent Research create/list/detail/cancel/resume (including `allowedEngineIds`), the engine control plane (trusted catalog list and catalog-only install/update/uninstall/enable/disable), legacy AI model profiles, logs, and event subscription. Components contain no `fetch`, `WebSocket`, Python, SQLite, or CLI knowledge. N05 supplies the typed Research client contract, but does not add a Research screen or migrate the current AI Workspace; N08 supplies the engine client contract and the Settings Engines tab.
 
 `MockTaskApiClient` remains available for browser development and unit tests. Tauri uses `HttpTaskApiClient`, which owns fetch/WebSocket transport, authentication, error mapping, finite reconnect, and cleanup. Leaving task detail unsubscribes its listener.
 
 The frontend domain mirrors the camelCase API responses. Persisted raw log lines are converted once inside the HTTP client.
 
-AI connection cards also mirror the non-secret N04 capability snapshot: `TEXT`, `TOOL_CALLING`, `STRUCTURED_OUTPUT`, `VISION`, and `AUDIO_INPUT`, each with `available`, `unknown`, or `unavailable`, its catalog-declared flag, verification time, and safe error code. A catalog declaration is rendered separately from a current-route verification: the UI must not turn a provider label or a text success into a visual claim that all five capabilities work. `VISION` and `AUDIO_INPUT` describe the Adapter's internal bounded image/audio foundation only. The frontend's 42-test suite and build verify this projection, not a live provider or media workflow. No connection card, setting, or UI flow claims video upload, video analysis, subtitle extraction, frame sampling, or a completed video workflow.
+AI connection cards also mirror the non-secret N04 capability snapshot: `TEXT`, `TOOL_CALLING`, `STRUCTURED_OUTPUT`, `VISION`, and `AUDIO_INPUT`, each with `available`, `unknown`, or `unavailable`, its catalog-declared flag, verification time, and safe error code. A catalog declaration is rendered separately from a current-route verification: the UI must not turn a provider label or a text success into a visual claim that all five capabilities work. `VISION` and `AUDIO_INPUT` describe the Adapter's internal bounded image/audio foundation only. The frontend's 61-test suite and build verify this projection, not a live provider or media workflow. No connection card, setting, or UI flow claims video upload, video analysis, subtitle extraction, frame sampling, or a completed video workflow.
 
 ## Security boundary
 
 The frontend only knows projected product-domain data. It has no crawler argv, Cookie/token input, proxy credential input, shell command editor, Python process access, direct filesystem access, or direct media path/upload capability. AI API key input is a password field held only in the active form state and cleared on credential submit; ordinary connection settings show service/status/catalog data rather than model ID, Endpoint, protocol, timeout, or credential refs. The UI never renders a model result as HTML: Agent/report text is React-escaped preformatted text. Fetch, WebSocket, authentication, settings persistence, diagnostics, and process control remain inside the concrete task client and desktop runtime.
 
-N07 adds a Backend-only optional-engine control plane.  The local authenticated
-API can project the trusted catalog and perform catalog-only install, update,
-uninstall, enable, and disable actions; it never exposes a path, release URL,
-argv, shell, or secret-bearing environment to the WebView.  The N08 Engine
-Manager UI is not part of this phase, so the current React client does not
-claim a finished install-management workflow.  The engine installation root is
-fixed under the Backend's app-data root and is intentionally separate from
+N08 delivers the Engine Manager UI on the same control plane: a Settings
+"引擎" (Engines) tab renders the authoritative engine projection joined with
+the trusted catalog, with catalog-only install/update/uninstall (confirmation
+for uninstall), explicit enable/disable for installed optional engines,
+separate installation/health/version/capability display, safe error-code
+mapping, and a light local poll so reloads and cross-session operations
+converge on server state.  The client still never submits or renders a path,
+release URL, argv, shell, or secret-bearing environment; lifecycle mutations
+send only the engine ID and `{}`.  The engine installation root is fixed
+under the Backend's app-data root and is intentionally separate from
 user-selected task and result storage.
+
+The shared `TaskApiClient` now also carries the Research allowed-engine
+contract (`allowedEngineIds` on creation and the frozen read-only projection
+on the detail response, plus per-attempt engine provenance); the Research
+screen itself remains N16.
 
 ## Runtime integration
 

@@ -1,4 +1,4 @@
-import { ApiError, aiCapabilities, type AgentRunRequest, type AgentRunResponse, type AiCapability, type AiCapabilitySnapshot, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiModelProvider, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type Research, type ResearchCreateRequest, type ResearchCreateResponse, type ResearchPage, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
+import { ApiError, aiCapabilities, engineLifecycleBusy, type AgentRunRequest, type AgentRunResponse, type AiCapability, type AiCapabilitySnapshot, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiModelProvider, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type EngineCatalogEntry, type EngineDefinition, type HealthResponse, type PlatformDefinition, type PlatformSession, type Research, type ResearchCreateRequest, type ResearchCreateResponse, type ResearchPage, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type Subscriber = (event: TaskEvent) => void;
@@ -7,6 +7,118 @@ const now = () => new Date().toISOString();
 const copy = (task: Task): Task => ({ ...task });
 const copyAiModel = (model: AiModelProfile): AiModelProfile => ({ ...model });
 const copyResearch = (research: Research): Research => structuredClone(research);
+
+/** Trusted optional-engine catalog: the same closed record shape as /api/engine-catalog. */
+const mockEngineCatalog: EngineCatalogEntry[] = [
+  {
+    engineId: "yt-dlp",
+    displayName: "yt-dlp",
+    trustedSource: "https://pypi.org/project/yt-dlp/",
+    channel: "stable",
+    supportedOs: ["windows"],
+    supportedArchitecture: ["x86_64"],
+    licenseSpdx: "Unlicense",
+    legalReviewRequired: false,
+    currentVersion: "2026.08.19",
+    versions: [
+      {
+        version: "2026.08.19",
+        asset: "yt_dlp-2026.8.19-py3-none-any.whl",
+        sha256: "1d57897e94c6665a0a6f9bc54b34e584284e32c034ffab3a7df25d8f7b24eedf",
+        runtime: {
+          version: "3.13.15",
+          architecture: "x86_64",
+          archive: "python-3.13.15-embed-amd64.zip",
+          sha256: "d1f04d990aee1253d8569e8e5104e30fa9f5fa830899f14843448872d936a2cf",
+          bytes: 11_009_825,
+          licenseSpdx: "PSF-2.0",
+        },
+        wheel: {
+          asset: "yt_dlp-2026.8.19-py3-none-any.whl",
+          sha256: "1d57897e94c6665a0a6f9bc54b34e584284e32c034ffab3a7df25d8f7b24eedf",
+          bytes: 3_185_533,
+          licenseSpdx: "Unlicense",
+          licensePath: "yt_dlp-2026.8.19.dist-info/licenses/LICENSE",
+          licenseSha256: "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+        },
+      },
+      {
+        version: "2026.07.04",
+        asset: "yt_dlp-2026.7.4-py3-none-any.whl",
+        sha256: "f11f2b11d5a8ac4059f9bdf29fa4407dc7c6bb00c5097e95ca22a7a9db518266",
+        runtime: {
+          version: "3.13.15",
+          architecture: "x86_64",
+          archive: "python-3.13.15-embed-amd64.zip",
+          sha256: "d1f04d990aee1253d8569e8e5104e30fa9f5fa830899f14843448872d936a2cf",
+          bytes: 11_009_825,
+          licenseSpdx: "PSF-2.0",
+        },
+        wheel: {
+          asset: "yt_dlp-2026.7.4-py3-none-any.whl",
+          sha256: "f11f2b11d5a8ac4059f9bdf29fa4407dc7c6bb00c5097e95ca22a7a9db518266",
+          bytes: 3_184_705,
+          licenseSpdx: "Unlicense",
+          licensePath: "yt_dlp-2026.7.4.dist-info/licenses/LICENSE",
+          licenseSha256: "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+        },
+      },
+    ],
+  },
+];
+
+function seedEngines(): EngineDefinition[] {
+  return [
+    {
+      engineId: "mediacrawler",
+      displayName: "MediaCrawler",
+      description: "内置多平台采集引擎",
+      trustedSource: "bundled",
+      supportedOs: ["windows"],
+      supportedArchitecture: ["x86_64"],
+      channel: "stable",
+      installationType: "bundled",
+      installedVersion: "built-in",
+      installationStatus: "installed",
+      enabled: true,
+      health: "healthy",
+      adapterVersion: "1",
+      licenseSpdx: null,
+      legalReviewRequired: false,
+      lastErrorCode: null,
+      lastErrorMessage: null,
+      capabilities: mockPlatforms.flatMap((platform) =>
+        [...platform.crawlerTypes, "account" as const].map((operation) => ({
+          platform: platform.id,
+          operation,
+          media: platform.capabilities.media,
+          requiresAccount: false,
+          supportsCancel: true,
+        })),
+      ),
+    },
+    {
+      engineId: "yt-dlp",
+      displayName: "yt-dlp",
+      description: "Optional account-free Bilibili detail metadata engine.",
+      trustedSource: "https://pypi.org/project/yt-dlp/",
+      supportedOs: ["windows"],
+      supportedArchitecture: ["x86_64"],
+      channel: "stable",
+      installationType: "optional",
+      installedVersion: null,
+      installationStatus: "not_installed",
+      enabled: false,
+      health: "unknown",
+      adapterVersion: "2",
+      licenseSpdx: "Unlicense",
+      legalReviewRequired: false,
+      lastErrorCode: null,
+      lastErrorMessage: null,
+      capabilities: [{ platform: "bili", operation: "detail", media: false, requiresAccount: false, supportsCancel: true }],
+    },
+  ];
+}
 
 function seedTasks(): Task[] {
   const createdAt = new Date(Date.now() - 3_600_000).toISOString();
@@ -73,16 +185,22 @@ export class MockTaskApiClient implements TaskApiClient {
   private readonly timers = new Map<string, number[]>();
   private readonly research = new Map<string, Research>();
   private readonly researchIdempotency = new Map<string, { researchId: string; request: string }>();
+  private readonly engines = new Map<string, EngineDefinition>();
   private settings = structuredClone(mockSettings);
   private sequence = 0;
   private aiModelSequence = mockAiModels.length;
   private researchSequence = 0;
   private failNext = false;
+  private engineInstallFails = false;
+  private engineUpdateFails = false;
+  private engineUninstallRejected = false;
+  private engineUpdateRejected = false;
 
   constructor(
     initialTasks: Task[] = seedTasks(),
     private readonly autoAdvance = true,
     private readonly transitionDelay = 250,
+    initialEngines: EngineDefinition[] = seedEngines(),
   ) {
     for (const task of initialTasks) this.tasks.set(task.id, copy(task));
     for (const account of mockAccounts) this.accounts.set(account.platform, { ...account });
@@ -90,6 +208,7 @@ export class MockTaskApiClient implements TaskApiClient {
       this.aiModels.set(model.id, copyAiModel(model));
       if (model.credentialPresent) this.aiCredentialProfiles.add(model.id);
     }
+    for (const engine of initialEngines) this.engines.set(engine.engineId, structuredClone(engine));
     this.logs.set("task_mock_failed", [
       { timestamp: createdAtFor(initialTasks, "task_mock_failed"), source: "STDOUT", message: "采集进程已启动" },
       { timestamp: now(), source: "STDERR", message: "Mock 采集进程异常退出" },
@@ -103,6 +222,118 @@ export class MockTaskApiClient implements TaskApiClient {
 
   async listPlatforms(): Promise<PlatformDefinition[]> {
     return structuredClone(mockPlatforms);
+  }
+
+  async listEngines(): Promise<EngineDefinition[]> {
+    return [...this.engines.values()]
+      .sort((a, b) => a.engineId.localeCompare(b.engineId))
+      .map((engine) => structuredClone(engine));
+  }
+
+  async getEngineCatalog(): Promise<EngineCatalogEntry[]> {
+    return structuredClone(mockEngineCatalog);
+  }
+
+  async installEngine(engineId: string): Promise<EngineDefinition> {
+    const entry = this.requireCatalogEngine(engineId);
+    const engine = this.requireEngine(engineId);
+    if (engineLifecycleBusy(engine.installationStatus)) {
+      throw new ApiError("ENGINE_LIFECYCLE_BUSY", "Engine lifecycle operation is already running.", 409);
+    }
+    if (engine.installationStatus === "installed") return structuredClone(engine);
+    const fail = this.engineInstallFails;
+    this.engineInstallFails = false;
+    this.setEngine(engineId, { installationStatus: "installing", installedVersion: null, health: "unknown", enabled: false, lastErrorCode: null, lastErrorMessage: null });
+    await this.engineDelay(3);
+    if (fail) {
+      this.setEngine(engineId, {
+        installationStatus: "failed",
+        installedVersion: null,
+        health: "unhealthy",
+        enabled: false,
+        lastErrorCode: "ENGINE_DOWNLOAD_FAILED",
+        lastErrorMessage: "Trusted engine download failed.",
+      });
+      throw new ApiError("ENGINE_DOWNLOAD_FAILED", "Trusted engine download failed.", 502);
+    }
+    // N07 contract: an optional engine is disabled after a first install.
+    this.setEngine(engineId, {
+      installationStatus: "installed",
+      installedVersion: entry.currentVersion,
+      health: "healthy",
+      enabled: false,
+      lastErrorCode: null,
+      lastErrorMessage: null,
+    });
+    return this.getEngine(engineId);
+  }
+
+  async updateEngine(engineId: string): Promise<EngineDefinition> {
+    const entry = this.requireCatalogEngine(engineId);
+    const engine = this.requireEngine(engineId);
+    if (engine.installationStatus !== "installed") {
+      throw new ApiError("ENGINE_NOT_INSTALLED", "Engine is not installed.", 409);
+    }
+    if (engine.installedVersion === entry.currentVersion) return structuredClone(engine);
+    if (this.engineUpdateRejected) {
+      this.engineUpdateRejected = false;
+      throw new ApiError("ENGINE_TASKS_ACTIVE", "Engine cannot change while it owns a nonterminal task.", 409);
+    }
+    const fail = this.engineUpdateFails;
+    this.engineUpdateFails = false;
+    this.setEngine(engineId, { installationStatus: "updating", health: "unknown", lastErrorCode: null, lastErrorMessage: null });
+    await this.engineDelay(3);
+    if (fail) {
+      // Rollback: the previous working version stays installed and usable.
+      this.setEngine(engineId, {
+        installationStatus: "installed",
+        health: "healthy",
+        lastErrorCode: "ENGINE_INTEGRITY_FAILED",
+        lastErrorMessage: "Engine integrity verification failed.",
+      });
+      throw new ApiError("ENGINE_INTEGRITY_FAILED", "Engine integrity verification failed.", 502);
+    }
+    this.setEngine(engineId, {
+      installationStatus: "installed",
+      installedVersion: entry.currentVersion,
+      health: "healthy",
+      lastErrorCode: null,
+      lastErrorMessage: null,
+    });
+    return this.getEngine(engineId);
+  }
+
+  async uninstallEngine(engineId: string): Promise<EngineDefinition> {
+    this.requireCatalogEngine(engineId);
+    const engine = this.requireEngine(engineId);
+    if (engine.installationStatus !== "installed") {
+      throw new ApiError("ENGINE_NOT_INSTALLED", "Engine is not installed.", 409);
+    }
+    if (this.engineUninstallRejected) {
+      this.engineUninstallRejected = false;
+      throw new ApiError("ENGINE_TASKS_ACTIVE", "Engine cannot change while it owns a nonterminal task.", 409);
+    }
+    this.setEngine(engineId, { installationStatus: "uninstalling", health: "unknown", lastErrorCode: null, lastErrorMessage: null });
+    await this.engineDelay(3);
+    this.setEngine(engineId, {
+      installationStatus: "not_installed",
+      installedVersion: null,
+      health: "unknown",
+      enabled: false,
+      lastErrorCode: null,
+      lastErrorMessage: null,
+    });
+    return this.getEngine(engineId);
+  }
+
+  async enableEngine(engineId: string): Promise<EngineDefinition> {
+    this.requireCatalogEngine(engineId);
+    return this.setEngineEnabled(engineId, true);
+  }
+
+  async disableEngine(engineId: string): Promise<EngineDefinition> {
+    this.requireCatalogEngine(engineId);
+    return this.setEngineEnabled(engineId, false);
   }
 
   async getSettings(): Promise<AppSettings> {
@@ -282,8 +513,12 @@ export class MockTaskApiClient implements TaskApiClient {
     if (!request.question || !request.idempotencyKey) {
       throw new ApiError("INVALID_INPUT", "Research request is invalid.", 400);
     }
+    // Mirror the server: the allowlist is normalized before it enters the
+    // canonical idempotency fingerprint.
+    const allowedEngineIds = request.allowedEngineIds ? [...new Set(request.allowedEngineIds)].sort() : null;
     const canonicalRequest = JSON.stringify({
       question: request.question, depth: request.depth, connectionId: request.connectionId ?? null,
+      allowedEngineIds: allowedEngineIds ?? [],
     });
     const prior = this.researchIdempotency.get(request.idempotencyKey);
     if (prior) {
@@ -322,6 +557,7 @@ export class MockTaskApiClient implements TaskApiClient {
       catalogVersion: null,
       routeRole: null,
       attempts: [],
+      allowedEngineIds,
     };
     this.research.set(researchId, research);
     this.researchIdempotency.set(request.idempotencyKey, { researchId, request: canonicalRequest });
@@ -568,6 +804,31 @@ export class MockTaskApiClient implements TaskApiClient {
     return this.subscribers.get(id)?.size ?? 0;
   }
 
+  /** Deterministic lifecycle injections for frontend tests. */
+  failNextEngineInstall(): void {
+    this.engineInstallFails = true;
+  }
+
+  failNextEngineUpdate(): void {
+    this.engineUpdateFails = true;
+  }
+
+  rejectNextEngineUninstall(): void {
+    this.engineUninstallRejected = true;
+  }
+
+  rejectNextEngineUpdate(): void {
+    this.engineUpdateRejected = true;
+  }
+
+  /** Seeds a deterministic engine projection (e.g. unhealthy, outdated, failed). */
+  setEngineState(engineId: string, patch: Partial<EngineDefinition>): EngineDefinition {
+    this.requireEngine(engineId);
+    const updated = { ...this.engines.get(engineId)!, ...patch };
+    this.engines.set(engineId, updated);
+    return structuredClone(updated);
+  }
+
   private async setAccount(platform: string, status: PlatformSession["status"]): Promise<PlatformSession> {
     const account = await this.getAccount(platform);
     const updated = { ...account, status, lastVerifiedAt: now(), updatedAt: now(), errorCode: null, errorMessage: null };
@@ -670,6 +931,40 @@ export class MockTaskApiClient implements TaskApiClient {
     const task = this.tasks.get(id);
     if (!task) throw new ApiError("TASK_NOT_FOUND", "任务不存在。");
     return task;
+  }
+
+  private requireEngine(engineId: string): EngineDefinition {
+    const engine = this.engines.get(engineId);
+    if (!engine) throw new ApiError("ENGINE_UNKNOWN", "Unknown engine.", 404);
+    return engine;
+  }
+
+  private getEngine(engineId: string): EngineDefinition {
+    return structuredClone(this.requireEngine(engineId));
+  }
+
+  private requireCatalogEngine(engineId: string): EngineCatalogEntry {
+    const entry = mockEngineCatalog.find((item) => item.engineId === engineId);
+    if (!entry) throw new ApiError("ENGINE_UNKNOWN", "Engine is not in the trusted catalog.", 404);
+    return entry;
+  }
+
+  private setEngine(engineId: string, patch: Partial<EngineDefinition>): void {
+    const current = this.requireEngine(engineId);
+    this.engines.set(engineId, { ...current, ...patch });
+  }
+
+  private setEngineEnabled(engineId: string, enabled: boolean): EngineDefinition {
+    const engine = this.requireEngine(engineId);
+    if (engine.installationStatus !== "installed") {
+      throw new ApiError("ENGINE_NOT_INSTALLED", "Engine is not installed.", 409);
+    }
+    this.setEngine(engineId, { enabled });
+    return this.getEngine(engineId);
+  }
+
+  private engineDelay(steps: number): Promise<void> {
+    return new Promise((resolve) => window.setTimeout(resolve, this.transitionDelay * steps));
   }
 
   private requireResearch(id: string): Research {

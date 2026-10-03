@@ -64,6 +64,9 @@ button, input { font: inherit; }
 .result-pagination { margin-top: 16px; text-align: right; }
 .raw-record { padding: 14px; overflow: auto; border-radius: 8px; background: #101827; color: #d7e0ec; white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings-pane { max-width: 920px; min-height: 360px; padding: 4px 12px 12px; }
+.engine-list { display: flex; width: 100%; }
+.engine-list .engine-card { width: 100%; }
+.engine-actions { margin-top: 16px; }
 .diagnostics-report { max-height: 320px; padding: 14px; overflow: auto; border-radius: 8px; background: #101827; color: #d7e0ec; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-model-settings { max-width: 1180px; }
 .ai-model-actions, .ai-credential-actions, .ai-editor-actions { margin-top: 16px; }

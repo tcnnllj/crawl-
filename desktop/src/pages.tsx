@@ -26,9 +26,9 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, StatusTag, TaskTable } from "./components";
-import type { AccountStatus, AgentRunResponse, AiCapability, AiCapabilitySnapshot, AiConnection, AiConnectionInput, AiModelConnectionResult, AiModelProvider, AiProviderPreset, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
-import { aiCapabilities, ApiError } from "./task";
-import { useTaskApi } from "./taskApi";
+import type { AccountStatus, AgentRunResponse, AiCapability, AiCapabilitySnapshot, AiConnection, AiConnectionInput, AiModelConnectionResult, AiModelProvider, AiProviderPreset, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, EngineCatalogEntry, EngineCapability, EngineDefinition, EngineHealth, EngineInstallationStatus, EngineOperation, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
+import { aiCapabilities, ApiError, engineIsBuiltIn, engineIsInstallable, engineIsOptional, engineIsUninstallable, engineLifecycleBusy, engineUpdateAvailable } from "./task";
+import { useTaskApi, type TaskApiClient } from "./taskApi";
 
 const aiCapabilityLabels: Record<AiCapability, string> = {
   TEXT: "文本",
@@ -457,6 +457,289 @@ export function AccountsPage() {
   </Page>;
 }
 
+const engineInstallationMeta: Record<EngineInstallationStatus, { label: string; color: string }> = {
+  not_installed: { label: "未安装", color: "default" },
+  installing: { label: "安装中", color: "processing" },
+  installed: { label: "已安装", color: "success" },
+  updating: { label: "更新中", color: "processing" },
+  uninstalling: { label: "卸载中", color: "warning" },
+  failed: { label: "安装失败", color: "error" },
+};
+
+const engineHealthMeta: Record<EngineHealth, { label: string; color: string }> = {
+  healthy: { label: "健康", color: "success" },
+  unhealthy: { label: "异常", color: "error" },
+  unknown: { label: "未知", color: "default" },
+};
+
+const engineErrorLabels: Record<string, string> = {
+  ENGINE_UNKNOWN: "未知引擎",
+  ENGINE_PLATFORM_UNSUPPORTED: "当前平台不受支持",
+  ENGINE_NOT_INSTALLED: "引擎未安装",
+  ENGINE_NOT_OPTIONAL: "该引擎不支持此操作",
+  ENGINE_LIFECYCLE_BUSY: "引擎正在执行其他操作，请稍后重试",
+  ENGINE_TASKS_ACTIVE: "该引擎当前有进行中的任务，无法执行此操作",
+  ENGINE_DOWNLOAD_FAILED: "下载失败",
+  ENGINE_DOWNLOAD_SIZE_MISMATCH: "下载内容不完整",
+  ENGINE_DOWNLOAD_TOO_LARGE: "下载内容超出限制",
+  ENGINE_DOWNLOAD_UNTRUSTED: "下载来源不受信任",
+  ENGINE_INTEGRITY_FAILED: "完整性校验失败",
+  ENGINE_HEALTH_FAILED: "健康检查失败",
+  ENGINE_HEALTH_TIMEOUT: "健康检查超时",
+  ENGINE_ROOT_UNTRUSTED: "引擎安装目录不可用",
+  ENGINE_DISTRIBUTION_LEGACY_REINSTALL_REQUIRED: "检测到旧版本安装，需要重新安装",
+  ENGINE_INSTALL_FAILED: "安装失败",
+  ENGINE_INSTALL_CORRUPT: "安装内容损坏",
+  ENGINE_INSTALL_INTERRUPTED: "安装被中断",
+  ENGINE_INSTALLATION_INVALID: "安装记录无效",
+  ENGINE_UPDATE_INTERRUPTED: "更新被中断",
+  ENGINE_UNINSTALL_FAILED: "卸载失败",
+  ENGINE_UNINSTALL_INTERRUPTED: "卸载被中断",
+  ENGINE_RUNTIME_ARCHIVE_INVALID: "运行时归档无效",
+  ENGINE_MANIFEST_INVALID: "安装清单无效",
+  ENGINE_VERSION_UNKNOWN: "版本不可用",
+  ENGINE_LIFECYCLE_UNAVAILABLE: "引擎管理暂时不可用",
+};
+
+export function engineErrorMessage(reason: unknown): string {
+  const code = reason instanceof ApiError ? reason.code : null;
+  if (code?.startsWith("ENGINE_")) return engineErrorLabels[code] ?? `操作失败（${code}）`;
+  if (reason instanceof Error && reason.message) return reason.message;
+  return "操作失败";
+}
+
+const enginePlatformLabels: Record<string, string> = {
+  xhs: "小红书", bili: "哔哩哔哩", dy: "抖音", ks: "快手", wb: "微博", tieba: "百度贴吧", zhihu: "知乎",
+};
+
+const engineOperationLabels: Record<EngineOperation, string> = {
+  search: "搜索", detail: "详情", creator: "创作者", account: "账号",
+};
+
+const engineOsLabels: Record<string, string> = { windows: "Windows", darwin: "macOS", linux: "Linux" };
+const engineArchLabels: Record<string, string> = { x86_64: "x64", aarch64: "ARM64", arm64: "ARM64" };
+
+/** Only product-verified capability rows are shown, never upstream theory. */
+function engineCapabilityLines(engine: EngineDefinition): React.ReactNode {
+  const groups = new Map<string, EngineCapability[]>();
+  for (const capability of engine.capabilities) {
+    groups.set(capability.platform, [...(groups.get(capability.platform) ?? []), capability]);
+  }
+  if (!groups.size) return <Typography.Text type="secondary">无已登记能力</Typography.Text>;
+  return (
+    <Space direction="vertical" size={0}>
+      {[...groups.entries()].map(([platform, capabilities]) => {
+        const operations = capabilities.map((item) => engineOperationLabels[item.operation] ?? item.operation);
+        const accountRequired = capabilities.some((item) => item.requiresAccount);
+        return (
+          <Typography.Text key={platform}>
+            {enginePlatformLabels[platform] ?? platform}：{operations.join("、")}{accountRequired ? "（需要账号登录）" : ""}
+          </Typography.Text>
+        );
+      })}
+    </Space>
+  );
+}
+
+function enginePlatformsText(engine: EngineDefinition): string {
+  const os = engine.supportedOs.map((item) => engineOsLabels[item] ?? item).join("、");
+  const arch = engine.supportedArchitecture.map((item) => engineArchLabels[item] ?? item).join("、");
+  return [os, arch].filter(Boolean).join(" · ") || "—";
+}
+
+type EngineLifecycleAction = "install" | "update" | "uninstall" | "enable" | "disable";
+
+function runEngineAction(api: TaskApiClient, action: EngineLifecycleAction, engineId: string): Promise<EngineDefinition> {
+  return {
+    install: api.installEngine,
+    update: api.updateEngine,
+    uninstall: api.uninstallEngine,
+    enable: api.enableEngine,
+    disable: api.disableEngine,
+  }[action].call(api, engineId);
+}
+
+const engineActionSuccessLabels: Record<EngineLifecycleAction, string> = {
+  install: "引擎已安装；可选引擎首次安装后默认禁用",
+  update: "引擎已更新",
+  uninstall: "引擎已卸载；历史任务和结果已保留",
+  enable: "引擎已启用",
+  disable: "引擎已禁用",
+};
+
+function EngineCard({
+  engine,
+  catalog,
+  busy,
+  onAction,
+  onToggleEnabled,
+  onConfirmUninstall,
+}: {
+  engine: EngineDefinition;
+  catalog: EngineCatalogEntry | undefined;
+  busy: boolean;
+  onAction: (engine: EngineDefinition, action: EngineLifecycleAction) => void;
+  onToggleEnabled: (engine: EngineDefinition, enabled: boolean) => void;
+  onConfirmUninstall: (engine: EngineDefinition) => void;
+}) {
+  const transient = engineLifecycleBusy(engine.installationStatus);
+  const actionsDisabled = busy || transient;
+  const installation = engineInstallationMeta[engine.installationStatus];
+  const health = engineHealthMeta[engine.health];
+  const updateAvailable = engineUpdateAvailable(engine, catalog);
+  return (
+    <Card
+      className="engine-card"
+      title={
+        <Space wrap>
+          <Typography.Text strong>{engine.displayName}</Typography.Text>
+          <Typography.Text code>{engine.engineId}</Typography.Text>
+          {engineIsBuiltIn(engine) && <Tag color="blue">内置引擎</Tag>}
+          {engineIsOptional(engine) && <Tag>可选引擎</Tag>}
+        </Space>
+      }
+      extra={
+        <Space wrap>
+          <Typography.Text type="secondary">安装状态</Typography.Text>
+          <Tag color={installation.color}>{installation.label}</Tag>
+          <Typography.Text type="secondary">健康</Typography.Text>
+          <Tag color={health.color}>{health.label}</Tag>
+        </Space>
+      }
+    >
+      <Descriptions bordered size="small" column={2} items={[
+        { key: "version", label: "当前版本", children: engine.installedVersion ?? "—" },
+        { key: "available", label: "可用版本", children: catalog?.currentVersion ?? "—" },
+        { key: "platforms", label: "支持平台", children: enginePlatformsText(engine) },
+        { key: "source", label: "来源（只读）", children: <Typography.Text>{engine.trustedSource}</Typography.Text> },
+        { key: "license", label: "许可证", children: engine.licenseSpdx ?? "—" },
+        {
+          key: "enabled",
+          label: "允许使用",
+          children: engineIsOptional(engine)
+            ? (
+              <Switch
+                checked={engine.enabled}
+                disabled={engine.installationStatus !== "installed" || actionsDisabled}
+                loading={busy}
+                aria-label={`允许使用 ${engine.displayName}`}
+                onChange={(checked) => onToggleEnabled(engine, checked)}
+              />
+            )
+            : <Tag color={engine.enabled ? "success" : "default"}>{engine.enabled ? "已启用" : "已禁用"}</Tag>,
+        },
+        { key: "capabilities", label: "能力", children: engineCapabilityLines(engine), span: 2 },
+        { key: "description", label: "说明", children: engine.description, span: 2 },
+      ]} />
+      {engine.lastErrorCode && (
+        <Alert
+          className="status-alert"
+          type={engine.installationStatus === "installed" ? "warning" : "error"}
+          showIcon
+          title={engineErrorLabels[engine.lastErrorCode] ?? `操作失败（${engine.lastErrorCode}）`}
+          description={engine.installationStatus === "installed" ? "已保留之前的可用版本，仍可使用。" : undefined}
+        />
+      )}
+      <Space wrap className="engine-actions">
+        {engineIsInstallable(engine) && (
+          <Button
+            type="primary"
+            loading={busy}
+            disabled={actionsDisabled}
+            onClick={() => onAction(engine, "install")}
+          >
+            {engine.installationStatus === "failed" ? "重新安装" : "安装"}
+          </Button>
+        )}
+        {updateAvailable && (
+          <Button loading={busy} disabled={actionsDisabled} onClick={() => onAction(engine, "update")}>更新</Button>
+        )}
+        {engineIsUninstallable(engine) && (
+          <Button danger loading={busy} disabled={actionsDisabled} onClick={() => onConfirmUninstall(engine)}>卸载</Button>
+        )}
+      </Space>
+    </Card>
+  );
+}
+
+export function EnginesPane({ active = true, pollIntervalMs = 2_500 }: { active?: boolean; pollIntervalMs?: number }) {
+  const api = useTaskApi();
+  const { message, modal } = AntApp.useApp();
+  const [state, setState] = useState<{ loading: boolean; engines: EngineDefinition[]; catalog: EngineCatalogEntry[]; error: string | null }>({
+    loading: true, engines: [], catalog: [], error: null,
+  });
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const refresh = useCallback(() => {
+    Promise.all([api.listEngines(), api.getEngineCatalog()]).then(
+      ([engines, catalog]) => setState({ loading: false, engines, catalog, error: null }),
+      (reason: Error) => setState((previous) => ({ ...previous, loading: false, error: reason.message })),
+    );
+  }, [api]);
+
+  useEffect(() => { refresh(); }, [refresh]);
+
+  // Light local polling reuses the existing refresh path; lifecycle mutations
+  // (including ones from another session or a reload) converge on the
+  // authoritative server projection instead of React memory.
+  useEffect(() => {
+    if (!active) return undefined;
+    const timer = window.setInterval(refresh, pollIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [active, pollIntervalMs, refresh]);
+
+  const run = useCallback(async (engineId: string, action: EngineLifecycleAction) => {
+    setBusyId(engineId);
+    try {
+      await runEngineAction(api, action, engineId);
+      message.success(engineActionSuccessLabels[action]);
+    } catch (reason) {
+      message.error(engineErrorMessage(reason));
+    } finally {
+      setBusyId(null);
+      refresh();
+    }
+  }, [api, message, refresh]);
+
+  const confirmUninstall = useCallback((engine: EngineDefinition) => {
+    modal.confirm({
+      title: `卸载 ${engine.displayName}？`,
+      content: "卸载后历史任务和结果不会删除，但该引擎将无法用于新的 Research。",
+      okText: "卸载",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: () => run(engine.engineId, "uninstall"),
+    });
+  }, [modal, run]);
+
+  if (state.loading) return <LoadingBlock />;
+  if (state.error || !state.engines.length) return <ErrorBlock message={state.error ?? "引擎状态不可用"} />;
+  return (
+    <div className="settings-pane">
+      <Alert
+        className="status-alert"
+        type="info"
+        showIcon
+        title="已安装、已启用与健康相互独立"
+        description="已安装表示组件存在于本机；已启用表示允许系统在 Research 中使用；健康表示当前运行环境可用。可选引擎首次安装后默认禁用，需要手动启用。"
+      />
+      <Space direction="vertical" size="middle" className="engine-list">
+        {state.engines.map((engine) => (
+          <EngineCard
+            key={engine.engineId}
+            engine={engine}
+            catalog={state.catalog.find((entry) => entry.engineId === engine.engineId)}
+            busy={busyId === engine.engineId}
+            onAction={(target, action) => void run(target.engineId, action)}
+            onToggleEnabled={(target, enabled) => void run(target.engineId, enabled ? "enable" : "disable")}
+            onConfirmUninstall={(target) => confirmUninstall(target)}
+          />
+        ))}
+      </Space>
+    </div>
+  );
+}
+
 export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (settings: AppSettings) => void }) {
   const api = useTaskApi();
   const { message, modal } = AntApp.useApp();
@@ -548,7 +831,7 @@ export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (setting
 
   if (loading) return <LoadingBlock />;
   if (error || !settings || !diagnostics) return <ErrorBlock message={error ?? "设置不可用"} />;
-  return <Page title="设置与诊断" subtitle="本地配置、运行环境检查与脱敏报告" actions={activeTab === "ai" ? undefined : <Button type="primary" loading={saving} onClick={() => form.submit()}>保存设置</Button>}>
+  return <Page title="设置与诊断" subtitle="本地配置、运行环境检查与脱敏报告" actions={["ai", "engines"].includes(activeTab) ? undefined : <Button type="primary" loading={saving} onClick={() => form.submit()}>保存设置</Button>}>
     <Form<SettingsUpdate> form={form} layout="vertical" onFinish={save} component={false}>
       <Card>
         <Tabs activeKey={activeTab} onChange={selectTab} tabPlacement="start" items={[
@@ -586,6 +869,7 @@ export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (setting
             <Descriptions bordered size="small" column={1} items={[{ key: "port", label: "后端端口（只读）", children: <Typography.Text code>{settings.advanced.backendPort}</Typography.Text> }]} />
           </div> },
           { key: "ai", label: "AI / 模型设置", children: <AiModelSettings /> },
+          { key: "engines", label: "引擎", children: <EnginesPane active={activeTab === "engines"} /> },
           { key: "doctor", label: "环境检查", children: <div className="settings-pane">
             <Space className="status-alert"><Button onClick={() => void refreshDiagnostics()}>重新检查</Button><Button type="primary" onClick={() => void createReport()}>生成脱敏报告</Button></Space>
             <Descriptions bordered size="small" column={1} items={diagnostics.checks.map((check) => ({
@@ -602,7 +886,7 @@ export function SettingsPage({ onSaved = () => undefined }: { onSaved?: (setting
 }
 
 function settingsTab(value: string | null): string {
-  return ["general", "browser", "data", "proxy", "advanced", "ai", "doctor"].includes(value ?? "") ? value! : "general";
+  return ["general", "browser", "data", "proxy", "advanced", "ai", "engines", "doctor"].includes(value ?? "") ? value! : "general";
 }
 
 type ModelTestState = {

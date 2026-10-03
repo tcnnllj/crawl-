@@ -89,3 +89,27 @@ def test_development_gateway_uses_the_configured_result_root(tmp_path):
         build_command(CrawlerRequest(platform="xhs", crawlerType="search", input="x"))
     )
     assert spec.argv[spec.argv.index("--save_data_path") + 1] == str(result_root)
+
+
+def test_optional_engine_catalog_projects_the_current_release(tmp_path):
+    from backend.engine import EngineLifecycleService, InstallationStatus, YT_DLP_PACKAGES
+    from backend.runtime import ProcessManager
+
+    registry = EngineRegistry(state_path=tmp_path / "registry.db")
+    lifecycle = EngineLifecycleService(
+        registry,
+        tmp_path / "app.db",
+        lambda: tmp_path / "engine-root",
+        ProcessManager(),
+        YT_DLP_PACKAGES,
+    )
+
+    catalog = lifecycle.catalog()
+    assert [entry["engineId"] for entry in catalog] == ["yt-dlp"]
+    entry = catalog[0]
+    assert entry["currentVersion"] == "2026.08.19"
+    assert [version["version"] for version in entry["versions"]] == ["2026.07.04", "2026.08.19"]
+
+    definition = registry.get("yt-dlp")
+    assert definition.installation_status is InstallationStatus.NOT_INSTALLED
+    assert definition.enabled is False

@@ -260,7 +260,7 @@ describe("HttpTaskApiClient", () => {
       .mockImplementationOnce(() => response({ ...research, state: "cancelled", resumable: false, cancellable: false }))
       .mockImplementationOnce(() => response({ ...resumable, state: "queued", currentAttempt: 1, resumable: false, cancellable: true }));
     const client = new HttpTaskApiClient({ baseUrl: "http://127.0.0.1:8765", token: "session-secret" }, fetcher);
-    const request = { question: research.question, depth: "standard" as const, connectionId: aiProfile.id, idempotencyKey: "research-request-1" };
+    const request = { question: research.question, depth: "standard" as const, connectionId: aiProfile.id, idempotencyKey: "research-request-1", allowedEngineIds: ["mediacrawler", "yt-dlp"] };
 
     expect((await client.createResearch(request)).researchId).toBe(research.researchId);
     expect((await client.listResearch(25, 5)).total).toBe(1);
@@ -277,6 +277,65 @@ describe("HttpTaskApiClient", () => {
     ]);
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(request);
     expect(fetcher.mock.calls.every((call) => new Headers(call[1]?.headers).get("Authorization") === "Bearer session-secret")).toBe(true);
+  });
+
+  it("uses authenticated engine catalog and catalog-only lifecycle routes", async () => {
+    const engine = {
+      engineId: "yt-dlp",
+      displayName: "yt-dlp",
+      description: "Optional account-free Bilibili detail metadata engine.",
+      trustedSource: "https://pypi.org/project/yt-dlp/",
+      supportedOs: ["windows"],
+      supportedArchitecture: ["x86_64"],
+      channel: "stable",
+      installationType: "optional",
+      installedVersion: null,
+      installationStatus: "not_installed",
+      enabled: false,
+      health: "unknown",
+      adapterVersion: "2",
+      licenseSpdx: "Unlicense",
+      legalReviewRequired: false,
+      lastErrorCode: null,
+      lastErrorMessage: null,
+      capabilities: [{ platform: "bili", operation: "detail", media: false, requiresAccount: false, supportsCancel: true }],
+    };
+    const installed = { ...engine, installationStatus: "installed", installedVersion: "2026.08.19" };
+    const catalogEntry = { engineId: "yt-dlp", displayName: "yt-dlp", trustedSource: "https://pypi.org/project/yt-dlp/", channel: "stable", supportedOs: ["windows"], supportedArchitecture: ["x86_64"], licenseSpdx: "Unlicense", legalReviewRequired: false, currentVersion: "2026.08.19", versions: [] };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => response([engine]))
+      .mockImplementationOnce(() => response([catalogEntry]))
+      .mockImplementationOnce(() => response(installed))
+      .mockImplementationOnce(() => response({ ...installed, installedVersion: "2026.08.19" }))
+      .mockImplementationOnce(() => response({ ...engine, installationStatus: "not_installed" }))
+      .mockImplementationOnce(() => response({ ...installed, enabled: true }))
+      .mockImplementationOnce(() => response({ ...installed, enabled: false }));
+    const client = new HttpTaskApiClient({ baseUrl: "http://127.0.0.1:8765", token: "session-secret" }, fetcher);
+
+    expect((await client.listEngines())[0].engineId).toBe("yt-dlp");
+    expect((await client.getEngineCatalog())[0].currentVersion).toBe("2026.08.19");
+    expect((await client.installEngine("yt-dlp")).installationStatus).toBe("installed");
+    expect((await client.updateEngine("yt-dlp")).installedVersion).toBe("2026.08.19");
+    expect((await client.uninstallEngine("yt-dlp")).installationStatus).toBe("not_installed");
+    expect((await client.enableEngine("yt-dlp")).enabled).toBe(true);
+    expect((await client.disableEngine("yt-dlp")).enabled).toBe(false);
+
+    expect(fetcher.mock.calls.map((call) => [String(call[0]), call[1]?.method ?? "GET", String(call[1]?.body ?? "")])).toEqual([
+      ["http://127.0.0.1:8765/api/engines", "GET", ""],
+      ["http://127.0.0.1:8765/api/engine-catalog", "GET", ""],
+      ["http://127.0.0.1:8765/api/engines/yt-dlp/install", "POST", "{}"],
+      ["http://127.0.0.1:8765/api/engines/yt-dlp/update", "POST", "{}"],
+      ["http://127.0.0.1:8765/api/engines/yt-dlp/uninstall", "POST", "{}"],
+      ["http://127.0.0.1:8765/api/engines/yt-dlp/enable", "POST", "{}"],
+      ["http://127.0.0.1:8765/api/engines/yt-dlp/disable", "POST", "{}"],
+    ]);
+    expect(fetcher.mock.calls.every((call) => new Headers(call[1]?.headers).get("Authorization") === "Bearer session-secret")).toBe(true);
+
+    const conflict = new HttpTaskApiClient(
+      { baseUrl: "http://127.0.0.1:8765", token: "session-secret" },
+      vi.fn<typeof fetch>().mockImplementation(() => response({ error: { code: "ENGINE_TASKS_ACTIVE", message: "Engine cannot change while it owns a nonterminal task." } }, 409)),
+    );
+    await expect(conflict.uninstallEngine("yt-dlp")).rejects.toMatchObject({ code: "ENGINE_TASKS_ACTIVE", status: 409 });
   });
 
   it("uses WebSocket subprotocol auth, reconnects from a fresh snapshot, and cleans up", async () => {

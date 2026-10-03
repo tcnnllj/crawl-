@@ -1,11 +1,19 @@
 import { createContext, type ReactNode, useContext } from "react";
-import type { AgentRunRequest, AgentRunResponse, AiConnection, AiConnectionInput, AiConnectionUpdate, AiModelConnectionResult, AiModelCredentialStatus, AiModelProfile, AiModelProfileInput, AiProviderPreset, AppSettings, CreateTaskRequest, DataClearSummary, Diagnostics, DiagnosticsReport, HealthResponse, PlatformDefinition, PlatformSession, Research, ResearchCreateRequest, ResearchCreateResponse, ResearchPage, ResultExport, ResultRecordPage, SettingsUpdate, Task, TaskEvent, TaskLog, TaskResult } from "./task";
+import type { AgentRunRequest, AgentRunResponse, AiConnection, AiConnectionInput, AiConnectionUpdate, AiModelConnectionResult, AiModelCredentialStatus, AiModelProfile, AiModelProfileInput, AiProviderPreset, AppSettings, CreateTaskRequest, DataClearSummary, Diagnostics, DiagnosticsReport, EngineCatalogEntry, EngineDefinition, HealthResponse, PlatformDefinition, PlatformSession, Research, ResearchCreateRequest, ResearchCreateResponse, ResearchPage, ResultExport, ResultRecordPage, SettingsUpdate, Task, TaskEvent, TaskLog, TaskResult } from "./task";
 
 export type Unsubscribe = () => void;
 
 export interface TaskApiClient {
   health(): Promise<HealthResponse>;
   listPlatforms(): Promise<PlatformDefinition[]>;
+  /** Engine control plane: catalog-only lifecycle; the client never sends a URL, path, or command. */
+  listEngines(): Promise<EngineDefinition[]>;
+  getEngineCatalog(): Promise<EngineCatalogEntry[]>;
+  installEngine(engineId: string): Promise<EngineDefinition>;
+  updateEngine(engineId: string): Promise<EngineDefinition>;
+  uninstallEngine(engineId: string): Promise<EngineDefinition>;
+  enableEngine(engineId: string): Promise<EngineDefinition>;
+  disableEngine(engineId: string): Promise<EngineDefinition>;
   getSettings(): Promise<AppSettings>;
   updateSettings(settings: SettingsUpdate): Promise<AppSettings>;
   listAiProviders(): Promise<AiProviderPreset[]>;

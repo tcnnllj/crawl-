@@ -134,6 +134,12 @@ export interface ResearchCreateRequest {
   depth: ResearchDepth;
   connectionId?: string;
   idempotencyKey: string;
+  /**
+   * Optional engine allowlist for this Research. Omitted means the
+   * server-owned default selection applies; the frontend never duplicates
+   * EngineSelector rules.
+   */
+  allowedEngineIds?: string[];
 }
 
 export interface ResearchCreateResponse {
@@ -188,6 +194,9 @@ export interface ResearchAttempt {
   completionWatermark: string | null;
   errorCode: string | null;
   outcomeUnknown: boolean;
+  /** Frozen engine provenance of this attempt; legacy rows stay null. */
+  engineId: string | null;
+  engineVersion: string | null;
 }
 
 export interface Research {
@@ -216,6 +225,17 @@ export interface Research {
   catalogVersion?: string | null;
   routeRole?: string | null;
   attempts: ResearchAttempt[];
+  /**
+   * Frozen allowed-engine snapshot recorded when the Research was created.
+   * Null means the server-owned default applied. It is a read-only
+   * projection: no client mutation can change a started Research.
+   */
+  allowedEngineIds: string[] | null;
+}
+
+/** Read-only copy of the Research-frozen allowed engine snapshot. */
+export function researchEngineSnapshot(research: Research): string[] | null {
+  return research.allowedEngineIds ? [...research.allowedEngineIds] : null;
 }
 
 export interface ResearchPage {
@@ -223,6 +243,114 @@ export interface ResearchPage {
   offset: number;
   limit: number;
   total: number;
+}
+
+export const engineInstallationStatuses = ["not_installed", "installing", "installed", "updating", "uninstalling", "failed"] as const;
+export type EngineInstallationStatus = (typeof engineInstallationStatuses)[number];
+
+export type EngineHealth = "healthy" | "unhealthy" | "unknown";
+
+export type EngineOperation = "search" | "detail" | "creator" | "account";
+
+export interface EngineCapability {
+  platform: string;
+  operation: EngineOperation;
+  media: boolean;
+  requiresAccount: boolean;
+  supportsCancel: boolean;
+}
+
+/** Projection of one registered engine; installation, enablement, and health are three separate axes. */
+export interface EngineDefinition {
+  engineId: string;
+  displayName: string;
+  description: string;
+  trustedSource: string;
+  supportedOs: string[];
+  supportedArchitecture: string[];
+  channel: string;
+  installationType: "bundled" | "optional";
+  installedVersion: string | null;
+  installationStatus: EngineInstallationStatus;
+  enabled: boolean;
+  health: EngineHealth;
+  adapterVersion: string;
+  licenseSpdx: string | null;
+  legalReviewRequired: boolean;
+  lastErrorCode: string | null;
+  lastErrorMessage: string | null;
+  capabilities: EngineCapability[];
+}
+
+export interface EngineCatalogVersionRuntime {
+  version: string;
+  architecture: string;
+  archive: string;
+  sha256: string;
+  bytes: number;
+  licenseSpdx: string | null;
+}
+
+export interface EngineCatalogVersionWheel {
+  asset: string;
+  sha256: string;
+  bytes: number;
+  licenseSpdx: string | null;
+  licensePath: string;
+  licenseSha256: string;
+}
+
+export interface EngineCatalogVersion {
+  version: string;
+  asset: string;
+  sha256: string;
+  runtime: EngineCatalogVersionRuntime;
+  wheel: EngineCatalogVersionWheel;
+}
+
+/** Read-only trusted catalog entry; the UI never edits these records. */
+export interface EngineCatalogEntry {
+  engineId: string;
+  displayName: string;
+  trustedSource: string;
+  channel: string;
+  supportedOs: string[];
+  supportedArchitecture: string[];
+  licenseSpdx: string | null;
+  legalReviewRequired: boolean;
+  currentVersion: string;
+  versions: EngineCatalogVersion[];
+}
+
+/** True while a lifecycle mutation is in flight; buttons must not duplicate it. */
+export function engineLifecycleBusy(status: EngineInstallationStatus): boolean {
+  return status === "installing" || status === "updating" || status === "uninstalling";
+}
+
+export function engineIsBuiltIn(engine: EngineDefinition): boolean {
+  return engine.installationType === "bundled";
+}
+
+export function engineIsOptional(engine: EngineDefinition): boolean {
+  return engine.installationType === "optional";
+}
+
+/** Optional engines only: a failed install can be retried from the same catalog pin. */
+export function engineIsInstallable(engine: EngineDefinition): boolean {
+  return engineIsOptional(engine) && (engine.installationStatus === "not_installed" || engine.installationStatus === "failed");
+}
+
+/** Optional installed engines only; the bundled engine cannot be uninstalled. */
+export function engineIsUninstallable(engine: EngineDefinition): boolean {
+  return engineIsOptional(engine) && engine.installationStatus === "installed";
+}
+
+/** Update is offered only when the trusted catalog's current release differs from the installed one. */
+export function engineUpdateAvailable(engine: EngineDefinition, catalog: EngineCatalogEntry | undefined): boolean {
+  return engine.installationStatus === "installed"
+    && engine.installedVersion !== null
+    && catalog !== undefined
+    && engine.installedVersion !== catalog.currentVersion;
 }
 
 export interface PlatformSession {

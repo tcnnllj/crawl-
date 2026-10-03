@@ -1,4 +1,4 @@
-import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type HealthResponse, type PlatformDefinition, type PlatformSession, type Research, type ResearchCreateRequest, type ResearchCreateResponse, type ResearchPage, type ResultExport, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
+import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type EngineCatalogEntry, type EngineDefinition, type HealthResponse, type PlatformDefinition, type PlatformSession, type Research, type ResearchCreateRequest, type ResearchCreateResponse, type ResearchPage, type ResultExport, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
 
 type SocketLike = {
@@ -18,6 +18,9 @@ export interface HttpTaskApiConfig {
 
 const eventTypes = new Set<TaskEventType>(["TASK_SNAPSHOT", "STATUS_CHANGED", "LOG", "COMPLETED", "FAILED"]);
 const aiRequestTimeoutMs = 615_000;
+// Install/update/uninstall download and health-check the pinned runtime;
+// they complete on the server before the response returns.
+const engineLifecycleTimeoutMs = 615_000;
 
 export class HttpTaskApiClient implements TaskApiClient {
   private readonly baseUrl: string;
@@ -43,6 +46,34 @@ export class HttpTaskApiClient implements TaskApiClient {
 
   listPlatforms(): Promise<PlatformDefinition[]> {
     return this.request("/api/platforms");
+  }
+
+  listEngines(): Promise<EngineDefinition[]> {
+    return this.request("/api/engines");
+  }
+
+  getEngineCatalog(): Promise<EngineCatalogEntry[]> {
+    return this.request("/api/engine-catalog");
+  }
+
+  installEngine(engineId: string): Promise<EngineDefinition> {
+    return this.engineLifecycle(engineId, "install");
+  }
+
+  updateEngine(engineId: string): Promise<EngineDefinition> {
+    return this.engineLifecycle(engineId, "update");
+  }
+
+  uninstallEngine(engineId: string): Promise<EngineDefinition> {
+    return this.engineLifecycle(engineId, "uninstall");
+  }
+
+  enableEngine(engineId: string): Promise<EngineDefinition> {
+    return this.request(`/api/engines/${encodeURIComponent(engineId)}/enable`, { method: "POST", body: JSON.stringify({}) });
+  }
+
+  disableEngine(engineId: string): Promise<EngineDefinition> {
+    return this.request(`/api/engines/${encodeURIComponent(engineId)}/disable`, { method: "POST", body: JSON.stringify({}) });
   }
 
   getSettings(): Promise<AppSettings> {
@@ -270,6 +301,17 @@ export class HttpTaskApiClient implements TaskApiClient {
 
   private accountAction(platform: string, action: string): Promise<PlatformSession> {
     return this.request(`/api/accounts/${encodeURIComponent(platform)}/${action}`, { method: "POST" });
+  }
+
+  // Catalog-only mutation: the body is a fixed empty object; the client
+  // never submits a URL, version, path, or command for a lifecycle action.
+  private engineLifecycle(engineId: string, action: "install" | "update" | "uninstall"): Promise<EngineDefinition> {
+    return this.request(
+      `/api/engines/${encodeURIComponent(engineId)}/${action}`,
+      { method: "POST", body: JSON.stringify({}) },
+      true,
+      engineLifecycleTimeoutMs,
+    );
   }
 
   private async request<T>(path: string, init: RequestInit = {}, authenticated = true, timeoutMs = this.timeout): Promise<T> {

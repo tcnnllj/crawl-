@@ -1679,6 +1679,7 @@ class EngineLifecycleService:
                 "supportedArchitecture": list(package.catalog.supported_architecture),
                 "licenseSpdx": package.catalog.license_spdx,
                 "legalReviewRequired": package.catalog.legal_review_required,
+                "currentVersion": self._current[engine_id].version,
                 "versions": [
                     {
                         "version": candidate.version,
