@@ -611,7 +611,7 @@ SDD 仍将无持久研究/报告、真实模型/平台验收和视频工作流�
 
 **十、具体执行表**
 
-状态更新至 2026-09-22：N00-N06 已在源码中完成；N01/N02/N03 的相关结论已在 V2-R1 重新验收，N04 的本地契约门禁已关闭 R08/R16，N05 的持久性/API 本地验收已通过，N06 关闭 R13 的 dev/release output consistency。N07 及之后仍待执行。真实模型/平台 E2E、第二个真实引擎、视频和安装验收不包含在 N06，仍由后续阶段承担。估算单位为人日，按熟悉项目的开发者计，包含该项局部测试和文档；不包括真实平台等待、外部账号采购、额外新增平台以及候选引擎选型失败后的完整重做。涉及新功能的全量与真实验收在 N18/N19 单列。模块名称为拟实施位置；待执行行中的“拟新增”不表示文件已经创建。
+状态更新至 2026-10-03：N00-N06 已在源码中完成；N01/N02/N03 的相关结论已在 V2-R1 重新验收，N04 的本地契约门禁已关闭 R08/R16，N05 的持久性/API 本地验收已通过，N06 关闭 R13 的 dev/release output consistency。N07 的 catalog-only `yt-dlp` lifecycle/adapter 已从 GPL PyInstaller executable 迁移为精确 PyPI wheel + CPython Embedded runtime；历史 Gate F/Gate L、profile 和 secret-scan artifacts 保留为旧 runtime 溯源，不构成新 runtime 验收。2026-10-03 的新 Gate F/Gate L、最终 full regression、strict upstream verification 和 engineering redistribution review 已完成；N07 正式 COMPLETE。Commercial readiness 仍为 NO：MediaCrawler upstream commercial authorization、Windows code signing、SmartScreen/reputation 和最终 release acceptance 不由 N07 optional-engine engineering review 关闭。真实模型/平台 Agent E2E、视频和 clean-install 安装验收仍由后续阶段承担。估算单位为人日，按熟悉项目的开发者计，包含该项局部测试和文档；不包括真实平台等待、外部账号采购、额外新增平台以及候选引擎选型失败后的完整重做。涉及新功能的全量与真实验收在 N18/N19 单列。模块名称为拟实施位置；待执行行中的“拟新增”不表示文件已经创建。
 
 | 编号 | 执行任务与交付物 | 主要改动位置 | 前置依赖 | 人日 | 验收标准 |
 | --- | --- | --- | --- | --- | --- |
@@ -623,7 +623,7 @@ SDD 仍将无持久研究/报告、真实模型/平台验收和视频工作流�
 | N04 | DONE：能力快照、受限 image/audio 请求、能力探测、结束原因/资源预算与 SSE 脱敏边界；本地契约门禁通过 | model_adapter.py、model_capabilities.py、capability_probe.py、model_settings.py、Settings/TaskApiClient、能力测试 | N03 | 2–3 | 文本、工具、结构化输出及内部 image/audio 能力分别验证；截断不算完成，覆盖 R08/R16 相关边界；不宣称视频工作流 |
 | N05 | DONE：持久化 ResearchRun/attempt，异步研究 API、预算、取消与恢复 | research.py、task_repository.py、api.py、AgentRuntime、TaskService | N02、N03 | 3–5 | 即时返回researchId；重启恢复；只管理本研究子任务；不整轮重放 |
 | N06 | DONE：Installable Multi-Engine Registry Foundation；引擎注册、安装状态、能力矩阵、MediaCrawlerAdapter、统一输出和安全账号引用 | engine.py、runtime.py、platforms.py、task/research repository、api.py | N02 | 3–4 | 多 fake engine 泛化；无隐藏 MediaCrawler fallback；dev/release 输出一致；启用状态、选择、Task/Research 版本快照，覆盖 R13 |
-| N07 | 多引擎安装、适配、可替换性验证、受控切换和打包 | 候选 Crawl4AI adapter、Gateway、packaging | N06 | 4–7 | 至少两个独立真实引擎有一项重叠平台/操作通过（仅为最低验收门槛）；停止、部分结果和去重可验证 |
+| N07 | COMPLETE：catalog-only yt-dlp wheel/runtime 安装、适配与受控切换已实现；2026-10-03 新 Gate F、installed-app Gate L、最终回归、strict upstream verification 和 engineering redistribution review 已通过，历史 executable Gate F/Gate L 不迁移为新证据；commercial release 仍为 NO | engine.py、runtime.py、task/result service、api.py、packaging | N06 | 4–7 | 至少两个独立真实引擎有一项重叠平台/操作通过；停止、部分结果、去重、exact artifact inventory、license/notices retention 和 redistribution engineering review 均已验证 |
 | N08 | 完善连接能力状态；引擎勾选、来源配置、账号按需登录 | Settings、TaskApiClient、http/mock客户端 | N03、N04、N06 | 2–3 | 常规界面无模型/Endpoint表单；勾选实际约束路由；无能力不显示可用 |
 | N09 | 版本化 Evidence/记录索引、统一身份/时间/指标/关系 | result_service/repository、result.py、归一化映射 | N02、N06 | 3–5 | 原文件替换可识别；新任务不串数据；跨引擎去重不丢来源，覆盖 R04 |
 | N10 | 多平台批次规划、去重/转载/独立组、全量处理计数和分层分析 | ResearchService、AnalysisService、ToolRegistry | N05、N09 | 3–5 | 突破单数据集200条限制；已采集与已分析分开统计；长记录不整页消失，覆盖 R11 |

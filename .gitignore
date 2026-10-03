@@ -7,4 +7,5 @@ build/
 desktop/src-tauri/binaries/*.exe
 .env
 data/
+artifacts/
 *.log

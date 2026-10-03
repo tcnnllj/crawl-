@@ -37,7 +37,7 @@ def test_packaging_gate_verifies_the_audited_source_tree():
     )
 
     assert completed.returncode == 0, completed.stderr
-    assert completed.stdout.strip() == "f139aa074da7c986e84752c50bb1a88a7f8fb83509fd17c398bbc99add59cb81"
+    assert completed.stdout.strip() == "30a77952d7e195a3adf5a38bd52f2a737dea1028a76d8e88f3964bc26caabc26"
 
 
 def test_packaging_uses_a_clean_locked_environment_and_allowlisted_resets():

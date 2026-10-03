@@ -35,6 +35,7 @@ TaskEventSink = Callable[[str, str, datetime, dict], None]
 TaskBusyCheck = Callable[[], bool]
 TaskDefaultsResolver = Callable[[CrawlerRequest], None]
 TaskLogPathResolver = Callable[[CrawlerTask], Path]
+TaskDirectoryResolver = Callable[[CrawlerTask], Path]
 
 
 class TaskBusyError(RuntimeError):
@@ -54,11 +55,13 @@ class TaskScheduler:
         log_path: TaskLogPathResolver,
         event_sink: TaskEventSink | None = None,
         result_service: ResultService | None = None,
+        task_directory: TaskDirectoryResolver | None = None,
     ):
         self.repository = repository
         self.engine = engine
         self.snapshot = snapshot
         self.log_path = log_path
+        self.task_directory = task_directory or (lambda task: task.output_directory)
         self._event = asyncio.Event()
         self._worker: asyncio.Task | None = None
         self._active_task_id: str | None = None
@@ -175,7 +178,11 @@ class TaskScheduler:
         if not self._active_run_id:
             return
         run_id = self._active_run_id
-        await self.engine.stop(run_id)
+        try:
+            await self.engine.stop(run_id)
+        finally:
+            if hasattr(self.engine, "forget_run"):
+                self.engine.forget_run(run_id)
         self._active_run_id = None
 
     def _record_error(self, code: str, message: str, degraded: bool) -> None:
@@ -271,7 +278,6 @@ class TaskScheduler:
     async def _execute(self, task: CrawlerTask) -> None:
         self._active_task_id = task.id
         adapter = get_platform_adapter(task.platform)
-        parser = adapter.runtime_parser()
         capture_started = False
         try:
             task.transition_to(TaskStatus.STARTING)
@@ -284,10 +290,24 @@ class TaskScheduler:
                     self._record_error("RESULT_CAPTURE_FAILED", str(exc), degraded=False)
             config = self._configuration(task)
             if hasattr(self.engine, "start_for") and task.engine_id:
+                parser = self.engine.runtime_parser(task.engine_id, config)
+                try:
+                    output_directory = self.task_directory(task)
+                except (PathSafetyError, OSError):
+                    # A tampered task directory must never become an
+                    # optional-engine output root.  The optional adapter
+                    # re-validates the directory it receives and rejects a
+                    # missing one; the bundled engine keeps its historical
+                    # tolerant snapshot/log error behavior.
+                    output_directory = None
                 run = await self.engine.start_for(
-                    task.engine_id, config, self._log_sink(task, parser)
+                    task.engine_id,
+                    config,
+                    self._log_sink(task, parser),
+                    output_directory=output_directory,
                 )
             else:
+                parser = adapter.runtime_parser()
                 run = await self.engine.start(config, self._log_sink(task, parser))
             self._active_run_id = run.id
             if self._health == "degraded":
@@ -300,6 +320,8 @@ class TaskScheduler:
                 task.exit_code = result.exit_code
                 task.transition_to(TaskStatus.CANCELLED)
                 self._save(task)
+                if hasattr(self.engine, "forget_run"):
+                    self.engine.forget_run(run.id)
                 return
             if task.status == TaskStatus.STARTING:
                 task.transition_to(TaskStatus.RUNNING)
@@ -313,8 +335,13 @@ class TaskScheduler:
             if task.status in {TaskStatus.STOPPING, TaskStatus.CANCELLED} or result.was_terminated:
                 if task.status == TaskStatus.STOPPING:
                     task.transition_to(TaskStatus.CANCELLED)
+                if hasattr(self.engine, "forget_run"):
+                    self.engine.forget_run(run.id)
             else:
-                failure = adapter.map_failure(parser, result.exit_code)
+                if hasattr(self.engine, "map_outcome") and task.engine_id:
+                    failure = self.engine.map_outcome(run.id, config, parser, result).failure
+                else:
+                    failure = adapter.map_failure(parser, result.exit_code)
                 if failure:
                     task.transition_to(TaskStatus.FAILED)
                     task.error_code = failure.code
@@ -442,11 +469,16 @@ class TaskService:
             self._log_path,
             event_sink,
             result_service,
+            task_directory=self._task_directory,
         )
         self._started = False
         self._accepting = True
         self._busy_check: TaskBusyCheck = lambda: False
         self._defaults_resolver: TaskDefaultsResolver | None = None
+        # Selection and task persistence share this lock with optional-engine
+        # lifecycle changes so an engine cannot change beneath a new snapshot.
+        self.engine_change_lock = asyncio.Lock()
+        self.engine_lifecycle = None
 
     def set_busy_check(self, busy_check: TaskBusyCheck | None) -> None:
         self._busy_check = busy_check or (lambda: False)
@@ -531,42 +563,43 @@ class TaskService:
         if self._defaults_resolver:
             self._defaults_resolver(request)
         request = get_platform_adapter(request.platform).create_task(request)
-        selection = self.engine_registry.select(
-            request.platform, request.crawler_type, allowed_engine_ids
-        )
         await self._ensure_started()
-        now = utc_now()
-        task_id = f"task_{uuid4().hex}"
-        data_root = ensure_directory(self.data_root, self.data_root, create=True)
-        tasks_root = ensure_directory(data_root, data_root / "tasks", create=True)
-        output_directory = ensure_directory(
-            tasks_root, tasks_root / task_id, create=True
-        )
-        ensure_directory(data_root, output_directory / "logs", create=True)
-        task = CrawlerTask(
-            id=task_id,
-            platform=request.platform,
-            crawler_type=request.crawler_type,
-            input=redact_text(request.input),
-            configuration=self._persisted_config(request),
-            status=TaskStatus.PENDING,
-            created_at=now,
-            updated_at=now,
-            output_directory=output_directory,
-            research_id=research_id,
-            operation_fingerprint=operation_fingerprint,
-            engine_id=selection.engine_id,
-            engine_version=selection.engine_version,
-            engine_selection_reason=selection.reason,
-        )
-        if research_id and hasattr(self.repository, "create_or_get_research_task"):
-            task, created = self.repository.create_or_get_research_task(
-                task, max_collection_tasks or 1, require_research_running
+        async with self.engine_change_lock:
+            selection = self.engine_registry.select(
+                request.platform, request.crawler_type, allowed_engine_ids
             )
-            if not created:
-                return task
-        else:
-            self.repository.create(task)
+            now = utc_now()
+            task_id = f"task_{uuid4().hex}"
+            data_root = ensure_directory(self.data_root, self.data_root, create=True)
+            tasks_root = ensure_directory(data_root, data_root / "tasks", create=True)
+            output_directory = ensure_directory(
+                tasks_root, tasks_root / task_id, create=True
+            )
+            ensure_directory(data_root, output_directory / "logs", create=True)
+            task = CrawlerTask(
+                id=task_id,
+                platform=request.platform,
+                crawler_type=request.crawler_type,
+                input=redact_text(request.input),
+                configuration=self._persisted_config(request),
+                status=TaskStatus.PENDING,
+                created_at=now,
+                updated_at=now,
+                output_directory=output_directory,
+                research_id=research_id,
+                operation_fingerprint=operation_fingerprint,
+                engine_id=selection.engine_id,
+                engine_version=selection.engine_version,
+                engine_selection_reason=selection.reason,
+            )
+            if research_id and hasattr(self.repository, "create_or_get_research_task"):
+                task, created = self.repository.create_or_get_research_task(
+                    task, max_collection_tasks or 1, require_research_running
+                )
+                if not created:
+                    return task
+            else:
+                self.repository.create(task)
         try:
             self._write_snapshot(task)
         except Exception as exc:
@@ -583,11 +616,17 @@ class TaskService:
         await self._ensure_started()
         task = self.repository.get(task_id)
         if task.engine_id is None:
-            selection = self.engine_registry.select(task.platform, task.crawler_type)
-            task.engine_id = selection.engine_id
-            task.engine_version = selection.engine_version
-            task.engine_selection_reason = selection.reason
-            self.scheduler._save(task)
+            # A migration-era pending task has no immutable engine snapshot.
+            # Select and persist it under the same lock lifecycle mutations use,
+            # then re-read in case another starter completed the migration.
+            async with self.engine_change_lock:
+                task = self.repository.get(task_id)
+                if task.engine_id is None:
+                    selection = self.engine_registry.select(task.platform, task.crawler_type)
+                    task.engine_id = selection.engine_id
+                    task.engine_version = selection.engine_version
+                    task.engine_selection_reason = selection.reason
+                    self.scheduler._save(task)
         if task.status == TaskStatus.PENDING:
             if self._busy_check():
                 raise TaskBusyError("An account operation is currently running.")

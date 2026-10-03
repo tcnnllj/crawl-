@@ -103,8 +103,9 @@ def validate_proxy_url(value: str) -> str:
 
 _SENSITIVE_KEYS = {
     "api_key", "apikey", "authorization", "bili_jct", "cookie", "cookies",
+    "buvid", "buvid3", "buvid4", "buvid_fp", "buvid_fp_plain", "b_lsid", "b_nut",
     "credential", "dedeuserid_ckmd5", "password", "passwd", "ptoken",
-    "secret", "sessdata", "session", "session_id", "sessionid", "sign",
+    "secret", "sessdata", "session", "session_id", "sessionid", "sign", "upsig",
     "signature", "stoken", "token", "web_session",
 }
 _SENSITIVE_PARTS = {

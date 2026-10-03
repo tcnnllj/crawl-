@@ -28,10 +28,13 @@ from .credential_store import CredentialStore, create_credential_store
 from .contract import CrawlerRequest
 from .engine import (
     CrawlerGateway,
+    EngineLifecycleError,
+    EngineLifecycleService,
     EngineSelectionError,
     MediaCrawlerAdapter,
     MediaCrawlerCliEngine,
     EngineRegistry,
+    trusted_optional_packages,
 )
 from .events import TaskEvent, TaskEventBroker, TaskEventType
 from .path_safety import ensure_directory
@@ -79,6 +82,19 @@ class APIError(Exception):
         self.status_code = status_code
         self.code = code
         self.message = message
+
+
+class TaskCreateRequest(CrawlerRequest):
+    allowed_engine_ids: list[str] | None = Field(default=None, alias="allowedEngineIds", max_length=32)
+
+    def crawler_request(self) -> CrawlerRequest:
+        data = self.model_dump(by_alias=True, exclude_unset=True)
+        data.pop("allowedEngineIds", None)
+        return CrawlerRequest.model_validate(data)
+
+
+class EmptyLifecycleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 class TaskResponse(BaseModel):
@@ -414,22 +430,37 @@ def create_default_task_service() -> TaskService:
     data_root = ensure_directory(configured_data_root, configured_data_root, create=True)
     manager = ProcessManager()
     resolver = RuntimeResolver(product_root)
+    result_root = ensure_directory(resolver.result_root, resolver.result_root, create=True)
     gateway = CrawlerGateway(manager, resolver)
     engine = MediaCrawlerCliEngine(gateway)
     task_repository = SQLiteTaskRepository(data_root / "app.db")
     registry = EngineRegistry(
         (MediaCrawlerAdapter(gateway, engine),), state_path=task_repository.path
     )
+    # Optional executables stay beside the authoritative application database,
+    # not inside the user-changeable task/result storage preference.
+    engine_data_root = task_repository.path.parent
+    lifecycle = EngineLifecycleService(
+        registry,
+        task_repository.path,
+        lambda: engine_data_root,
+        manager,
+        trusted_optional_packages(),
+    )
     result_service = ResultService(
         SQLiteResultRepository(task_repository.path),
         task_repository,
         resolver.engine_root,
         data_root,
-        result_root=resolver.result_root,
+        result_root=result_root,
     )
-    return TaskService(
+    service = TaskService(
         task_repository, engine, data_root, result_service=result_service, registry=registry
     )
+    lifecycle.bind_task_service(service)
+    lifecycle.restore()
+    service.engine_lifecycle = lifecycle
+    return service
 
 
 def create_default_account_service(task_service: TaskService) -> AccountService:
@@ -562,6 +593,12 @@ def create_app(
             {"error": {"code": exc.code, "message": str(exc)}}, status_code=409
         )
 
+    @app.exception_handler(EngineLifecycleError)
+    async def engine_lifecycle_handler(_request: Request, exc: EngineLifecycleError):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}}, status_code=exc.status_code
+        )
+
     @app.exception_handler(ResultError)
     async def result_error_handler(_request: Request, exc: ResultError):
         status = {
@@ -654,9 +691,41 @@ def create_app(
             service.engine_registry.definitions(), key=lambda item: item.engine_id
         )
         for item in definitions:
-            if item.health.value == "unknown":
+            if item.installation_status.value == "installed" and (
+                item.health.value == "unknown" or item.catalog.installation_type == "optional"
+            ):
                 service.engine_registry.refresh_health(item.engine_id)
         return [item.as_dict() for item in definitions]
+
+    def engine_lifecycle() -> EngineLifecycleService:
+        lifecycle = getattr(service, "engine_lifecycle", None)
+        if lifecycle is None:
+            raise APIError(503, "ENGINE_LIFECYCLE_UNAVAILABLE", "Engine lifecycle is unavailable.")
+        return lifecycle
+
+    @app.get("/api/engine-catalog", dependencies=[Depends(require_token)])
+    async def engine_catalog():
+        return engine_lifecycle().catalog()
+
+    @app.post("/api/engines/{engine_id}/install", dependencies=[Depends(require_token)])
+    async def install_engine(engine_id: str, _request: EmptyLifecycleRequest):
+        return (await engine_lifecycle().install(engine_id)).as_dict()
+
+    @app.post("/api/engines/{engine_id}/update", dependencies=[Depends(require_token)])
+    async def update_engine(engine_id: str, _request: EmptyLifecycleRequest):
+        return (await engine_lifecycle().update(engine_id)).as_dict()
+
+    @app.post("/api/engines/{engine_id}/uninstall", dependencies=[Depends(require_token)])
+    async def uninstall_engine(engine_id: str, _request: EmptyLifecycleRequest):
+        return (await engine_lifecycle().uninstall(engine_id)).as_dict()
+
+    @app.post("/api/engines/{engine_id}/enable", dependencies=[Depends(require_token)])
+    async def enable_engine(engine_id: str, _request: EmptyLifecycleRequest):
+        return (await engine_lifecycle().set_enabled(engine_id, True)).as_dict()
+
+    @app.post("/api/engines/{engine_id}/disable", dependencies=[Depends(require_token)])
+    async def disable_engine(engine_id: str, _request: EmptyLifecycleRequest):
+        return (await engine_lifecycle().set_enabled(engine_id, False)).as_dict()
 
     @app.get("/api/settings", dependencies=[Depends(require_token)])
     async def get_settings():
@@ -969,8 +1038,10 @@ def create_app(
         return {"status": "stopping"}
 
     @app.post("/api/tasks", response_model=TaskResponse, dependencies=[Depends(require_token)])
-    async def create_task(request: CrawlerRequest):
-        return TaskResponse.from_task(await service.create_task(request))
+    async def create_task(request: TaskCreateRequest):
+        return TaskResponse.from_task(await service.create_task(
+            request.crawler_request(), allowed_engine_ids=request.allowed_engine_ids
+        ))
 
     @app.get("/api/tasks", response_model=list[TaskResponse], dependencies=[Depends(require_token)])
     async def list_tasks():

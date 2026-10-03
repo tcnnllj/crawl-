@@ -47,7 +47,7 @@ def test_backend_sidecar_health_auth_websocket_and_shutdown(tmp_path):
         encoding="utf-8",
         errors="replace",
     )
-    client = httpx.Client(base_url="http://127.0.0.1:8765", timeout=2)
+    client = httpx.Client(base_url="http://127.0.0.1:8765", timeout=2, trust_env=False)
     try:
         # PyInstaller cold start can exceed the development-sidecar budget on slower disks.
         deadline = time.monotonic() + 45

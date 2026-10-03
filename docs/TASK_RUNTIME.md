@@ -25,9 +25,13 @@ Runtime-only credentials, including cookies, stay in current service memory. SQL
 
 ## Scheduler and results
 
-One event-driven worker selects the oldest queued row by `created_at, rowid`, asks `EngineSelector` for the frozen task engine, runs one crawler process through the matching adapter, and persists every state boundary. Duplicate start is idempotent while queued or active; retry remains unimplemented. TaskService applies defaults and account availability rules for both HTTP and AI entrypoints.
+One event-driven worker selects the oldest queued row by `created_at, rowid`, asks `EngineSelector` for the frozen task engine, runs one crawler process through the matching adapter, and persists every state boundary. Task creation takes the same engine-change boundary used by the optional-engine lifecycle, so selection/provenance cannot race an install, update, or uninstall.  A lifecycle mutation rejects any nonterminal task already pinned to that optional engine. Duplicate start is idempotent while queued or active; retry remains unimplemented. TaskService applies defaults and account availability rules for both HTTP and AI entrypoints.
 
-`ResultService` owns result attribution. The scheduler captures a ResultService snapshot immediately before launch and another after the task reaches a terminal state, then indexes task-owned record ranges without moving or rewriting upstream output files.
+`ResultService` owns result attribution. The scheduler captures a ResultService snapshot immediately before launch and another after the task reaches a terminal state, then indexes task-owned record ranges without moving or rewriting upstream output files.  An external adapter may emit only the adapter-neutral
+`<task-directory>/engine-output/records.jsonl` contract; its selected engine ID
+and version remain frozen on the task.  A cancellation or nonzero exit with a
+safely written record stays cancelled/failed while Result Center reports the
+records as partial rather than upgrading the task to success.
 
 Normal shutdown cancels the active task and preserves queued tasks. Startup marks stale `STARTING`, `WAITING_LOGIN`, `RUNNING`, and `STOPPING` tasks as `FAILED / APP_INTERRUPTED`. Queued tasks resume unless their runtime-only credentials are missing. Research recovery is separate: an interrupted Research/attempt becomes paused with an unknown-outcome marker and requires explicit Research resume, rather than replaying its entire Agent execution.
 

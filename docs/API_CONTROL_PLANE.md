@@ -13,6 +13,13 @@ WebSocket clients offer two `Sec-WebSocket-Protocol` values: `mediacrawler` and 
 ```text
 GET    /api/health
 GET    /api/platforms
+GET    /api/engines
+GET    /api/engine-catalog
+POST   /api/engines/{engine_id}/install
+POST   /api/engines/{engine_id}/update
+POST   /api/engines/{engine_id}/uninstall
+POST   /api/engines/{engine_id}/enable
+POST   /api/engines/{engine_id}/disable
 GET    /api/accounts
 GET    /api/accounts/{platform}
 POST   /api/accounts/{platform}/verify
@@ -101,9 +108,48 @@ All Research routes use the normal local Bearer token. `POST /api/research` acce
 
 Research executes through a background worker and the same Agent gate used by the compatibility route. `GET /api/health` exposes `researchWorkerHealth`; repository/worker failure becomes visible degraded state and causes new submissions to return `RESEARCH_WORKER_DEGRADED`, rather than silently stranding queued Research. N06 adds optional `allowedEngineIds` to Research creation; an attempt and each created task freeze the selected engine ID/version. The existing Desktop client has the Research contract, but N06 does not migrate the current UI to a Research screen; R09/R14 therefore remain open.
 
-## Engine API (N06)
+## Engine API (N07)
 
-`GET /api/engines` is the minimal authenticated, read-only projection of the trusted engine catalog. It exposes engine identity/version, installation state, enabled state, bounded health, adapter version, and platform/operation capabilities. N06 exposes no arbitrary executable, URL, local path, shell command, or package installation endpoint. MediaCrawler is the only production entry; fake adapters exist only in architecture tests. Enable state is persisted, while task and Research history retain nullable engine provenance so legacy rows are not assigned a false version.
+All Engine API routes require the normal local Bearer token.  `GET /api/engines`
+projects the registered engines and their installation, enablement, health,
+adapter-version and capability state.  `GET /api/engine-catalog` is a separate
+read-only projection of the closed optional-engine catalog, including release
+pins and its legal-review flag.
+
+The five mutation routes accept only a catalog engine ID and an empty JSON
+object (`{}`).  They do not accept an executable path, URL, version, hash,
+shell command, cookies, proxy configuration, or environment values.  Install
+and update therefore resolve only the server-owned catalog release; uninstall
+may remove only catalog-named directories directly below the marker-owned,
+reparse-free engine root (and hash-verifies the live version before removal).
+`yt-dlp` starts
+disabled after a first install and needs the explicit authenticated `enable`
+action before selection.
+
+Lifecycle operations reject a nonterminal task already pinned to that engine,
+so an update or uninstall cannot alter the executable binding beneath pending,
+queued, starting, login-waiting, running, or stopping work.  Typical safe
+errors are `ENGINE_UNKNOWN` (404), `ENGINE_PLATFORM_UNSUPPORTED` (400),
+`ENGINE_NOT_INSTALLED` / `ENGINE_LIFECYCLE_BUSY` / active-task conflicts (409),
+and bounded `ENGINE_DOWNLOAD_*`, `ENGINE_INTEGRITY_FAILED`,
+`ENGINE_HEALTH_*`, or `ENGINE_ROOT_UNTRUSTED` failures.  These responses never
+serialize a source URL supplied by a client, filesystem path, command, or
+secret.
+
+The first catalog entry is the optional Windows-x64 `yt-dlp` public Bilibili
+detail adapter. It installs only the fixed PyPI wheel under the fixed CPython
+Embedded runtime; the catalog records the wheel's `Unlicense` expression and
+the retained runtime/wheel notice hashes. Neither payload is bundled with the
+desktop installer. `legalReviewRequired: false` is an engineering catalog
+classification, not a commercial-release approval: the exact N07 artifact set
+passed engineering redistribution review in HANDOFF, while commercial release
+remains separately blocked by upstream authorization, signing, reputation, and
+final release acceptance. A verified legacy `yt-dlp.exe`
+layout fails closed with `ENGINE_DISTRIBUTION_LEGACY_REINSTALL_REQUIRED` and
+cannot be selected. MediaCrawler remains the bundled engine. Task and Research
+history retain nullable-safe engine provenance so legacy rows are not assigned
+a false version. Lifecycle actions are not registered in `ToolRegistry`; an
+AI/model cannot install, update, uninstall, enable, or disable an engine.
 
 The Registry's `platform_*` schemas derive their supported platform IDs/names (and search minimums) from the existing Platform Registry, so the model is not asked to guess arbitrary sites. Tool inputs preserve unset semantics for defaults; TaskService is the single place that applies default max items, comments, browser mode, proxy, platform validation, and account-busy rejection. Its internal `get_task_status(taskId, waitSeconds?)` tool is the bounded bridge from an asynchronous task to Result Center: `taskId` must come from a platform-tool response or be explicitly supplied by the user, and an unknown ID is an invalid argument rather than a health check. It reads status only through `TaskService`, waits at most 120 seconds with cancellation-friendly polling, and exposes only the task projection plus sanitized dataset IDs/type/format/count. It neither reads SQLite directly nor controls crawler processes. Provider-controlled text and ToolCall data are scrubbed against the active configured credential before they can reach the Agent response, task configuration, or persistence.
 

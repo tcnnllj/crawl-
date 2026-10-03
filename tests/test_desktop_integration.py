@@ -32,7 +32,9 @@ class RunningBackend:
         )
         holder["server"] = self.server
         self.thread = threading.Thread(target=self.server.run, daemon=True)
-        self.client = httpx.Client(base_url=f"http://127.0.0.1:{self.port}", timeout=3)
+        self.client = httpx.Client(
+            base_url=f"http://127.0.0.1:{self.port}", timeout=3, trust_env=False
+        )
 
     def start(self):
         self.thread.start()

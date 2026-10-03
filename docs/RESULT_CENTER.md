@@ -1,12 +1,14 @@
 # Result Center
 
-Result Center indexes each crawler run's output without moving or rewriting upstream files. SQLite owns task/result attribution; matched result files remain the record authority. Settings selects an owned `MediaCrawlerDesktop` result root; production defaults to AppLocalData. Legacy indexed roots remain readable. N06 routes development and packaged MediaCrawler execution through the same configured result root, and new tasks freeze engine identity/version; R13 is closed by that invariant. Real multi-engine output normalization remains a later stage.
+Result Center indexes each crawler run's output without moving or rewriting upstream files. SQLite owns task/result attribution; matched result files remain the record authority. Settings selects an owned `MediaCrawlerDesktop` result root; production defaults to AppLocalData. Legacy indexed roots remain readable. N06 routes development and packaged MediaCrawler execution through the same configured result root, and new tasks freeze engine identity/version; R13 is closed by that invariant. N07 adds one adapter-neutral external-engine contract without changing MediaCrawler's global output model.
 
 ## Attribution
 
 `TaskScheduler` asks `ResultService` for a snapshot immediately before starting the CLI and another after the task becomes terminal. JSONL, JSON, and CSV snapshots include the valid record count as well as size and nanosecond mtime. A result file stores `start_record` and `record_count`, so two same-day tasks may safely reference disjoint ranges in the same upstream file. New Excel workbooks are indexed as metadata.
 
-Only files matching the task platform, crawler type, and requested format are candidates. Unchanged pre-existing files and ambiguous historical Phase 7 files are not backfilled. Completed tasks remain completed if discovery fails; failed or cancelled tasks with new records are marked as partial results.
+Only files matching the task platform, crawler type, and requested format are candidates. Unchanged pre-existing files and ambiguous historical Phase 7 files are not backfilled. For an external engine, the only accepted additional candidate is the exact product-owned
+`<task-directory>/engine-output/records.jsonl`; it is indexed as `contents` and
+cannot point at a global result root or arbitrary sibling. Completed tasks remain completed if discovery fails; failed or cancelled tasks with new records are marked as partial results.
 
 ## Storage
 

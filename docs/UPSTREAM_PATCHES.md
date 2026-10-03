@@ -126,4 +126,41 @@ Recorded result: `1 passed`; both files compiled. Real task `task_a39739caf6d843
 | --- | --- | --- |
 | `media_platform/kuaishou/graphql.py` | Not recorded before diagnosis | `40B395185FE72BC08F2C6EDBF35F2B7951DD1D1A057F9686AC920F61129594C9` |
 
-The packaging gate in `scripts/build_backend_sidecar.ps1` verifies all eleven patched source/test files plus the complete audited source tree using ordinal path ordering (excluding generated data, caches, dependency environments, browser profiles, and build outputs) before creating the sidecar. It also requires all seven packaged GraphQL files to be present and nonempty, and records `XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 + KUAISHOU_GRAPHQL_001` in the runtime manifest.
+## BILI_LOGIN_001
+
+- Approved: YES — N07 packaged Bilibili QR-login compatibility unblock only.
+- File: `media_platform/bilibili/login.py`.
+- Reason: the prior XPath only targeted Bilibili's retired `right-entry__outside go-login-btn` header. A fresh managed profile reached the Bilibili homepage but timed out before it could render the QR dialog.
+- Change: use Bilibili's current `.header-avatar-unlogin-entry` selector, retaining the current legacy `.header-login-entry` selector as a fallback. No login state, cookies, transport, or crawling behavior changed.
+- Risk: limited to locating the visible login entry. If Bilibili changes its header again, re-audit the live DOM and update this selector list rather than broadening the crawler flow.
+- Dependencies added: none.
+
+### SHA256
+
+| File | Before | After |
+| --- | --- | --- |
+| `media_platform/bilibili/login.py` | `5818895CC40491E994989CFCBB0D6D20BAA5F92E5EEDA442E67C563AF849FD00` | `07E8CD27EAC372AED78FD205ADA60A702D3D07393735F36E43CD121DE5CA2818` |
+
+Verification: the 2026-09-26 authorized Gate F E2E completed after the
+fresh-profile QR flow; its evidence contains no profile material or credentials.
+
+## QR_IMAGE_SRC_001
+
+- Approved: YES — current Playwright QR-image compatibility correction.
+- File: `tools/crawler_util.py`.
+- Reason: `ElementHandle.get_property("src")` returns a Playwright handle; converting that handle to text does not return an image URL or data URI. A real Bilibili QR image was present, but the shared helper reported it missing.
+- Change: wait for a nonempty image `src`, then read that attribute directly, retaining the existing HTTP/data-URI handling and the existing empty-string failure behavior.
+- Risk: limited to QR-image extraction for the six existing callers. The helper still returns an empty string when the selected element has no `src`.
+- Dependencies added: none.
+
+### SHA256
+
+| File | Before | After |
+| --- | --- | --- |
+| `tools/crawler_util.py` | `B6D2583A2B580471598E26FA9382D8307353F7AF552E745B1CC5348A796119FB` | `A14CFE26B96E6CD108EC53046BF5B4E888521AD2FDCB45F2099DE2655015A714` |
+
+Verification: the same Gate F E2E exercised the shared QR helper with a real
+Bilibili QR image and recorded only the successful control result, not the QR
+payload or profile data.
+
+The packaging gate in `scripts/build_backend_sidecar.ps1` verifies all thirteen patched source/test files plus the complete audited source tree using ordinal path ordering (excluding generated data, caches, dependency environments, browser profiles, and build outputs) before creating the sidecar. It also requires all seven packaged GraphQL files to be present and nonempty, and records `XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 + KUAISHOU_GRAPHQL_001 + BILI_LOGIN_001 + QR_IMAGE_SRC_001` in the runtime manifest.

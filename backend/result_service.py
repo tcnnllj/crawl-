@@ -29,6 +29,7 @@ from .task_repository import TaskRepository
 
 @dataclass(frozen=True)
 class _FileState:
+    dataset_type: str
     size: int
     modified_ns: int
     record_count: int
@@ -93,7 +94,7 @@ class ResultService:
                         id=f"dataset_{uuid4().hex}",
                         result_id=result_id,
                         task_id=task.id,
-                        dataset_type=adapter.parse_result(path.stem, path.suffix.lower()),
+                        dataset_type=state.dataset_type,
                         format=self._format(path),
                         path=path,
                         size=state.size,
@@ -121,34 +122,59 @@ class ResultService:
 
     def _snapshot(self, task: CrawlerTask) -> dict[Path, _FileState]:
         save_format = str(task.configuration.get("saveOption", "jsonl")).lower()
-        if save_format not in self.SUPPORTED_FORMATS:
-            return {}
-        adapter = get_platform_adapter(task.platform)
-        result_root = assert_contained_without_reparse(self.result_root, self.result_root)
-        root = assert_contained_without_reparse(
-            result_root, result_root / adapter.result_directory(save_format)
-        )
-        if not root.is_dir():
-            return {}
-        pattern = (
-            f"{adapter.result_directory(save_format)}_{task.crawler_type}_*.xlsx"
-            if save_format == "excel"
-            else f"{task.crawler_type}_*.{save_format}"
-        )
-        search_root = assert_contained_without_reparse(
-            result_root, root if save_format == "excel" else root / save_format
-        )
         states: dict[Path, _FileState] = {}
-        for path in search_root.glob(pattern) if search_root.is_dir() else ():
-            if adapter.parse_result(path.stem, path.suffix.lower()) not in {
-                "contents", "comments", "creators", "workbook"
-            }:
-                continue
-            safe = ensure_file_target(search_root, path)
-            stat = safe.stat()
-            count, errors = self._count(safe)
-            states[safe] = _FileState(stat.st_size, stat.st_mtime_ns, count, errors)
+        if save_format in self.SUPPORTED_FORMATS:
+            adapter = get_platform_adapter(task.platform)
+            result_root = assert_contained_without_reparse(self.result_root, self.result_root)
+            root = assert_contained_without_reparse(
+                result_root, result_root / adapter.result_directory(save_format)
+            )
+            pattern = (
+                f"{adapter.result_directory(save_format)}_{task.crawler_type}_*.xlsx"
+                if save_format == "excel"
+                else f"{task.crawler_type}_*.{save_format}"
+            )
+            search_root = assert_contained_without_reparse(
+                result_root, root if save_format == "excel" else root / save_format
+            )
+            for path in search_root.glob(pattern) if root.is_dir() and search_root.is_dir() else ():
+                if adapter.parse_result(path.stem, path.suffix.lower()) not in {
+                    "contents", "comments", "creators", "workbook"
+                }:
+                    continue
+                safe = ensure_file_target(search_root, path)
+                stat = safe.stat()
+                count, errors = self._count(safe)
+                states[safe] = _FileState(
+                    adapter.parse_result(safe.stem, safe.suffix.lower()),
+                    stat.st_size,
+                    stat.st_mtime_ns,
+                    count,
+                    errors,
+                )
+        states.update(self._task_output_snapshot(task))
         return states
+
+    def _task_output_snapshot(self, task: CrawlerTask) -> dict[Path, _FileState]:
+        """Index the one adapter-neutral, task-owned external-engine record file."""
+        try:
+            task_root = self._task_root(task)
+            output_root = assert_contained_without_reparse(
+                task_root, task.output_directory / "engine-output"
+            )
+            if not output_root.is_dir():
+                return {}
+            output_root = ensure_directory(task_root, output_root)
+            record = ensure_file_target(output_root, output_root / "records.jsonl")
+            if not record.is_file():
+                return {}
+            stat = record.stat()
+            count, errors = self._count(record)
+            return {
+                record: _FileState("contents", stat.st_size, stat.st_mtime_ns, count, errors)
+            }
+        except (OSError, PathSafetyError, ResultExportError):
+            return {}
 
     @staticmethod
     def _format(path: Path) -> str:
@@ -371,6 +397,16 @@ class ResultService:
                     continue
                 if path.is_file():
                     return path
+            try:
+                task_root = self._task_root(task)
+                output_root = ensure_directory(
+                    task_root, task.output_directory / "engine-output"
+                )
+                path = ensure_file_target(output_root, file.path)
+                if path.name == "records.jsonl" and path.parent == output_root and path.is_file():
+                    return path
+            except (PathSafetyError, ResultExportError):
+                pass
         except (OSError, TypeError, ValueError) as exc:
             raise ResultFileMissingError("Indexed result path is invalid.") from exc
         self.repository.mark_missing(file.task_id)

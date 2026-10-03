@@ -119,6 +119,10 @@ class RuntimeResolver:
         data_root = self.data_root
         result_root = self.result_root
         work_root = self.work_root
+        no_proxy = ",".join(filter(None, (
+            os.environ.get("NO_PROXY") or os.environ.get("no_proxy"),
+            "127.0.0.1,localhost,::1",
+        )))
         return RuntimeSpec(
             engine_root=engine_root,
             launcher=launcher,
@@ -127,6 +131,7 @@ class RuntimeResolver:
                 "PYTHONIOENCODING": "utf-8",
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "PYTHONUNBUFFERED": "1",
+                "NO_PROXY": no_proxy,
             },
             packaged=self.packaged,
             data_root=data_root,
@@ -142,6 +147,7 @@ class ProcessSpec:
     argv: list[str]
     cwd: Path
     env: Mapping[str, str] | None = None
+    inherit_env: bool = True
     encoding: str = "utf-8"
     errors: str = "replace"
     log_sink: Callable[[LogLine], None] | None = None
@@ -199,7 +205,7 @@ class ProcessManager:
     async def start(self, spec: ProcessSpec) -> ProcessHandle:
         if not spec.cwd.is_dir():
             raise ProcessStartError(f"working directory not found: {spec.cwd}")
-        env = os.environ.copy()
+        env = os.environ.copy() if spec.inherit_env else {}
         env.update(spec.env or {})
         try:
             process = await asyncio.create_subprocess_exec(

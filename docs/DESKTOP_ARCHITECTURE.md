@@ -45,6 +45,15 @@ AI connection cards also mirror the non-secret N04 capability snapshot: `TEXT`, 
 
 The frontend only knows projected product-domain data. It has no crawler argv, Cookie/token input, proxy credential input, shell command editor, Python process access, direct filesystem access, or direct media path/upload capability. AI API key input is a password field held only in the active form state and cleared on credential submit; ordinary connection settings show service/status/catalog data rather than model ID, Endpoint, protocol, timeout, or credential refs. The UI never renders a model result as HTML: Agent/report text is React-escaped preformatted text. Fetch, WebSocket, authentication, settings persistence, diagnostics, and process control remain inside the concrete task client and desktop runtime.
 
+N07 adds a Backend-only optional-engine control plane.  The local authenticated
+API can project the trusted catalog and perform catalog-only install, update,
+uninstall, enable, and disable actions; it never exposes a path, release URL,
+argv, shell, or secret-bearing environment to the WebView.  The N08 Engine
+Manager UI is not part of this phase, so the current React client does not
+claim a finished install-management workflow.  The engine installation root is
+fixed under the Backend's app-data root and is intentionally separate from
+user-selected task and result storage.
+
 ## Runtime integration
 
 `DesktopRuntime` selects Mock in a normal browser and real local API in Tauri. It withholds the application routes until Rust confirms readiness from the current child process's one-time opaque marker, then provides `HttpTaskApiClient` through the existing provider. Rust never treats a health-shaped response on the fixed port as proof of ownership, and it drains child output without exposing it in diagnostics. Backend exit replaces the task UI with a diagnostic/retry screen; a successful restart remounts pages so they reload SQLite state, while a transient status-read failure continues bounded polling. App settings are loaded through the same client before applying theme/start behavior; saving refreshes the live theme without direct storage access.

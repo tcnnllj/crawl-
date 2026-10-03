@@ -2,14 +2,14 @@
 
 ## Snapshot
 
-- Date: 2026-09-02
+- Date: 2026-09-27
 - Path: `E:\crawl\MediaCrawler-main`
 - Audited source files: 325
-- Source tree SHA256: `f139aa074da7c986e84752c50bb1a88a7f8fb83509fd17c398bbc99add59cb81`
-- Approved patch set: `XHS_BROWSER_001`, `TIEBA_SEARCH_001`, `ZHIHU_LOG_001`, `KUAISHOU_GRAPHQL_001`
+- Source tree SHA256: `30a77952d7e195a3adf5a38bd52f2a737dea1028a76d8e88f3964bc26caabc26`
+- Approved patch set: `XHS_BROWSER_001`, `TIEBA_SEARCH_001`, `ZHIHU_LOG_001`, `KUAISHOU_GRAPHQL_001`, `BILI_LOGIN_001`, `QR_IMAGE_SRC_001`
 - Approved file hashes: verified by `scripts/build_backend_sidecar.ps1 -VerifyOnly`; details remain in `UPSTREAM_PATCHES.md`
 
-The source digest excludes runtime/generated directories such as `.git`, `.venv`, caches, browser data, build output, result data and `node_modules`. No upstream file was changed during this review.
+The source digest excludes runtime/generated directories such as `.git`, `.venv`, caches, browser data, build output, result data and `node_modules`. The only upstream changes in this snapshot are the approved compatibility patches documented in `UPSTREAM_PATCHES.md`.
 
 ## Commands and results
 

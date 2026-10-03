@@ -6,6 +6,13 @@
 - `CrawlerGateway` combines the Phase 1 command builder with the resolved runtime. It contains no CLI flag mapping.
 - `MediaCrawlerCliEngine` exposes in-memory run IDs, status, logs, wait and stop, with one active run per engine instance. N06 exposes it through `MediaCrawlerAdapter` and a registry dispatcher; the scheduler remains one FIFO process authority.
 - `RuntimeResolver` resolves `MEDIACRAWLER_ENGINE_ROOT` or the adjacent `MediaCrawler-main`, requires `main.py` and `uv`, supplies a child-only UTF-8/no-bytecode environment, and uses the same product-owned result root in development and packaged mode. The adapter reports a manifest build ID or source digest as engine version; it does not invent semver.
+- N07 optional adapters use the same manager but may set `inherit_env=False`.
+  The `yt-dlp` adapter receives only a task-local temporary directory and the
+  minimum Windows process variables, so Backend API/model credentials and
+  user proxy/browser environment do not cross into it.  It is invoked by a
+  direct argv with its product-owned executable and isolation flags, never via
+  a shell, user configuration file, plugin directory, remote component, or
+  self-update command.
 
 ## Stop strategy
 

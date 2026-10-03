@@ -84,6 +84,8 @@ $approvedHashes = [ordered]@{
     "media_platform\zhihu\client.py" = "1275C6D1E96BEC63EF42A62EB6906B868C295DBB2FE0943768CB3AE251FA9D6F"
     "media_platform\zhihu\core.py" = "B70ECFF7DF6738A345D6CE131E2A9816D87890433FA3D7B593338462E26619BD"
     "media_platform\kuaishou\graphql.py" = "40B395185FE72BC08F2C6EDBF35F2B7951DD1D1A057F9686AC920F61129594C9"
+    "media_platform\bilibili\login.py" = "07E8CD27EAC372AED78FD205ADA60A702D3D07393735F36E43CD121DE5CA2818"
+    "tools\crawler_util.py" = "A14CFE26B96E6CD108EC53046BF5B4E888521AD2FDCB45F2099DE2655015A714"
 }
 foreach ($relativePath in $approvedHashes.Keys) {
     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $engineRoot $relativePath)).Hash
@@ -92,7 +94,7 @@ foreach ($relativePath in $approvedHashes.Keys) {
     }
 }
 
-$approvedSourceTreeHash = "f139aa074da7c986e84752c50bb1a88a7f8fb83509fd17c398bbc99add59cb81"
+$approvedSourceTreeHash = "30a77952d7e195a3adf5a38bd52f2a737dea1028a76d8e88f3964bc26caabc26"
 $excludedSourceDirectories = @(
     ".git", ".playwright-browsers", ".pytest_cache", ".venv", "__pycache__",
     "browser_data", "build", "data", "dist", "node_modules"
@@ -223,7 +225,7 @@ $manifest = [ordered]@{
     packages = $packages
     resources = $resources
     platformConfiguration = "embedded in backend sidecar"
-    approvedPatch = "XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 + KUAISHOU_GRAPHQL_001"
+    approvedPatch = "XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 + KUAISHOU_GRAPHQL_001 + BILI_LOGIN_001 + QR_IMAGE_SRC_001"
     approvedFiles = $approvedFiles
 }
 
