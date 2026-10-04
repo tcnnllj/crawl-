@@ -251,6 +251,8 @@ describe("HttpTaskApiClient", () => {
       updatedAt: task.createdAt,
       startedAt: null,
       finishedAt: null,
+      allowedEngineIds: ["mediacrawler", "yt-dlp"],
+      attempts: [{ engineId: "yt-dlp", engineVersion: "2026.08.19" }],
     };
     const resumable = { ...research, researchId: "research_paused", state: "paused", resumable: true, cancellable: false };
     const fetcher = vi.fn<typeof fetch>()
@@ -264,7 +266,11 @@ describe("HttpTaskApiClient", () => {
 
     expect((await client.createResearch(request)).researchId).toBe(research.researchId);
     expect((await client.listResearch(25, 5)).total).toBe(1);
-    expect((await client.getResearch(research.researchId)).question).toBe(research.question);
+    expect(await client.getResearch(research.researchId)).toMatchObject({
+      question: research.question,
+      allowedEngineIds: ["mediacrawler", "yt-dlp"],
+      attempts: [{ engineId: "yt-dlp", engineVersion: "2026.08.19" }],
+    });
     expect((await client.cancelResearch(research.researchId)).state).toBe("cancelled");
     expect((await client.resumeResearch(resumable.researchId)).currentAttempt).toBe(1);
 
@@ -277,6 +283,20 @@ describe("HttpTaskApiClient", () => {
     ]);
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(request);
     expect(fetcher.mock.calls.every((call) => new Headers(call[1]?.headers).get("Authorization") === "Bearer session-secret")).toBe(true);
+  });
+
+  it("leaves default resolution to the server and preserves safe Research input error codes", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => response({ researchId: "research_default", state: "queued", createdAt: task.createdAt }, 202))
+      .mockImplementationOnce(() => response({ error: { code: "RESEARCH_ALLOWED_ENGINES_EMPTY", message: "At least one engine must be allowed." } }, 400))
+      .mockImplementationOnce(() => response({ error: { code: "RESEARCH_ENGINE_UNKNOWN", message: "Unknown allowed engine." } }, 400));
+    const client = new HttpTaskApiClient({ baseUrl: "http://127.0.0.1:8765", token: "session-secret" }, fetcher);
+    const request = { question: "默认冻结合同", depth: "standard" as const, idempotencyKey: "default-original-request" };
+    await client.createResearch(request);
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).not.toHaveProperty("allowedEngineIds");
+    await expect(client.createResearch({ ...request, allowedEngineIds: [] })).rejects.toMatchObject({ code: "RESEARCH_ALLOWED_ENGINES_EMPTY", status: 400 });
+    expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body)).allowedEngineIds).toEqual([]);
+    await expect(client.createResearch({ ...request, allowedEngineIds: ["unknown-fixture"] })).rejects.toMatchObject({ code: "RESEARCH_ENGINE_UNKNOWN", status: 400 });
   });
 
   it("uses authenticated engine catalog and catalog-only lifecycle routes", async () => {

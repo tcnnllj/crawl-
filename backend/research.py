@@ -8,13 +8,14 @@ import threading
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .agent_runtime import AgentRequest, AgentResponse, AgentRuntime
 from .contract import redact_text
+from .engine import EngineSelectionError
 from .model_settings import ModelSettingsError, ModelSettingsService
 from .task import CrawlerTask, TERMINAL_STATUSES
 from .task_service import TaskService
@@ -175,7 +176,8 @@ def request_fingerprint(
     connection_id: str | None,
     allowed_engine_ids: tuple[str, ...] | list[str] | None = None,
 ) -> str:
-    # Idempotency is explicit.  The question is merely part of the canonical request.
+    # Fingerprint the original request, not the resolved default snapshot. Keep
+    # omitted/null compatible with legacy hashes; explicit [] is rejected first.
     payload = json.dumps(
         {
             "question": question,
@@ -290,8 +292,13 @@ class SQLiteResearchRepository:
         connection_id: str | None,
         idempotency_key: str,
         allowed_engine_ids: tuple[str, ...] | list[str] | None = None,
+        resolve_default_engines: Callable[[], tuple[str, ...]] | None = None,
     ) -> tuple[ResearchRun, bool]:
-        normalized_allowed = tuple(sorted(set(allowed_engine_ids or ()))) or None
+        if allowed_engine_ids is not None and not allowed_engine_ids:
+            raise ResearchError("RESEARCH_ALLOWED_ENGINES_EMPTY")
+        normalized_allowed = (
+            tuple(sorted(set(allowed_engine_ids))) if allowed_engine_ids is not None else None
+        )
         fingerprint = request_fingerprint(question, depth, connection_id, normalized_allowed)
         with self._lock, self._connect() as connection:
             existing = connection.execute(
@@ -302,6 +309,13 @@ class SQLiteResearchRepository:
                 if run.request_fingerprint != fingerprint:
                     raise ResearchIdempotencyConflictError()
                 return run, False
+            # Only new service-created defaults resolve here. Legacy null rows
+            # retain their real history, and replay never re-resolves eligibility.
+            frozen_allowed = (
+                resolve_default_engines()
+                if normalized_allowed is None and resolve_default_engines is not None
+                else normalized_allowed
+            )
             now = datetime.now(timezone.utc)
             run = ResearchRun(
                 researchId=f"research_{uuid4().hex}", question=question, depth=depth,
@@ -311,7 +325,7 @@ class SQLiteResearchRepository:
                 currentAttempt=0, stopReason=None, errorCode=None, resumable=False, resultText=None,
                 provider=None, actualModel=None, catalogVersion=None, routeRole=None,
                 idempotency_key=idempotency_key, request_fingerprint=fingerprint,
-                allowedEngineIds=normalized_allowed,
+                allowedEngineIds=frozen_allowed,
             )
             connection.execute(
                 """INSERT INTO research_runs (
@@ -326,8 +340,8 @@ class SQLiteResearchRepository:
                     run.connection_id, json.dumps(run.budget.model_dump(by_alias=True), sort_keys=True),
                     json.dumps(run.usage.model_dump(by_alias=True), sort_keys=True), 0, None, None, 0,
                     idempotency_key, fingerprint, None, None, None, None, None,
-                    json.dumps(list(normalized_allowed), sort_keys=True)
-                    if normalized_allowed is not None else None,
+                    json.dumps(list(frozen_allowed), sort_keys=True)
+                    if frozen_allowed is not None else None,
                 ),
             )
         return run, True
@@ -629,6 +643,10 @@ class ResearchExecutionContext:
         run = self.repository.get(self.research_id)
         if self.cancel_event.is_set() or run.state is not ResearchState.RUNNING:
             raise asyncio.CancelledError
+        if run.allowed_engine_ids is None:
+            # Historical rows have no provable creation context. Existing
+            # operations above can be read, but new collection fails closed.
+            raise ResearchError("RESEARCH_ENGINE_SNAPSHOT_MISSING")
         if run.phase is not ResearchPhase.COLLECTING:
             self.repository.save(run.model_copy(update={
                 "phase": ResearchPhase.COLLECTING, "updated_at": datetime.now(timezone.utc),
@@ -731,11 +749,18 @@ class ResearchService:
         self, question: str, depth: str, connection_id: str | None, idempotency_key: str,
         allowed_engine_ids: tuple[str, ...] | list[str] | None = None,
     ) -> tuple[ResearchRun, bool]:
+        if allowed_engine_ids is not None:
+            if not allowed_engine_ids:
+                raise ResearchError("RESEARCH_ALLOWED_ENGINES_EMPTY")
+            known_ids = {item.engine_id for item in self.task_service.engine_registry.definitions()}
+            if any(engine_id not in known_ids for engine_id in allowed_engine_ids):
+                raise ResearchError("RESEARCH_ENGINE_UNKNOWN")
         if self._shutting_down or self.health["status"] != "running":
             raise ResearchWorkerDegradedError()
         try:
             run, created = self.repository.create_or_get(
-                question, depth, connection_id, idempotency_key, allowed_engine_ids
+                question, depth, connection_id, idempotency_key, allowed_engine_ids,
+                self._default_allowed_engine_ids,
             )
         except sqlite3.Error:
             self._degrade("RESEARCH_REPOSITORY_FAILED", "Research state could not be saved.")
@@ -743,6 +768,23 @@ class ResearchService:
         if run.state is ResearchState.QUEUED:
             self._schedule(run.id)
         return run, created
+
+    def _default_allowed_engine_ids(self) -> tuple[str, ...]:
+        registry = self.task_service.engine_registry
+        allowed: list[str] = []
+        for definition in sorted(registry.definitions(), key=lambda item: item.engine_id):
+            for capability in definition.capabilities:
+                if capability.operation == "account":
+                    continue
+                try:
+                    registry.select(capability.platform, capability.operation, (definition.engine_id,))
+                except EngineSelectionError:
+                    continue
+                allowed.append(definition.engine_id)
+                break
+        if not allowed:
+            raise ResearchError("RESEARCH_ENGINES_UNAVAILABLE")
+        return tuple(allowed)
 
     def list(self, limit: int, offset: int) -> list[ResearchRun]:
         return self.repository.list(limit, offset)
@@ -798,6 +840,8 @@ class ResearchService:
 
     def resume(self, research_id: str) -> ResearchRun:
         run = self.repository.get(research_id)
+        if run.allowed_engine_ids is None:
+            raise ResearchError("RESEARCH_ENGINE_SNAPSHOT_MISSING")
         if run.state not in {ResearchState.PAUSED, ResearchState.PARTIAL} or not run.resumable:
             raise ResearchInvalidStateError()
         if not can_resume(run):

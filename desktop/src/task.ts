@@ -136,8 +136,8 @@ export interface ResearchCreateRequest {
   idempotencyKey: string;
   /**
    * Optional engine allowlist for this Research. Omitted means the
-   * server-owned default selection applies; the frontend never duplicates
-   * EngineSelector rules.
+   * server resolves and freezes its eligible IDs at creation; the frontend
+   * never duplicates EngineSelector rules. Explicit empty lists are rejected.
    */
   allowedEngineIds?: string[];
 }
@@ -227,8 +227,9 @@ export interface Research {
   attempts: ResearchAttempt[];
   /**
    * Frozen allowed-engine snapshot recorded when the Research was created.
-   * Null means the server-owned default applied. It is a read-only
-   * projection: no client mutation can change a started Research.
+   * Null identifies a legacy row without a recorded creation snapshot;
+   * the server fails collection/resume closed rather than inventing history.
+   * It is a read-only projection; new Research always carries actual IDs.
    */
   allowedEngineIds: string[] | null;
 }

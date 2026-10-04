@@ -224,19 +224,39 @@ UI rules that mirror this document:
 - lifecycle failures surface only stable safe error codes mapped to user
   text (`ENGINE_DOWNLOAD_*`, `ENGINE_INTEGRITY_FAILED`,
   `ENGINE_HEALTH_*`, `ENGINE_TASKS_ACTIVE`, ...); raw exceptions, staging
-  paths, and command output are never shown.  A failed update that retained
-  the previous working version keeps rendering the old `installedVersion` as
-  the valid installed state.
+  paths, and command output are never shown. A failed update that retained
+  the previous installation keeps rendering the old `installedVersion`;
+  retained installation alone never implies current usability.
+- Each refresh has a monotonic generation; only the latest response may
+  update a mounted pane. Pending actions use a per-engine Set and a
+  synchronous duplicate guard. Completion clears only its own engine, so
+  actions for different engines can remain pending independently.
 - capability rows show only the catalog/registry capability matrix (for
   `yt-dlp`: public Bilibili `detail`, account-free), never upstream
   theoretical support.
 
-Research creation may send `allowedEngineIds` through the existing Research
-contract; an omitted allowlist means the server-owned default selection.  A
-created Research's `allowedEngineIds` projection is frozen and read-only —
-the N08 client contract carries it, while the Research screen itself is N16.
+The existing AI Workspace includes a minimal persistent Research create/detail
+section using the shared client. Its picker reads server Engine IDs, sends an
+explicit non-empty set or omits `allowedEngineIds`, and blocks an empty
+explicit selection. Omission resolves eligible registered IDs on the server
+only when creating a new Research; those actual IDs are persisted. Explicit
+empty and unknown IDs are rejected before persistence or replay. Explicit
+trusted IDs are preserved even if currently unavailable; execution still
+uses the existing Selector's installation, enablement, health and capability
+checks within the frozen set. There is no fallback outside it.
+
+Detail displays the stored creation snapshot independently of later Settings
+changes. The original request fingerprint remains separate from resolution,
+so the same omitted request/key returns the original Research after registry
+changes. Legacy null rows remain null, display an unknown historical scope,
+and cannot resume or create new collection tasks; no historical snapshot is
+invented. Full N16 navigation and AI-only migration remain future work.
 Lifecycle actions remain outside `ToolRegistry`, so no model/agent can
 install, update, uninstall, enable, or disable an engine.
+
+N08 implementation is REMEDIATED / PENDING_REVIEW; V2_6_PASS=NO. The first
+independent review was FAIL; [remediation evidence](N08_REMEDIATION.md) is an
+implementation self-check, not acceptance.
 
 ## Network and execution boundary
 

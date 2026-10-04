@@ -29,6 +29,7 @@ import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, StatusTag, Task
 import type { AccountStatus, AgentRunResponse, AiCapability, AiCapabilitySnapshot, AiConnection, AiConnectionInput, AiModelConnectionResult, AiModelProvider, AiProviderPreset, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, EngineCatalogEntry, EngineCapability, EngineDefinition, EngineHealth, EngineInstallationStatus, EngineOperation, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
 import { aiCapabilities, ApiError, engineIsBuiltIn, engineIsInstallable, engineIsOptional, engineIsUninstallable, engineLifecycleBusy, engineUpdateAvailable } from "./task";
 import { useTaskApi, type TaskApiClient } from "./taskApi";
+import { ResearchPane } from "./researchPane";
 
 const aiCapabilityLabels: Record<AiCapability, string> = {
   TEXT: "文本",
@@ -637,7 +638,7 @@ function EngineCard({
           type={engine.installationStatus === "installed" ? "warning" : "error"}
           showIcon
           title={engineErrorLabels[engine.lastErrorCode] ?? `操作失败（${engine.lastErrorCode}）`}
-          description={engine.installationStatus === "installed" ? "已保留之前的可用版本，仍可使用。" : undefined}
+          description={engine.installationStatus === "installed" ? "之前安装的版本已保留。" : undefined}
         />
       )}
       <Space wrap className="engine-actions">
@@ -668,16 +669,35 @@ export function EnginesPane({ active = true, pollIntervalMs = 2_500 }: { active?
   const [state, setState] = useState<{ loading: boolean; engines: EngineDefinition[]; catalog: EngineCatalogEntry[]; error: string | null }>({
     loading: true, engines: [], catalog: [], error: null,
   });
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
+  const pending = useRef(new Set<string>());
+  const mounted = useRef(false);
+  const refreshGeneration = useRef(0);
 
   const refresh = useCallback(() => {
+    const generation = ++refreshGeneration.current;
     Promise.all([api.listEngines(), api.getEngineCatalog()]).then(
-      ([engines, catalog]) => setState({ loading: false, engines, catalog, error: null }),
-      (reason: Error) => setState((previous) => ({ ...previous, loading: false, error: reason.message })),
+      ([engines, catalog]) => {
+        if (mounted.current && generation === refreshGeneration.current) {
+          setState({ loading: false, engines, catalog, error: null });
+        }
+      },
+      (reason: Error) => {
+        if (mounted.current && generation === refreshGeneration.current) {
+          setState((previous) => ({ ...previous, loading: false, error: reason.message }));
+        }
+      },
     );
   }, [api]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    mounted.current = true;
+    refresh();
+    return () => {
+      mounted.current = false;
+      ++refreshGeneration.current;
+    };
+  }, [refresh]);
 
   // Light local polling reuses the existing refresh path; lifecycle mutations
   // (including ones from another session or a reload) converge on the
@@ -689,19 +709,25 @@ export function EnginesPane({ active = true, pollIntervalMs = 2_500 }: { active?
   }, [active, pollIntervalMs, refresh]);
 
   const run = useCallback(async (engineId: string, action: EngineLifecycleAction) => {
-    setBusyId(engineId);
+    if (!mounted.current || pending.current.has(engineId)) return;
+    pending.current.add(engineId);
+    setPendingIds(new Set(pending.current));
     try {
       await runEngineAction(api, action, engineId);
-      message.success(engineActionSuccessLabels[action]);
+      if (mounted.current) message.success(engineActionSuccessLabels[action]);
     } catch (reason) {
-      message.error(engineErrorMessage(reason));
+      if (mounted.current) message.error(engineErrorMessage(reason));
     } finally {
-      setBusyId(null);
-      refresh();
+      pending.current.delete(engineId);
+      if (mounted.current) {
+        setPendingIds(new Set(pending.current));
+        refresh();
+      }
     }
   }, [api, message, refresh]);
 
   const confirmUninstall = useCallback((engine: EngineDefinition) => {
+    if (!mounted.current || pending.current.has(engine.engineId)) return;
     modal.confirm({
       title: `卸载 ${engine.displayName}？`,
       content: "卸载后历史任务和结果不会删除，但该引擎将无法用于新的 Research。",
@@ -729,7 +755,7 @@ export function EnginesPane({ active = true, pollIntervalMs = 2_500 }: { active?
             key={engine.engineId}
             engine={engine}
             catalog={state.catalog.find((entry) => entry.engineId === engine.engineId)}
-            busy={busyId === engine.engineId}
+            busy={pendingIds.has(engine.engineId)}
             onAction={(target, action) => void run(target.engineId, action)}
             onToggleEnabled={(target, enabled) => void run(target.engineId, enabled ? "enable" : "disable")}
             onConfirmUninstall={(target) => confirmUninstall(target)}
@@ -1271,7 +1297,8 @@ export function AiWorkspacePage() {
   const available = availableAiConnections(connections);
   const activeConnection = defaultAiConnection(connections);
   if (loading) return <LoadingBlock />;
-  return <Page title="AI 工作区" subtitle="输入自然语言研究需求并使用默认 API 连接运行">
+  return <Page title="AI 工作区" subtitle="创建可保存的研究，或运行一次性 AI 请求">
+    <ResearchPane />
     {loadError && <Alert className="status-alert" type="error" showIcon title="AI 连接加载失败" description={loadError} action={<Button size="small" onClick={() => void refreshConnections().catch((reason) => setLoadError(safeAiError(reason)))}>重试</Button>} />}
     <Card>
       {!available.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请先配置 API 连接">

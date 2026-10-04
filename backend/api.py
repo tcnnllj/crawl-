@@ -635,6 +635,10 @@ def create_app(
     async def research_error_handler(_request: Request, exc: ResearchError):
         status = {
             "RESEARCH_NOT_FOUND": 404,
+            "RESEARCH_ALLOWED_ENGINES_EMPTY": 400,
+            "RESEARCH_ENGINE_UNKNOWN": 400,
+            "RESEARCH_ENGINES_UNAVAILABLE": 409,
+            "RESEARCH_ENGINE_SNAPSHOT_MISSING": 409,
             "RESEARCH_IDEMPOTENCY_CONFLICT": 409,
             "RESEARCH_INVALID_STATE": 409,
             "RESEARCH_BUDGET_REACHED": 409,
@@ -643,6 +647,10 @@ def create_app(
         }.get(exc.code, 500)
         messages = {
             "RESEARCH_NOT_FOUND": "Research not found.",
+            "RESEARCH_ALLOWED_ENGINES_EMPTY": "Allowed engine selection cannot be empty.",
+            "RESEARCH_ENGINE_UNKNOWN": "Selected engine is not in the trusted registry.",
+            "RESEARCH_ENGINES_UNAVAILABLE": "No eligible engines are available for a new Research.",
+            "RESEARCH_ENGINE_SNAPSHOT_MISSING": "Historical Research has no frozen engine snapshot; create a new Research.",
             "RESEARCH_IDEMPOTENCY_CONFLICT": "Idempotency key was used for a different request.",
             "RESEARCH_INVALID_STATE": "Research cannot perform that action in its current state.",
             "RESEARCH_BUDGET_REACHED": "Research budget was reached.",
@@ -869,7 +877,8 @@ def create_app(
                 taskId=task.id, platform=task.platform, crawlerType=task.crawler_type,
                 status=task.status.value, errorCode=task.error_code,
             ) for task in tasks],
-            currentAttempt=run.current_attempt, resumable=run.resumable,
+            currentAttempt=run.current_attempt,
+            resumable=run.resumable and run.allowed_engine_ids is not None,
             cancellable=run.state not in {
                 ResearchState.COMPLETED, ResearchState.PARTIAL, ResearchState.FAILED,
                 ResearchState.CANCELLED,

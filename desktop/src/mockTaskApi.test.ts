@@ -208,3 +208,48 @@ describe("MockTaskApiClient", () => {
     // The same key with a different allowlist is an idempotency conflict.
     await expect(client.createResearch({ ...request, allowedEngineIds: ["mediacrawler"] })).rejects.toMatchObject({ code: "RESEARCH_IDEMPOTENCY_CONFLICT" });
   });
+
+describe("Research creation engine contract", () => {
+  it("freezes the server default once and replays the original request after registry changes", async () => {
+    const client = new MockTaskApiClient([], false);
+    const request = { question: "冻结默认引擎", depth: "standard" as const, idempotencyKey: "default-frozen" };
+    const created = await client.createResearch(request);
+    expect((await client.getResearch(created.researchId)).allowedEngineIds).toEqual(["mediacrawler"]);
+    client.setEngineState("yt-dlp", { installationStatus: "installed", installedVersion: "2026.08.19", enabled: true, health: "healthy" });
+    expect((await client.createResearch(request)).researchId).toBe(created.researchId);
+    expect((await client.getResearch(created.researchId)).allowedEngineIds).toEqual(["mediacrawler"]);
+    const later = await client.createResearch({ ...request, idempotencyKey: "later-default" });
+    expect((await client.getResearch(later.researchId)).allowedEngineIds).toEqual(["mediacrawler", "yt-dlp"]);
+    await expect(client.createResearch({ ...request, allowedEngineIds: ["mediacrawler"] })).rejects.toMatchObject({ code: "RESEARCH_IDEMPOTENCY_CONFLICT" });
+  });
+
+  it("rejects empty or unknown IDs before persistence and before returning an existing key", async () => {
+    const client = new MockTaskApiClient([], false);
+    const request = { question: "校验允许集合", depth: "standard" as const, idempotencyKey: "invalid-selection" };
+    await expect(client.createResearch({ ...request, allowedEngineIds: [] })).rejects.toMatchObject({ code: "RESEARCH_ALLOWED_ENGINES_EMPTY", status: 400 });
+    await expect(client.createResearch({ ...request, allowedEngineIds: ["unknown-fixture"] })).rejects.toMatchObject({ code: "RESEARCH_ENGINE_UNKNOWN", status: 400 });
+    expect((await client.listResearch()).total).toBe(0);
+    const created = await client.createResearch(request);
+    await expect(client.createResearch({ ...request, allowedEngineIds: [] })).rejects.toMatchObject({ code: "RESEARCH_ALLOWED_ENGINES_EMPTY" });
+    await expect(client.createResearch({ ...request, allowedEngineIds: ["unknown-fixture"] })).rejects.toMatchObject({ code: "RESEARCH_ENGINE_UNKNOWN" });
+    expect((await client.listResearch()).items.map((item) => item.researchId)).toEqual([created.researchId]);
+  });
+
+  it("allows explicit trusted unavailable IDs but never changes their historical set", async () => {
+    const client = new MockTaskApiClient([], false);
+    const created = await client.createResearch({ question: "显式受信引擎", depth: "deep", idempotencyKey: "explicit-unavailable", allowedEngineIds: ["yt-dlp"] });
+    expect((await client.getResearch(created.researchId)).allowedEngineIds).toEqual(["yt-dlp"]);
+    client.setEngineState("yt-dlp", { installationStatus: "installed", enabled: false, health: "unhealthy" });
+    expect((await client.getResearch(created.researchId)).allowedEngineIds).toEqual(["yt-dlp"]);
+  });
+
+  it("rejects a new default with no eligible engines while still replaying a prior frozen request", async () => {
+    const client = new MockTaskApiClient([], false);
+    const request = { question: "默认集合故障", depth: "standard" as const, idempotencyKey: "prior-default" };
+    const created = await client.createResearch(request);
+    client.setEngineState("mediacrawler", { health: "unhealthy" });
+    expect((await client.createResearch(request)).researchId).toBe(created.researchId);
+    await expect(client.createResearch({ ...request, idempotencyKey: "no-eligible-default" })).rejects.toMatchObject({ code: "RESEARCH_ENGINES_UNAVAILABLE", status: 409 });
+    expect((await client.listResearch()).total).toBe(1);
+  });
+});

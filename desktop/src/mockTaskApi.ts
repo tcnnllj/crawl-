@@ -513,12 +513,17 @@ export class MockTaskApiClient implements TaskApiClient {
     if (!request.question || !request.idempotencyKey) {
       throw new ApiError("INVALID_INPUT", "Research request is invalid.", 400);
     }
-    // Mirror the server: the allowlist is normalized before it enters the
-    // canonical idempotency fingerprint.
-    const allowedEngineIds = request.allowedEngineIds ? [...new Set(request.allowedEngineIds)].sort() : null;
+    if (request.allowedEngineIds?.length === 0) {
+      throw new ApiError("RESEARCH_ALLOWED_ENGINES_EMPTY", "At least one engine must be allowed.", 400);
+    }
+    if (request.allowedEngineIds?.some((id) => !this.engines.has(id))) {
+      throw new ApiError("RESEARCH_ENGINE_UNKNOWN", "Unknown allowed engine.", 400);
+    }
+    // Fingerprint the user's request, never a mutable resolved default.
+    const requestedIds = request.allowedEngineIds ? [...new Set(request.allowedEngineIds)].sort() : null;
     const canonicalRequest = JSON.stringify({
       question: request.question, depth: request.depth, connectionId: request.connectionId ?? null,
-      allowedEngineIds: allowedEngineIds ?? [],
+      allowedEngineIds: requestedIds ?? [],
     });
     const prior = this.researchIdempotency.get(request.idempotencyKey);
     if (prior) {
@@ -527,6 +532,14 @@ export class MockTaskApiClient implements TaskApiClient {
       }
       const existing = this.requireResearch(prior.researchId);
       return { researchId: existing.researchId, state: existing.state, createdAt: existing.createdAt };
+    }
+    // Mock is the backend substitute; pages do not compute eligibility.
+    const allowedEngineIds = requestedIds ?? [...this.engines.values()]
+      .filter((engine) => engine.installationStatus === "installed" && engine.enabled && engine.health === "healthy"
+        && engine.capabilities.some((capability) => capability.operation !== "account"))
+      .map((engine) => engine.engineId).sort();
+    if (!allowedEngineIds.length) {
+      throw new ApiError("RESEARCH_ENGINES_UNAVAILABLE", "No eligible Research engines.", 409);
     }
     const timestamp = now();
     const researchId = `research_mock_${String(++this.researchSequence).padStart(4, "0")}`;
@@ -591,6 +604,9 @@ export class MockTaskApiClient implements TaskApiClient {
 
   async resumeResearch(id: string): Promise<Research> {
     const research = this.requireResearch(id);
+    if (research.allowedEngineIds === null) {
+      throw new ApiError("RESEARCH_ENGINE_SNAPSHOT_MISSING", "Historical engine snapshot is unavailable.", 409);
+    }
     if (!research.resumable || !["paused", "partial"].includes(research.state)) {
       throw new ApiError("RESEARCH_INVALID_STATE", "Research cannot be resumed.", 409);
     }

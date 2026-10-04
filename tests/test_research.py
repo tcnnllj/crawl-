@@ -1,17 +1,25 @@
 import asyncio
+import json
 import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.api import create_app
 from backend.credential_store import FakeCredentialStore
+from backend.engine import (
+    EngineCapability, EngineCatalogEntry, EngineHealth, EngineOutcome, EngineRegistry,
+    InstallationStatus,
+)
 from backend.model_adapter import ModelProvider, ModelResponse
 from backend.research import (
+    ResearchError,
     ResearchBudget,
     ResearchBudgetExceeded,
     ResearchPhase,
@@ -20,6 +28,7 @@ from backend.research import (
     default_budget,
 )
 from backend.contract import CrawlerRequest
+from backend.runtime import ProcessResult
 from backend.task_repository import SQLiteTaskRepository
 from backend.task_service import TaskService
 from backend.tool_registry import ToolCall, ToolRegistry
@@ -421,3 +430,312 @@ def test_server_context_owns_tasks_and_cannot_cancel_another_research(tmp_path):
         assert repository.get(child.id).status.value == "cancelled"
 
     asyncio.run(scenario())
+
+
+# Failure modes were recorded in the N08 remediation backend-failure-modes.md
+# before these API E2E regressions and before any production remediation edits.
+class ResearchEngineFixture:
+    """External-engine fixture; all Research/Task/Registry/SQLite code stays real."""
+
+    adapter_version = "fixture"
+    engine_version = "fixture-v1"
+
+    def __init__(self, engine_id, *, health=EngineHealth.HEALTHY, operation="search"):
+        self.engine_id = engine_id
+        self.health = health
+        self.operation = operation
+        self.started = []
+        self.catalog = EngineCatalogEntry(
+            engine_id, engine_id, "Synthetic E2E engine", "fixture://research",
+            installation_type="external",
+        )
+
+    def supports(self, platform, operation):
+        return platform == "xhs" and operation == self.operation
+
+    def health_check(self):
+        return self.health
+
+    async def start(self, config, log_sink=None, *, output_directory=None):
+        self.started.append(config.input)
+        return SimpleNamespace(id=f"fixture_{uuid4().hex}", pid=12345)
+
+    async def wait(self, run_id):
+        await asyncio.sleep(0.01)
+        now = datetime.now(timezone.utc)
+        return ProcessResult(12345, 0, now, now, 0.01, False, False)
+
+    async def stop(self, run_id):
+        now = datetime.now(timezone.utc)
+        return ProcessResult(12345, -15, now, now, 0.01, True, False)
+
+    def map_outcome(self, run_id, config, parser, result):
+        return EngineOutcome()
+
+
+def engine_research_setup(tmp_path, factory, store=None):
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    registry = EngineRegistry([
+        ResearchEngineFixture("engine-a"), ResearchEngineFixture("engine-z"),
+        ResearchEngineFixture("engine-unhealthy", health=EngineHealth.UNHEALTHY),
+        ResearchEngineFixture("engine-account-only", operation="account"),
+    ], state_path=repository.path)
+    registry.register_catalog(
+        EngineCatalogEntry("engine-not-installed", "Not installed", "Fixture", "fixture://catalog"),
+        [EngineCapability("xhs", "search")], enabled=True,
+    )
+    # Seed once; restarting reloads the persisted state, including later enables.
+    with sqlite3.connect(repository.path) as connection:
+        if connection.execute("SELECT COUNT(*) FROM research_runs").fetchone()[0] == 0:
+            registry.set_enabled("engine-a", False)
+    service = TaskService(
+        repository, registry.adapter("engine-z"), tmp_path / "data", registry=registry,
+    )
+    client = TestClient(create_app(
+        service, TOKEN, credential_store=store or FakeCredentialStore(),
+        model_adapter_factory=factory,
+    ))
+    return client, repository, registry
+
+
+def collection_call(call_id, keywords):
+    return ToolCall(
+        id=call_id, name="platform_search", arguments={"platform": "xhs", "keywords": keywords},
+    )
+
+
+@pytest.mark.parametrize("allowed,code", [
+    ([], "RESEARCH_ALLOWED_ENGINES_EMPTY"),
+    (["engine-does-not-exist"], "RESEARCH_ENGINE_UNKNOWN"),
+    ([""], "RESEARCH_ENGINE_UNKNOWN"),
+    (["https://untrusted.example/engine"], "RESEARCH_ENGINE_UNKNOWN"),
+])
+def test_research_engine_rejections_have_no_effect_and_do_not_replay_default(tmp_path, allowed, code):
+    factory = SequenceFactory([response("accepted")])
+    client, repository, _registry = engine_research_setup(tmp_path, factory)
+    payload = {"question": "Compare collection context.", "idempotencyKey": "rejected-then-default"}
+    with client:
+        profile(client)
+        assert client.post("/api/research", json={**payload, "allowedEngineIds": allowed}).status_code == 401
+        rejected = client.post("/api/research", headers=AUTH, json={
+            **payload, "allowedEngineIds": allowed,
+        })
+        expected_message = (
+            "Allowed engine selection cannot be empty." if code == "RESEARCH_ALLOWED_ENGINES_EMPTY"
+            else "Selected engine is not in the trusted registry."
+        )
+        assert (rejected.status_code, rejected.json()) == (400, {"error": {
+            "code": code, "message": expected_message,
+        }})
+        research = client.app.state.research_service
+        assert research.repository.count() == 0
+        assert repository.list_all() == []
+        assert factory.requests == []
+        assert research._scheduled == set()
+        with pytest.raises(ResearchError) as direct_error:
+            research.create("Direct caller.", "standard", "0" * 32, "direct-rejection", allowed)
+        assert direct_error.value.code == code
+        assert research.repository.count() == 0
+        created = client.post("/api/research", headers=AUTH, json=payload)
+        assert created.status_code == 202
+        research_id = created.json()["researchId"]
+        finished = wait_for(client, research_id, "completed")
+        assert finished["allowedEngineIds"] == ["engine-z"]
+        usage = finished["usage"]
+        rejected_replay = client.post("/api/research", headers=AUTH, json={
+            **payload, "allowedEngineIds": allowed,
+        })
+        assert rejected_replay.status_code == 400
+        assert rejected_replay.json()["error"]["code"] == code
+        assert research.repository.count() == 1
+        assert repository.list_all() == []
+        assert research.get(research_id).usage.model_dump(by_alias=True) == usage
+        assert len(factory.requests) == 1
+
+
+def test_research_default_engines_freeze_through_restart_resume_and_idempotency(tmp_path):
+    factory = SequenceFactory(
+        [response(calls=[collection_call("before", "before enable")]), response("partial", finish_reason="length")],
+        [response(calls=[collection_call("replay", "before enable"), collection_call("after", "after enable")]), response("finished")],
+    )
+    store = FakeCredentialStore()
+    client, repository, registry = engine_research_setup(tmp_path, factory, store)
+    payload = {"question": "Compare two collection phases.", "idempotencyKey": "frozen-default"}
+    with client:
+        profile(client)
+        created = client.post("/api/research", headers=AUTH, json=payload)
+        assert created.status_code == 202
+        research_id = created.json()["researchId"]
+        partial = wait_for(client, research_id, "partial")
+        assert partial["allowedEngineIds"] == ["engine-z"]
+        first_task = repository.list_by_research_id(research_id)[0]
+        old_provenance = (first_task.id, first_task.engine_id, first_task.engine_version, first_task.operation_fingerprint)
+        assert first_task.engine_id == "engine-z"
+        original = client.app.state.research_service.get(research_id)
+        registry.set_enabled("engine-a", True)
+    restarted, reopened, current_registry = engine_research_setup(tmp_path, factory, store)
+    with restarted:
+        assert current_registry.get("engine-a").enabled is True
+        persisted = restarted.get(f"/api/research/{research_id}", headers=AUTH).json()
+        assert persisted["allowedEngineIds"] == ["engine-z"]
+        assert persisted["usage"] == partial["usage"]
+        # Replay must not resolve a new default, even when none is currently eligible.
+        current_registry.set_enabled("engine-z", False)
+        current_registry.set_enabled("engine-a", False)
+        replay = restarted.post("/api/research", headers=AUTH, json=payload)
+        assert replay.status_code == 202
+        assert replay.json()["researchId"] == research_id
+        current_registry.set_enabled("engine-z", True)
+        current_registry.set_enabled("engine-a", True)
+        assert restarted.post(f"/api/research/{research_id}/resume", headers=AUTH).status_code == 200
+        completed = wait_for(restarted, research_id, "completed")
+        tasks = reopened.list_by_research_id(research_id)
+        assert len(tasks) == 2
+        assert {task.engine_id for task in tasks} == {"engine-z"}
+        old_task = reopened.get(first_task.id)
+        assert (old_task.id, old_task.engine_id, old_task.engine_version, old_task.operation_fingerprint) == old_provenance
+        assert completed["allowedEngineIds"] == ["engine-z"]
+        assert len(completed["attempts"]) == 2
+        assert completed["usage"] == {"modelCalls": 4, "toolCalls": 3, "collectionTasks": 2}
+        resumed_run = restarted.app.state.research_service.get(research_id)
+        assert resumed_run.budget == original.budget
+        assert resumed_run.deadline_at == original.deadline_at
+        # Safe repeatable proof: no questions, tool arguments, model output or credentials.
+        artifact = {
+            "researchId": research_id, "allowedEngineIds": completed["allowedEngineIds"],
+            "state": completed["state"], "usage": completed["usage"], "budget": completed["budget"],
+            "attemptCount": len(completed["attempts"]),
+            "tasks": [{"taskId": task.id, "engineId": task.engine_id, "engineVersion": task.engine_version} for task in tasks],
+            "idempotentResearchId": replay.json()["researchId"],
+        }
+        serialized = json.dumps(artifact, indent=2)
+        assert SECRET not in serialized and TOKEN not in serialized
+        (tmp_path / "n08-api-artifact.json").write_text(serialized, encoding="utf-8")
+
+
+def test_research_explicit_engine_sets_preserve_trusted_unavailable_ids_and_canonical_replay(tmp_path):
+    client, _repository, registry = engine_research_setup(tmp_path, SequenceFactory([response("finished")]))
+    with client:
+        profile(client)
+        payload = {
+            "question": "Use exactly the chosen trusted set.", "idempotencyKey": "explicit-ids",
+            "allowedEngineIds": ["engine-z", "engine-a", "engine-not-installed", "engine-z"],
+        }
+        created = client.post("/api/research", headers=AUTH, json=payload)
+        assert created.status_code == 202
+        research_id = created.json()["researchId"]
+        detail = wait_for(client, research_id, "completed")
+        assert detail["allowedEngineIds"] == ["engine-a", "engine-not-installed", "engine-z"]
+        assert registry.get("engine-a").enabled is False
+        assert registry.get("engine-not-installed").installation_status is InstallationStatus.NOT_INSTALLED
+        reordered = client.post("/api/research", headers=AUTH, json={
+            **payload, "allowedEngineIds": ["engine-not-installed", "engine-a", "engine-z"],
+        })
+        assert reordered.status_code == 202
+        assert reordered.json()["researchId"] == research_id
+        changed = client.post("/api/research", headers=AUTH, json={**payload, "allowedEngineIds": ["engine-z"]})
+        assert changed.status_code == 409
+        assert changed.json()["error"]["code"] == "RESEARCH_IDEMPOTENCY_CONFLICT"
+        omitted = {key: value for key, value in payload.items() if key != "allowedEngineIds"}
+        assert client.post("/api/research", headers=AUTH, json=omitted).status_code == 409
+
+
+@pytest.mark.parametrize("unavailable", ["disabled", "unhealthy", "not_installed", "unsupported"])
+def test_research_frozen_ids_still_require_current_eligibility_and_never_fallback(tmp_path, unavailable):
+    factory = SequenceFactory(
+        [response("partial", finish_reason="length")],
+        [response(calls=[collection_call("blocked", "new operation")]), response("finished")],
+    )
+    client, repository, registry = engine_research_setup(tmp_path, factory)
+    with client:
+        profile(client)
+        created = client.post("/api/research", headers=AUTH, json={
+            "question": "Keep the creation engine boundary.", "idempotencyKey": "eligibility",
+        })
+        research_id = created.json()["researchId"]
+        assert wait_for(client, research_id, "partial")["allowedEngineIds"] == ["engine-z"]
+        registry.set_enabled("engine-a", True)
+        if unavailable == "disabled":
+            registry.set_enabled("engine-z", False)
+        elif unavailable == "unhealthy":
+            registry.set_health("engine-z", EngineHealth.UNHEALTHY)
+        elif unavailable == "not_installed":
+            registry.set_installation("engine-z", InstallationStatus.NOT_INSTALLED)
+        else:
+            registry.get("engine-z").capabilities = ()
+        assert client.post(f"/api/research/{research_id}/resume", headers=AUTH).status_code == 200
+        detail = wait_for(client, research_id, "completed")
+        assert detail["allowedEngineIds"] == ["engine-z"]
+        assert repository.list_by_research_id(research_id) == []
+        assert registry.adapter("engine-a").started == []
+        assert registry.adapter("engine-z").started == []
+        tool_results = [message.tool_result for request in factory.requests for message in request.messages if message.role == "tool"]
+        assert any(result is not None and result.success is False for result in tool_results)
+
+
+def test_research_missing_default_rejects_without_occupying_idempotency_key(tmp_path):
+    factory = SequenceFactory([response("finished")])
+    client, _repository, registry = engine_research_setup(tmp_path, factory)
+    with client:
+        profile(client)
+        registry.set_health("engine-z", EngineHealth.UNHEALTHY)
+        payload = {"question": "Require an eligible default.", "idempotencyKey": "no-default"}
+        rejected = client.post("/api/research", headers=AUTH, json=payload)
+        assert rejected.status_code == 409
+        assert rejected.json()["error"]["code"] == "RESEARCH_ENGINES_UNAVAILABLE"
+        assert client.app.state.research_service.repository.count() == 0
+        assert factory.requests == []
+        registry.set_health("engine-z", EngineHealth.HEALTHY)
+        created = client.post("/api/research", headers=AUTH, json=payload)
+        assert created.status_code == 202
+        detail = wait_for(client, created.json()["researchId"], "completed")
+        assert detail["allowedEngineIds"] == ["engine-z"]
+
+
+def test_research_legacy_null_history_replays_without_fabrication_but_resume_fails_closed(tmp_path):
+    factory = SequenceFactory()
+    store = FakeCredentialStore()
+    client, repository, _registry = engine_research_setup(tmp_path, factory, store)
+    payload = {"question": "Legacy history.", "idempotencyKey": "legacy-null"}
+    with client:
+        model_id = profile(client)
+        runs = client.app.state.research_service.repository
+        legacy, _ = runs.create_or_get(payload["question"], "standard", model_id, payload["idempotencyKey"])
+        runs.save(legacy.model_copy(update={"state": ResearchState.PARTIAL, "resumable": True}))
+    restarted, _reopened, registry = engine_research_setup(tmp_path, factory, store)
+    with restarted:
+        registry.set_enabled("engine-a", True)
+        replay = restarted.post("/api/research", headers=AUTH, json=payload)
+        assert replay.status_code == 202
+        assert replay.json()["researchId"] == legacy.id
+        historical = restarted.get(f"/api/research/{legacy.id}", headers=AUTH).json()
+        assert historical["allowedEngineIds"] is None
+        assert historical["resumable"] is False
+        resumed = restarted.post(f"/api/research/{legacy.id}/resume", headers=AUTH)
+        assert resumed.status_code == 409
+        assert resumed.json()["error"]["code"] == "RESEARCH_ENGINE_SNAPSHOT_MISSING"
+        assert runs.get(legacy.id).allowed_engine_ids is None
+        assert runs.get(legacy.id).usage == legacy.usage
+        assert runs.list_attempts(legacy.id) == []
+        assert repository.list_all() == []
+        assert factory.requests == []
+
+
+def test_research_queued_legacy_null_cannot_create_new_collection(tmp_path):
+    factory = SequenceFactory([
+        response(calls=[collection_call("legacy-new", "new legacy operation")]), response("finished"),
+    ])
+    store = FakeCredentialStore()
+    client, repository, _registry = engine_research_setup(tmp_path, factory, store)
+    with client:
+        model_id = profile(client)
+    runs = SQLiteResearchRepository(repository.path)
+    legacy, _ = runs.create_or_get("Legacy queued.", "standard", model_id, "queued-legacy")
+    restarted, _repository, _registry = engine_research_setup(tmp_path, factory, store)
+    with restarted:
+        detail = wait_for(restarted, legacy.id, "completed")
+        assert detail["allowedEngineIds"] is None
+        assert detail["taskSummary"]["tasksCreated"] == 0
+        assert repository.list_all() == []
+        tool_results = [message.tool_result for request in factory.requests for message in request.messages if message.role == "tool"]
+        assert any(result is not None and result.success is False for result in tool_results)

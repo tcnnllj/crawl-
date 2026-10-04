@@ -98,15 +98,43 @@ The Model Adapter applies bounded request/response handling beneath these routes
 
 ## Persistent Research API (N05 local acceptance passed)
 
-All Research routes use the normal local Bearer token. `POST /api/research` accepts only `question` (1–10,000 characters), `depth` (`standard` or `deep`), optional `connectionId`, and an explicit `idempotencyKey` (1–200 characters). It persists the Research before putting it on the background queue and returns HTTP `202` immediately with `researchId`, `state`, and `createdAt`; it never waits for model execution, collection, or reporting. The idempotency key is paired with the canonical request: the same key and request return the same Research, while the same key with a different request returns `RESEARCH_IDEMPOTENCY_CONFLICT`.
+All Research routes use the normal local Bearer token. `POST /api/research` accepts only `question` (1–10,000 characters), `depth` (`standard` or `deep`), optional `connectionId`, optional `allowedEngineIds`, and an explicit `idempotencyKey` (1–200 characters). It persists the Research before putting it on the background queue and returns HTTP `202` immediately with `researchId`, `state`, and `createdAt`; it never waits for model execution, collection, or reporting. The idempotency key is paired with the canonical request: the same key and request return the same Research, while the same key with a different request returns `RESEARCH_IDEMPOTENCY_CONFLICT`.
 
 `GET /api/research` is newest-first discovery with bounded `limit` (default 20, maximum 100) and `offset`; it returns `items`, `limit`, `offset`, and `total`. `GET /api/research/{id}` returns a safe projection: question, depth, distinct state/phase, timestamps, fixed budget and usage, owned-task IDs/status summary, current attempt, resumable/cancellable flags, stop reason/safe error code, safe final or partial text when available, and resolved non-secret route metadata. It also exposes persisted attempt summaries (ordinal, safe checkpoint/usage/completion fields, route metadata and unknown-outcome marker), never credentials, raw tool arguments, raw provider errors, internal prompts, hidden reasoning, or transcripts.
 
-`standard` and `deep` select server-owned bounded totals for model calls, tool calls, collection tasks and deadline. The budget is persisted; usage is reserved at the authoritative boundary, and a resume consumes only the remaining budget and original deadline. A limit produces `partial` / `budget_reached`, preserving completed work rather than claiming completion. N05 does not expose model temperatures, token limits, provider timeouts, engine selection, or future source configuration as Research inputs.
+`standard` and `deep` select server-owned bounded totals for model calls, tool calls, collection tasks and deadline. The budget is persisted; usage is reserved at the authoritative boundary, and a resume consumes only the remaining budget and original deadline. A limit produces `partial` / `budget_reached`, preserving completed work rather than claiming completion. Research does not expose model temperatures, token limits, provider timeouts or future source configuration. N06 added optional engine selection; N08 remediation freezes that allowed set at creation as described below.
 
 `POST /api/research/{id}/cancel` moves only that Research toward cancellation, cancels its active Agent work, and asks TaskService to stop its owned nonterminal tasks. Completed data and unrelated/manual/other-Research tasks remain untouched. `POST /api/research/{id}/resume` is explicit and valid only for resumable paused/partial Research; it creates a new attempt from persisted checkpoints. Startup reconciliation marks interrupted in-flight attempts as unknown outcome and pauses the Research instead of blind replay. Semantic collection fingerprints are calculated server-side before TaskService defaults; a replay returns the existing same-Research task rather than creating a duplicate. A model ToolCall cannot submit or alter `researchId`.
 
-Research executes through a background worker and the same Agent gate used by the compatibility route. `GET /api/health` exposes `researchWorkerHealth`; repository/worker failure becomes visible degraded state and causes new submissions to return `RESEARCH_WORKER_DEGRADED`, rather than silently stranding queued Research. N06 adds optional `allowedEngineIds` to Research creation; an attempt and each created task freeze the selected engine ID/version. The existing Desktop client has the Research contract, but N06 does not migrate the current UI to a Research screen; R09/R14 therefore remain open.
+Research executes through a background worker and the same Agent gate used by the compatibility route. `GET /api/health` exposes `researchWorkerHealth`; repository/worker failure becomes visible degraded state and causes new submissions to return `RESEARCH_WORKER_DEGRADED`, rather than silently stranding queued Research. N06 adds optional `allowedEngineIds` to Research creation; an attempt and each created task freeze the selected engine ID/version. N08 remediation adds a minimal persistent Research create/detail section to the existing AI Workspace; the compatibility Agent and manual task flow remain. R09/R14 stay open for the full N16 migration.
+
+### Allowed-engine contract (N08 remediation)
+
+New omitted (or explicit null, retained for compatibility) `allowedEngineIds`
+resolves eligible registered IDs at creation and persists the actual sorted
+IDs. The server uses the existing Selector to check installation, enabled,
+health and non-account collection capability; no eligible default returns
+`RESEARCH_ENGINES_UNAVAILABLE` (409). Explicit non-empty trusted IDs are
+normalized and persisted as selected, even if unavailable now; execution
+applies current Selector eligibility within that frozen set. There is no
+fallback outside it. Explicit `[]` returns `RESEARCH_ALLOWED_ENGINES_EMPTY`
+(400), and any unknown ID returns `RESEARCH_ENGINE_UNKNOWN` (400), before
+idempotency replay, persistence, queueing or model/task budget use.
+
+The idempotency fingerprint describes the original request, not the resolved
+snapshot. A same-key omitted replay returns the original Research after
+registry changes, including when no default is currently eligible. Restart
+and explicit resume preserve the saved set, total budget/deadline and old
+task provenance. Detail exposes the saved set independently of Settings.
+
+Historical null rows stay null: scope is unknown, not a frozen default.
+Their detail is `resumable=false`; resume and new collection fail with
+`RESEARCH_ENGINE_SNAPSHOT_MISSING` (409). Already confirmed owned operation
+replay can return its original task. No new historical snapshot is invented.
+All four new codes map to fixed safe messages, never raw provider/error text.
+
+N08_IMPLEMENTATION=REMEDIATED; N08_REVIEW=PENDING_REVIEW; V2_6_PASS=NO.
+See [remediation proof](N08_REMEDIATION.md); independent acceptance is pending.
 
 ## Engine API (N07)
 
