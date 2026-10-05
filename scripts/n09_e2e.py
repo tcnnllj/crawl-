@@ -7,6 +7,12 @@ synthetic local task and result records. No real platform, provider, engine
 or installed-app claim. The artifact schema carries provenance fields from
 the start (R-N08-10 lesson); that debt itself remains OPEN for the N08
 artifact schema, which this script does not modify.
+
+Remediation scope: every R04 failure mode (replacement / reorder / truncate
+/ missing file / append) checks the full chain - current integrity, snapshot
+content, Result projection content and dataset status - plus a persisted-
+output secret scan (SQLite bytes and the artifact itself must never contain
+the sentinel secrets).
 """
 from __future__ import annotations
 
@@ -31,6 +37,8 @@ from backend.result_service import ResultService
 from backend.task import CrawlerTask, TaskStatus, utc_now
 from backend.task_repository import SQLiteTaskRepository
 
+SENTINELS = ("SECRET_API_KEY_123", "SECRET_ACCESS_TOKEN_456", "SECRET_SIG_789")
+
 
 def make_task(repository, tmp_path, task_id, platform="xhs", engine_id=None, engine_version=None):
     now = utc_now()
@@ -50,6 +58,24 @@ def record(value):
     return {"note_id": value, "title": f"Title {value}", "desc": f"Body {value}"}
 
 
+def sentinel_record():
+    return {
+        "note_id": "sentinel",
+        "title": "Sentinel record",
+        "desc": "safe body",
+        "modelApiKey": SENTINELS[0],
+        "auth": SENTINELS[1],
+        "sig": SENTINELS[2],
+        "X-API-Key": SENTINELS[0],
+        "headers_text": f"Authorization: Bearer {SENTINELS[1]}",
+        "note_url": (
+            f"https://example.test/note?auth={SENTINELS[1]}&sig={SENTINELS[2]}"
+            f"#access_token={SENTINELS[1]}"
+        ),
+        "nested": {"deep": [{"refresh_token": SENTINELS[1]}]},
+    }
+
+
 def capture(service, task, records, path):
     service.begin_capture(task)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,6 +89,10 @@ def git_info():
             ["git", *arguments], cwd=REPOSITORY, capture_output=True, text=True
         ).stdout.strip()
     return run("rev-parse", "HEAD"), run("branch", "--show-current")
+
+
+def scan_text(text: str) -> list[str]:
+    return [sentinel for sentinel in SENTINELS if sentinel in text]
 
 
 def main():
@@ -129,14 +159,21 @@ def main():
             check("append_keeps_old_range_verified", total == 2 and all(
                 item.evidence.integrity_status == EvidenceIntegrityStatus.VERIFIED.value for item in page
             ) and len(evidence_repository.list_for_dataset(task_a.id, "contents")) == 2)
+            check("append_projection_is_snapshot_content", (
+                [item.normalized["content"] for item in page] == ["Body A", "Body B"]
+            ))
 
-            # replace + reorder -> changed, snapshot still original
+            # replace + reorder -> changed, projection still the original snapshots
             path_a.write_text("".join(json.dumps(record(v)) + "\n" for v in ("B", "C", "A", "D")), encoding="utf-8")
             page, total = service.get_records(task_a.id, result_a.files[0].id)
             check("mutation_flags_affected_records", (
                 total == 2
                 and page[0].evidence.integrity_status == EvidenceIntegrityStatus.CHANGED.value
                 and page[1].evidence.integrity_status == EvidenceIntegrityStatus.CHANGED.value
+            ))
+            check("mutation_projection_still_snapshot_content", (
+                [item.normalized["content"] for item in page] == ["Body A", "Body B"]
+                and [item.raw.get("note_id") for item in page] == ["A", "B"]
             ))
             stored_a = {row.evidence_version_id: row for row in evidence_repository.list_for_dataset(task_a.id, "contents")}
             check("snapshots_survive_source_mutation", all(
@@ -161,8 +198,12 @@ def main():
             check("task_b_evidence_verified", all(
                 item.evidence.integrity_status == EvidenceIntegrityStatus.VERIFIED.value for item in page_b
             ))
+            task_a_verifications = evidence_repository.verifications_for_dataset(task_a.id, "contents")
             check("task_isolation_does_not_touch_task_a", all(
-                row.integrity_status == EvidenceIntegrityStatus.CHANGED.value
+                verification.integrity_status == EvidenceIntegrityStatus.CHANGED.value
+                for verification in task_a_verifications.values()
+            ) and all(
+                row.integrity_status == EvidenceIntegrityStatus.VERIFIED.value  # capture-time fact
                 for row in evidence_repository.list_for_dataset(task_a.id, "contents")
             ))
 
@@ -181,6 +222,64 @@ def main():
                 row_c.evidence_version_id != row_d.evidence_version_id
                 and row_c.engine_id == "engine-c" and row_d.engine_id == "engine-d"
             ))
+
+            # duplicate platform IDs: unique deterministic identities
+            task_dup = make_task(repository, root, "task-n09-dup")
+            path_dup = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-05.jsonl"
+            dup_records = [record(str(index)) for index in range(11)]
+            dup_records[3] = {"note_id": "dup", "title": "Dup one", "desc": "first dup"}
+            dup_records[10] = {"note_id": "dup", "title": "Dup two", "desc": "second dup"}
+            capture(service, task_dup, dup_records, path_dup)
+            dup_rows = evidence_repository.list_for_dataset(task_dup.id, "contents")
+            check("duplicate_identities_unique_and_ordinal_stable", (
+                dup_rows[3].logical_identity == "xhs:contents:dup"
+                and dup_rows[10].logical_identity == "xhs:contents:dup~dup:10"
+                and len({row.logical_identity for row in dup_rows}) == 11
+            ))
+
+            # truncate -> removed records stay snapshot-readable with missing
+            task_e = make_task(repository, root, "task-n09-truncate")
+            path_e = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-06.jsonl"
+            result_e = capture(service, task_e, [record("A"), record("B"), record("C")], path_e)
+            path_e.write_text(json.dumps(record("A")) + "\n", encoding="utf-8")
+            page_e, total_e = service.get_records(task_e.id, result_e.files[0].id)
+            check("truncate_projection_keeps_all_snapshots", (
+                total_e == 3
+                and [item.normalized["content"] for item in page_e] == ["Body A", "Body B", "Body C"]
+            ))
+            check("truncate_flags_removed_records_missing", (
+                [item.evidence.integrity_status for item in page_e]
+                == [EvidenceIntegrityStatus.VERIFIED.value,
+                    EvidenceIntegrityStatus.MISSING.value,
+                    EvidenceIntegrityStatus.MISSING.value]
+            ))
+            check("truncate_dataset_aggregate_missing", (
+                evidence_repository.dataset_status(task_e.id, "contents")[0]
+                == EvidenceIntegrityStatus.MISSING.value
+            ))
+
+            # missing file -> all captured evidence snapshot-readable, missing
+            task_f = make_task(repository, root, "task-n09-missing")
+            path_f = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-07.jsonl"
+            result_f = capture(service, task_f, [record("A"), record("B")], path_f)
+            path_f.unlink()
+            page_f, total_f = service.get_records(task_f.id, result_f.files[0].id)
+            check("missing_file_projection_is_snapshots", (
+                total_f == 2
+                and [item.normalized["content"] for item in page_f] == ["Body A", "Body B"]
+                and all(item.evidence.integrity_status == EvidenceIntegrityStatus.MISSING.value
+                        for item in page_f)
+            ))
+            check("missing_file_result_status_is_missing", (
+                service.get_task_result(task_f.id).status.value == "missing"
+            ))
+
+            # sentinel secrets must never reach any persisted evidence output
+            task_g = make_task(repository, root, "task-n09-sentinels")
+            path_g = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-08.jsonl"
+            capture(service, task_g, [sentinel_record()], path_g)
+            database_bytes = repository.path.read_bytes().decode("utf-8", errors="replace")
+            check("sentinel_scan_sqlite_bytes_zero_hits", scan_text(database_bytes) == [])
 
             # legacy dataset (pre-N09): unverifiable, never verified
             legacy_repo = SQLiteTaskRepository(root / "legacy.db")
@@ -219,17 +318,23 @@ def main():
             check("restart_reads_reports_changed_honestly", all(
                 item.evidence.integrity_status == EvidenceIntegrityStatus.CHANGED.value for item in page_r
             ))
-            check("schema_version_is_current", restarted_repository.SCHEMA_VERSION == 11)
+            check("schema_version_is_current", restarted_repository.SCHEMA_VERSION == 12)
 
             evidence["automatedPass"] = True
         temporary_removed = True
     except Exception as exc:
+        import traceback
         evidence["automatedPass"] = False
         evidence["errorCode"] = "N09_PROOF_FAILED"
         evidence["failureType"] = type(exc).__name__
+        evidence["failureTraceback"] = traceback.format_exc()
     finally:
         evidence["finishedAt"] = datetime.now(timezone.utc).isoformat()
         evidence["cleanup"] = {"temporaryDatabaseRemoved": bool(temporary_removed)}
+        # The artifact itself must never contain the sentinel secrets either.
+        evidence["sentinelScan"] = {
+            "artifactBytesHits": len(scan_text(json.dumps(evidence, ensure_ascii=False))),
+        }
         raw = json.dumps(evidence, ensure_ascii=False, indent=2)
         (artifact_root / "artifact.json").write_text(raw, encoding="utf-8")
         print(json.dumps({"artifact": str(artifact_root / "artifact.json"), "automatedPass": evidence["automatedPass"]}))

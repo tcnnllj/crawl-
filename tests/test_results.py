@@ -303,6 +303,11 @@ def test_export_rejects_configured_data_root_reparse(tmp_path, link_at_root):
 
 def test_export_revalidates_directory_immediately_before_write(tmp_path, monkeypatch):
     service, repository, engine_root = make_result_service(tmp_path)
+    # Legacy dataset (no evidence rows): export iterates the source through
+    # _task_records, which is the boundary this test revalidates.  The
+    # Evidence-backed export path has its own snapshot-content regression
+    # tests in tests/test_evidence.py / tests/test_evidence_remediation.py.
+    service.evidence_repository = None
     task = make_task(repository, tmp_path)
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-14.jsonl"
     service.begin_capture(task)

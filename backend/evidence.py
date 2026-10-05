@@ -5,15 +5,19 @@ sits between the Result Center and Analysis/Report.  The Result Center keeps
 its ownership/discovery/preview/export role; Evidence adds:
 
 - stable logical identity (platform + dataset type + platform record ID, or a
-  dedicated internal namespace when the platform ID is missing),
+  dedicated internal namespace when the platform ID is missing; duplicates of
+  a platform ID inside one capture get deterministic absolute-ordinal
+  suffixes so every identity is unique),
 - immutable EvidenceVersion snapshots with provenance and content fingerprint,
+- a separate mutable EvidenceVerification state per version (current source
+  observation), so a captured version row is never UPDATEd after insert,
 - source-integrity states that distinguish verified / changed / missing /
   unverifiable / parse_error / legacy_unverifiable,
 - normalized time, metrics and relations with raw values preserved.
 
-Snapshots are bounded and sanitized here; only ResultService /
-EvidenceRepository perform capture - no AI/model path ever receives a
-filesystem, SQLite or evidence-file capability.
+Snapshots are bounded (UTF-8 bytes, live budget consumption) and sanitized
+here; only ResultService / EvidenceRepository perform capture - no AI/model
+path ever receives a filesystem, SQLite or evidence-file capability.
 """
 from __future__ import annotations
 
@@ -25,19 +29,40 @@ from enum import Enum
 from hashlib import sha256
 from typing import Any
 
-from .contract import redact_text, redact_url, sanitize_recursive
+from .contract import (
+    BoundedSanitize,
+    SanitizeBounds,
+    redact_text,
+    redact_url,
+    sanitize_recursive,
+    sanitize_recursive_bounded,
+)
 
 SCHEMA_VERSION = 1
 
-# A record whose canonical sanitized serialization exceeds this bound cannot
-# be fingerprinted or snapshotted; it is captured as unverifiable instead of
-# risking unbounded memory or unbounded database rows.
+# All public limits are UTF-8 byte limits, never character counts: a record
+# of 9000 emoji is 36 KiB on disk and must be treated as oversized even
+# though it is only 9000 characters.  Budgets are consumed live during the
+# bounded walk (see sanitize_recursive_bounded), never after a full
+# serialization.
 MAX_EVIDENCE_RECORD_BYTES = 32 * 1024
-MAX_EVIDENCE_SNAPSHOT_CHARS = 16_000
-MAX_EVIDENCE_CONTENT_CHARS = 8_000
-MAX_EVIDENCE_TITLE_CHARS = 1_000
-MAX_EVIDENCE_AUTHOR_CHARS = 500
-MAX_EVIDENCE_PLATFORM_RECORD_ID_CHARS = 256
+MAX_EVIDENCE_SNAPSHOT_BYTES = 16 * 1024
+MAX_EVIDENCE_CONTENT_BYTES = 8 * 1024
+MAX_EVIDENCE_TITLE_BYTES = 1 * 1024
+MAX_EVIDENCE_AUTHOR_BYTES = 512
+MAX_EVIDENCE_PLATFORM_RECORD_ID_BYTES = 256
+MAX_EVIDENCE_URL_BYTES = 2 * 1024
+MAX_EVIDENCE_METRIC_RAW_BYTES = 256
+MAX_EVIDENCE_RELATION_ID_BYTES = 256
+
+EVIDENCE_SANITIZE_BOUNDS = SanitizeBounds(
+    max_depth=16,
+    max_nodes=4096,
+    max_list_items=1024,
+    max_dict_items=512,
+    max_string_bytes=MAX_EVIDENCE_RECORD_BYTES,
+    max_total_bytes=MAX_EVIDENCE_RECORD_BYTES,
+)
 
 _METRIC_FIELDS = ("likes", "comments", "collects", "shares")
 _CREATOR_ID_KEYS = ("user_id", "author_id", "creator_id", "userid", "authorId", "creatorId")
@@ -113,8 +138,34 @@ class EvidenceReference:
 
 
 @dataclass(frozen=True)
+class EvidenceVerification:
+    """Mutable per-version observation of the CURRENT source.
+
+    Kept deliberately separate from EvidenceVersion: a captured version is an
+    immutable historical fact (snapshot, hash, capture provenance), while a
+    verification is the product's latest observation about the source behind
+    it (verified / changed / missing / unverifiable / parse_error) and the
+    locators used for that observation.  Updating a verification must never
+    mutate any captured-version field.
+    """
+
+    evidence_version_id: str
+    integrity_status: str
+    last_verified_at: datetime
+    current_source_locator: str | None = None
+    current_dataset_locator: str | None = None
+    verification_error: str | None = None
+
+
+@dataclass(frozen=True)
 class EvidenceVersion:
-    """One immutable captured observation of one record of one task."""
+    """One immutable captured observation of one record of one task.
+
+    Every field here is a capture-time fact and is never UPDATEd after the
+    row is inserted.  `integrity_status` is the integrity AT CAPTURE
+    (verified / unverifiable); the current source observation lives in a
+    separate EvidenceVerification row and must be read from there.
+    """
 
     evidence_version_id: str
     evidence_id: str
@@ -150,6 +201,12 @@ class EvidenceVersion:
         )
 
 
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    if len(text.encode("utf-8")) <= max_bytes:
+        return text
+    return text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
+
+
 def clean_record_id(value: Any) -> str | None:
     """Bound a platform record ID to its identity representation; None if unusable."""
     if value is None:
@@ -159,7 +216,7 @@ def clean_record_id(value: Any) -> str | None:
     text = str(value).strip()
     if not text:
         return None
-    return redact_text(text)[:MAX_EVIDENCE_PLATFORM_RECORD_ID_CHARS] or None
+    return redact_text(text)[:MAX_EVIDENCE_PLATFORM_RECORD_ID_BYTES] or None
 
 
 def logical_identity(
@@ -180,6 +237,41 @@ def logical_identity(
     return f"internal:{task_id}:{dataset_type}:{ordinal}", None
 
 
+def unique_logical_identity(
+    registry: dict[str, set[str]],
+    platform: str,
+    dataset_type: str,
+    record_id_value: Any,
+    task_id: str,
+    ordinal: int,
+) -> tuple[str, str | None]:
+    """Logical identity that is unique per capture.
+
+    The first occurrence of a platform record ID keeps the base identity
+    (``xhs:contents:dup``); later duplicates inside the same capture get the
+    deterministic absolute-ordinal suffix ``xhs:contents:dup~dup:<ordinal>``.
+    Because capture walks ordinals in ascending order, the assignment is
+    identical across pagination, restart and re-capture of the same source,
+    and every identity within a capture is guaranteed unique by the registry
+    (a crafted platform ID that happens to equal a suffixed identity is
+    disambiguated with a deterministic ``~n`` counter, which cannot occur in
+    practice because both sides are derived from the same walk).
+    """
+    base, candidate = logical_identity(platform, dataset_type, record_id_value, task_id, ordinal)
+    if candidate is None:
+        return base, None
+    identities = registry.setdefault(base, set())
+    identity = base
+    if identity in identities:
+        identity = f"{base}~dup:{ordinal}"
+        counter = 2
+        while identity in identities:
+            identity = f"{base}~dup:{ordinal}~{counter}"
+            counter += 1
+    identities.add(identity)
+    return identity, candidate
+
+
 def canonical_serialize(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
@@ -187,11 +279,13 @@ def canonical_serialize(value: Any) -> str:
 def content_fingerprint(sanitized: dict[str, Any]) -> str | None:
     """Deterministic canonical fingerprint of one sanitized raw record.
 
-    None when the record exceeds MAX_EVIDENCE_RECORD_BYTES: oversized records
-    are captured as unverifiable instead of being fingerprinted unboundedly.
+    None when the record exceeds MAX_EVIDENCE_RECORD_BYTES of UTF-8 bytes:
+    oversized records are captured as unverifiable instead of being
+    fingerprinted.  Callers must already have bounded the record (see
+    sanitize_recursive_bounded) so this serialization is bounded.
     """
     canonical = canonical_serialize(sanitized)
-    if len(canonical) > MAX_EVIDENCE_RECORD_BYTES:
+    if len(canonical.encode("utf-8")) > MAX_EVIDENCE_RECORD_BYTES:
         return None
     return sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -289,8 +383,10 @@ def metric_entries(legacy: dict[str, Any], observed_at: str) -> list[dict[str, A
     """Metric list with name/value/raw/unit/missing/observedAt semantics.
 
     A missing metric is an explicit entry with missing=True, never an implicit
-    zero.  Parsed numerics always keep the original raw value; unparseable
-    values keep the raw text and a null numeric.
+    zero.  Parsed numerics always keep the original raw value (bounded to
+    MAX_EVIDENCE_METRIC_RAW_BYTES of UTF-8); unparseable values keep the raw
+    text and a null numeric.  The numeric is parsed from the ORIGINAL raw
+    text, never from the bounded copy.
     """
     entries: list[dict[str, Any]] = []
     for name in _METRIC_FIELDS:
@@ -302,12 +398,25 @@ def metric_entries(legacy: dict[str, Any], observed_at: str) -> list[dict[str, A
             })
             continue
         value = _parse_metric_value(raw)
+        bounded_raw = (
+            _truncate_utf8(str(raw), MAX_EVIDENCE_METRIC_RAW_BYTES)
+            if not isinstance(raw, (int, float))
+            else raw
+        )
         entries.append({
-            "name": name, "value": value, "raw": raw,
+            "name": name, "value": value, "raw": bounded_raw,
             "unit": "count" if value is not None else None,
             "missing": False, "observedAt": observed_at,
         })
     return entries
+
+
+def _bounded_relation(value: Any) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, (int, float, bool)):
+        return value
+    return _truncate_utf8(str(value), MAX_EVIDENCE_RELATION_ID_BYTES) or None
 
 
 def build_evidence_snapshot(
@@ -323,32 +432,44 @@ def build_evidence_snapshot(
     operation: str | None,
     captured_at: datetime,
     content_hash: str | None,
+    identity_registry: dict[str, set[str]] | None = None,
+    raw_truncated: bool = False,
 ) -> dict[str, Any]:
-    """Product-owned bounded normalized snapshot for one captured record."""
+    """Product-owned bounded normalized snapshot for one captured record.
+
+    The caller must already have bounded `raw_sanitized` through the bounded
+    sanitizer; `raw_truncated` reports whether that walk hit a budget (such a
+    record must be captured unverifiable and its rawSanitized must not be
+    stored as if complete).  Field-level limits (content/title/author/metric
+    raw/relations/sourceUrl) are UTF-8 byte limits, and the final serialized
+    snapshot is hard-verified against MAX_EVIDENCE_SNAPSHOT_BYTES.
+    """
+    registry = identity_registry if identity_registry is not None else {}
     legacy = adapter.normalize_result(dataset_type, raw_sanitized)
-    record_identity, platform_record_id = logical_identity(
-        adapter.definition.id, dataset_type, legacy.get("id"), task_id, ordinal
+    record_identity, platform_record_id = unique_logical_identity(
+        registry, adapter.definition.id, dataset_type, legacy.get("id"), task_id, ordinal
     )
     captured_iso = captured_at.isoformat()
     time_info = parse_published_time(legacy.get("timestamp"))
     content = legacy.get("content")
     content_truncated = False
-    if isinstance(content, str) and len(content) > MAX_EVIDENCE_CONTENT_CHARS:
-        content = content[:MAX_EVIDENCE_CONTENT_CHARS]
-        content_truncated = True
+    if isinstance(content, str):
+        bounded = _truncate_utf8(content, MAX_EVIDENCE_CONTENT_BYTES)
+        content_truncated = bounded != content
+        content = bounded
     title = legacy.get("title")
     if isinstance(title, str):
-        title = title[:MAX_EVIDENCE_TITLE_CHARS]
+        title = _truncate_utf8(title, MAX_EVIDENCE_TITLE_BYTES)
     author = legacy.get("author")
     if isinstance(author, str):
-        author = author[:MAX_EVIDENCE_AUTHOR_CHARS]
+        author = _truncate_utf8(author, MAX_EVIDENCE_AUTHOR_BYTES)
     source_url = legacy.get("url")
     if not (isinstance(source_url, str) and source_url):
         source_url = _first(raw_sanitized, (
             "url", "note_url", "video_url", "aweme_url", "content_url", "comment_url",
         ))
     if isinstance(source_url, str) and source_url:
-        source_url = redact_url(source_url)
+        source_url = _truncate_utf8(redact_url(source_url), MAX_EVIDENCE_URL_BYTES) or None
     else:
         source_url = None
     snapshot: dict[str, Any] = {
@@ -374,28 +495,94 @@ def build_evidence_snapshot(
         "author": author,
         "metrics": metric_entries(legacy, captured_iso),
         "relations": {
-            "contentId": legacy.get("contentId"),
-            "parentId": legacy.get("parentId"),
-            "creatorId": _first(raw_sanitized, _CREATOR_ID_KEYS),
+            "contentId": _bounded_relation(legacy.get("contentId")),
+            "parentId": _bounded_relation(legacy.get("parentId")),
+            "creatorId": _bounded_relation(_first(raw_sanitized, _CREATOR_ID_KEYS)),
             "sourceUrl": source_url,
         },
         "contentHash": content_hash,
     }
-    body = json.dumps(
-        {**snapshot, "rawSanitized": raw_sanitized},
-        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-    )
-    if len(body) <= MAX_EVIDENCE_SNAPSHOT_CHARS:
-        snapshot["rawSanitized"] = raw_sanitized
-        snapshot["snapshotTruncated"] = False
-    else:
-        snapshot["snapshotTruncated"] = True
+    if not raw_truncated:
+        body = json.dumps(
+            {**snapshot, "rawSanitized": raw_sanitized},
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        )
+        if len(body.encode("utf-8")) <= MAX_EVIDENCE_SNAPSHOT_BYTES:
+            snapshot["rawSanitized"] = raw_sanitized
+            snapshot["snapshotTruncated"] = False
+            return snapshot
+    snapshot["snapshotTruncated"] = True
+    # Hard guarantee: even the reduced snapshot must fit the byte budget.
+    # Metrics raw values, relations and every string field above are already
+    # bounded, so the reduced form fits by construction; this assert turns a
+    # future budget regression into a loud capture failure (unverifiable)
+    # instead of an oversized persisted row.
+    core = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    if len(core.encode("utf-8")) > MAX_EVIDENCE_SNAPSHOT_BYTES:
+        raise EvidenceError("evidence snapshot exceeds the serialized byte budget")
     return snapshot
 
 
-def sanitize_record(raw: dict[str, Any]) -> dict[str, Any]:
-    """Recursive sanitizer boundary every captured record passes through."""
-    return sanitize_recursive(raw)
+def snapshot_projection(
+    adapter: Any, dataset_type: str, snapshot: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Rebuild the Result Center normalized/raw projections from a snapshot.
+
+    Historical content authority for evidence-backed records is the immutable
+    snapshot; the projection the UI/Analysis/export consume must therefore be
+    derived here, never from the current raw source.  When rawSanitized is
+    present the normalized record is rebuilt through the platform adapter so
+    the shape is byte-compatible with legacy source reads; otherwise a
+    minimal equivalent shape is derived from the bounded snapshot fields.
+    """
+    raw = snapshot.get("rawSanitized")
+    if isinstance(raw, dict):
+        normalized = adapter.normalize_result(dataset_type, raw)
+        return normalized, raw
+    relations = snapshot.get("relations") or {}
+    metrics = {}
+    for entry in snapshot.get("metrics") or []:
+        if entry.get("missing"):
+            continue
+        metrics[entry["name"]] = entry["raw"] if entry["raw"] is not None else entry["value"]
+    raw_text = snapshot.get("publishedAtRaw")
+    timestamp = raw_text if raw_text is not None else snapshot.get("publishedAt")
+    source_url = relations.get("sourceUrl")
+    legacy = {
+        "id": snapshot.get("platformRecordId"),
+        "title": snapshot.get("title"),
+        "content": snapshot.get("content"),
+        "author": snapshot.get("author"),
+        "url": source_url,
+        "publishTime": timestamp,
+        "likes": metrics.get("likes"),
+        "comments": metrics.get("comments"),
+        "collects": metrics.get("collects"),
+        "shares": metrics.get("shares"),
+    }
+    normalized = {
+        **legacy,
+        "id": legacy["id"],
+        "platform": snapshot.get("platform"),
+        "dataset": snapshot.get("datasetType"),
+        "author": legacy["author"],
+        "content": legacy["content"],
+        "timestamp": timestamp,
+        "metrics": metrics,
+        "source_url": source_url,
+        "raw_sanitized": {},
+    }
+    return normalized, {}
+
+
+def sanitize_record(raw: dict[str, Any]) -> BoundedSanitize:
+    """Bounded sanitizer boundary every captured record passes through.
+
+    Depth/node/item/byte budgets are consumed live while walking; a result
+    marked truncated must be captured unverifiable (no fingerprint) and its
+    rawSanitized must not be persisted as a complete sanitization.
+    """
+    return sanitize_recursive_bounded(raw, bounds=EVIDENCE_SANITIZE_BOUNDS)
 
 
 def _first(raw: dict[str, Any], keys: tuple[str, ...]) -> Any:

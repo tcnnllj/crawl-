@@ -9,7 +9,7 @@ WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
 BASELINE_COMMIT: see current git HEAD for the V2-R1 handoff
 V1_SNAPSHOT: f09ab42 / v1.0.0-ai7
-CURRENT_PHASE: V2-7 / N09 — implementation complete, awaiting independent review
+CURRENT_PHASE: V2-7 / N09 — first review remediation complete, awaiting independent re-review
 V2_0_PASS: YES
 V2_1_PASS: YES
 V2_5_PASS: YES
@@ -28,14 +28,14 @@ N08_REVIEW: PASS — second independent review accepted the remediation
 N08_STATUS: COMPLETE
 N08_ACCEPTED: YES
 N08_ARTIFACT_PROVENANCE_DEBT: R-N08-10 / P3 / NON-BLOCKING
-N09_IMPLEMENTATION: IMPLEMENTED_PENDING_REVIEW
-N09_REVIEW: PENDING
+N09_IMPLEMENTATION: REMEDIATED
+N09_REVIEW: PENDING_REVIEW
 V2_7_PASS: NO
-N09_STATUS: IMPLEMENTED_PENDING_INDEPENDENT_REVIEW
+N09_STATUS: REMEDIATION_COMPLETE_PENDING_INDEPENDENT_REVIEW
 R04: FIX_IMPLEMENTED_PENDING_REVIEW
 REAL_MULTI_ENGINE_PROOF: YES
 AI_7_STATUS: SOURCE_SNAPSHOT; real E2E / clean-install AI gates remain open
-NEXT_ALLOWED_WORK: N09 independent review
+NEXT_ALLOWED_WORK: N09 independent re-review
 UPSTREAM: E:\crawl\MediaCrawler-main
 ```
 
@@ -73,9 +73,19 @@ Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 
 
 首审 FAIL（2 个 P1、7 个阻断验收的 P2）后的整改已由第二次独立复审通过：R-N08-01 至 R-N08-09 全部 CLOSED，N08_REVIEW=PASS、N08_ACCEPTED=YES、V2_6_PASS=YES，Gates A–O 均 PASS。见 [N08 remediation and acceptance record](docs/N08_REMEDIATION.md)。复审确认本次整改未修改 N07 lifecycle、Selector 算法、runtime、installer、Tauri 启动或 Gate F/L harness，因此未重跑 Gate F/L。R-N08-10 保留为 P3、非阻塞 artifact provenance schema 债务；下一步可进行 N09 planning，但本次 freeze 不开始 N09。
 
-## N09 implementation（awaiting independent review）
+## N09 first-review remediation（awaiting independent re-review）
 
-N09 已实现版本化 Evidence：SQLite schema v11 增加 `evidence_versions` / `evidence_datasets`；`backend/evidence.py` 定义 EvidenceIntegrityStatus / EvidenceProvenance / EvidenceReference / EvidenceVersion、逻辑身份（platform+datasetType+platformRecordId，缺失时 `internal:<taskId>:<datasetType>:<absoluteOrdinal>`）、有界规范化 snapshot（时间 published/collected/raw/timezone/precision、指标 value/raw/unit/missing/observedAt、关系 contentId/parentId/creatorId/脱敏 sourceUrl）与 canonical SHA-256 指纹；`SQLiteEvidenceRepository` 提供幂等 capture（同指纹不新增版本、异指纹只改状态不洗白 mutation）、状态聚合与截断/缺失标记。ResultService 在 finish_capture 受信边界内 capture，preview/search/export/analysis 共用读取路径就地验证指纹并批量写回状态；Result API 的 dataset/record projection 携带 evidenceStatus/evidenceId/evidenceVersionId/provenance；Analysis SourceRef 增加 evidenceId/evidenceVersionId/integrityStatus 可选字段，并修复 recordId 缺失/重复/fallback 冲突（含旧实现 `str(None)`→"None" 的覆盖缺陷）。R04 的 replace/reorder/truncate/append/legacy 回归与身份、时间/指标/关系、跨引擎、任务隔离、兼容性测试在 `tests/test_evidence.py`（24 项）全部通过；`scripts/n09_e2e.py` 19/19 checks、`automatedPass=true`，artifact schema 自带 artifactSchema/gitCommit/branch/platform/command/pythonVersion/databaseSchemaVersion/startedAt/finishedAt/cleanup（这是 N09 artifact 自身的 provenance；R-N08-10 仍 OPEN，未修改 N08 artifact schema）。文档见 [Evidence](docs/EVIDENCE.md)。R04 = FIX_IMPLEMENTED_PENDING_REVIEW、N09_REVIEW = PENDING、V2_7_PASS = NO，等待 Codex 独立审核，不得提前标记 COMPLETE/CLOSED 或开始 N10。
+N09 已实现版本化 Evidence（SQLite schema v12：`evidence_versions` 不可变行 + `evidence_verifications` 当前 source observation + `evidence_datasets`）。首次独立审核（Codex）FAIL，7 项 findings 已按整改矩阵 [N09_FIRST_REVIEW_REMEDIATION.md](docs/N09_FIRST_REVIEW_REMEDIATION.md) 整改：
+
+- R-N09-01 统一历史读取契约：Evidence-backed 的 preview/search/pagination/export/Analysis 一律从 immutable snapshot 投影；当前 raw source 只用于重算 fingerprint 与更新 verification；changed/missing 返回 snapshot A + 当前状态（绝不返回 mutation 后的 B）；source 缺失时 snapshot 仍可读。
+- R-N09-02 统一 sanitizer（`contract.py`）：补齐 modelApiKey/api_key/X-API-Key/auth/sig/signature/refreshToken/proxyPassword 等（按 normalized 全词 part 判断，绝不 substring "key"，monkey/keyboard/keyCount 不受影响）；URL fragment 逐 key redact、无法安全解析时保守删除；header 文本（X-API-Key/Authorization/Cookie）清理；测试直接扫描 SQLite bytes/rows、Result API JSON、export 输出，sentinel 0 hits。
+- R-N09-03 资源边界全部按 UTF-8 bytes 执行（record 32 KiB / snapshot 16 KiB / content 8 KiB / title 1 KiB / author 512 B / url 2 KiB / metric raw 256 B），bounded sanitizer 遍历中实时消费 MAX_DEPTH 16 / MAX_NODES 4096 / MAX_LIST_ITEMS 1024 / MAX_DICT_ITEMS 512 / MAX_STRING_BYTES / MAX_TOTAL_BYTES；9000 emoji（36 KiB）不再被 fingerprint，1000 层嵌套无 RecursionError，最终 `len(snapshot.encode("utf-8")) <= 16 KiB` 硬验证。
+- R-N09-04 dataset capture 单事务原子提交：所有 version insert + dataset marker 同一 `BEGIN IMMEDIATE`；任一 record 失败（normalize 异常、task-owned JSONL 行 parse 失败、DB 失败）整体 ROLLBACK，无部分 verified rows；失败 marker 独立事务写入，Result Center 不受影响；并发 capture 由 UNIQUE + 单事务保护（测试覆盖双线程同 dataset）。
+- R-N09-05 EvidenceVersion 插入后永不 UPDATE：captured datasetId/provenance/snapshot/hash/capture 状态全部冻结；当前 observation（status/lastVerifiedAt/current locators/error）在独立 `evidence_verifications` 表可 UPDATE；v11 → v12 forward migration + 幂等回填，fresh/v10/v11 → v12 均有迁移测试。
+- R-N09-06 重复 platform ID 在 capture 层获得确定性唯一身份：首个 `xhs:contents:dup`，后续 `xhs:contents:dup~dup:<absoluteOrdinal>`；分页/restart/re-capture 稳定；Analysis SourceRef recordId 直接使用 Evidence logical identity，不再依赖临时 collision repair。
+- R-N09-07 pre-fix 复现绑定 N08 frozen baseline `4cccd86`：`scripts/r04_repro_baseline.py` 在 detached git worktree 内以 assertions 证实旧 failure modes（replacement 读 B/仍 available、reorder 静默、truncate 静默丢失、append 为合法基线）并生成 provenance artifact；`scripts/n09_e2e.py` 扩展 replacement/reorder/truncate/missing/append 全链检查（integrity + snapshot 内容 + Result 投影内容 + dataset status）+ SQLite bytes sentinel 扫描 + schema v12，28/28 checks、`automatedPass=true`。
+
+文档见 [Evidence](docs/EVIDENCE.md)。R04 = FIX_IMPLEMENTED_PENDING_REVIEW、N09_IMPLEMENTATION = REMEDIATED、N09_REVIEW = PENDING_REVIEW、V2_7_PASS = NO，等待 Codex 独立复审，不得提前标记 COMPLETE/CLOSED/ACCEPTED 或开始 N10。R-N08-10 仍 OPEN（P3、非阻塞）。
 
 ## 最近验证
 

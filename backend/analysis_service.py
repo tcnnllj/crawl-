@@ -449,25 +449,27 @@ def _record_id(
 ) -> str:
     """Stable, collision-safe citation ID.
 
-    A real platform record ID wins when unique. Missing/duplicate IDs fall
-    back to a dedicated internal namespace (evidence logical identity when
-    available, else ``internal:<taskId>:<datasetId>:<position>``) that can
-    never collide with a bare platform ID such as ``record-1``; a crafted
-    collision still degrades deterministically with a ``~n`` suffix instead
-    of overwriting another source.
+    Evidence-backed records cite their Evidence logical identity directly:
+    capture guarantees it is unique per dataset (duplicate platform IDs get
+    deterministic absolute-ordinal suffixes at capture time), so no temporary
+    collision repair is needed here.  Legacy records keep the old fallback: a
+    unique platform record ID wins, missing/duplicate IDs fall back to
+    ``internal:<taskId>:<datasetId>:<position>`` which can never collide with
+    a bare platform ID; a crafted legacy collision degrades deterministically
+    with a ``~n`` suffix instead of overwriting another source.
     """
-    raw_id = normalized.get("id")
-    candidate = (
-        redact_text(str(raw_id).strip())[:256]
-        if raw_id is not None and str(raw_id).strip()
-        else ""
-    )
-    if candidate and candidate not in seen:
-        seen.add(candidate)
-        return candidate
     if evidence is not None:
         base = str(evidence.logical_identity)[:256]
     else:
+        raw_id = normalized.get("id")
+        candidate = (
+            redact_text(str(raw_id).strip())[:256]
+            if raw_id is not None and str(raw_id).strip()
+            else ""
+        )
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            return candidate
         base = f"internal:{task_id}:{dataset_id}:{position}"
     unique = base
     counter = 1

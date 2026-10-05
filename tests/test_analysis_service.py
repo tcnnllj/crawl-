@@ -65,7 +65,7 @@ def request(task, dataset_id, **extra):
     return AnalysisRequest(taskId=task.id, datasetId=dataset_id, analysisGoal="Find supported patterns.", **extra)
 
 
-def analysis_payload(record_id="0", summary="One supported observation."):
+def analysis_payload(record_id="xhs:contents:0", summary="One supported observation."):
     return {
         "summary": summary,
         "findings": [{"observation": "The record contains a useful signal.", "inference": None,
@@ -74,7 +74,7 @@ def analysis_payload(record_id="0", summary="One supported observation."):
     }
 
 
-def report_payload(record_id="0", title="Dataset report"):
+def report_payload(record_id="xhs:contents:0", title="Dataset report"):
     return {
         "title": title,
         "executiveSummary": "The supplied record supports one limited observation.",
@@ -93,7 +93,7 @@ def test_small_dataset_uses_result_service_sanitizes_data_and_returns_sources(tm
     result = asyncio.run(AnalysisService(model, result_service).analyze(request(task, dataset_id)))
 
     assert result.record_count == 1
-    assert result.sources[0].model_dump(by_alias=True)["recordId"] == "0"
+    assert result.sources[0].model_dump(by_alias=True)["recordId"] == "xhs:contents:0"
     assert result.sources[0].source_url == "https://example.test/0?token=***"
     assert result.usage.total_tokens == 8
     sent = model.requests[0]
@@ -219,7 +219,7 @@ def test_report_is_markdown_sourced_sanitized_and_rejects_spoofing(tmp_path):
     assert "# Cookie=***" in report.markdown
     assert report.sources == analysis.sources
     assert "report-secret" not in report.model_dump_json()
-    assert "recordId=0" in report.markdown
+    assert "recordId=xhs:contents:0" in report.markdown
 
     spoofing_model = FakeModel(response(analysis_payload()), response(report_payload("other-task-record")))
     spoofing_service = AnalysisService(spoofing_model, result_service)
@@ -356,9 +356,9 @@ def test_agent_can_discover_a_new_task_dataset_and_complete_the_controlled_flow(
         complete_search,
         query_call,
         analysis_call,
-        response(analysis_payload("AI")),
+        response(analysis_payload("xhs:contents:AI")),
         report_call,
-        response(report_payload("AI")),
+        response(report_payload("xhs:contents:AI")),
         ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="Report complete.", finish_reason="stop"),
     )
     registry = ToolRegistry(task_service, result_service)

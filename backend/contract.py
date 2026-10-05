@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -102,18 +103,30 @@ def validate_proxy_url(value: str) -> str:
 
 
 _SENSITIVE_KEYS = {
-    "api_key", "apikey", "authorization", "bili_jct", "cookie", "cookies",
+    "api_key", "apikey", "auth", "authorization", "bili_jct", "cookie", "cookies",
     "buvid", "buvid3", "buvid4", "buvid_fp", "buvid_fp_plain", "b_lsid", "b_nut",
     "credential", "dedeuserid_ckmd5", "password", "passwd", "ptoken",
-    "secret", "sessdata", "session", "session_id", "sessionid", "sign", "upsig",
+    "secret", "sessdata", "session", "session_id", "sessionid", "sig", "sign", "upsig",
     "signature", "stoken", "token", "web_session",
 }
 _SENSITIVE_PARTS = {
     "authorization", "cookie", "cookies", "credential", "password", "passwd",
     "secret", "session", "token",
 }
+# A key whose last normalized part is one of these is sensitive even when the
+# whole key is not in _SENSITIVE_KEYS (accessToken, modelApiKey, x-api-key,
+# proxyPassword, …).  "key" only matches as a whole part: monkey / keyboard /
+# keyCount never match because "key" is never their standalone part.
+_SENSITIVE_SUFFIX_PARTS = {
+    "apikey", "auth", "authorization", "cookie", "cookies", "credential", "key",
+    "passwd", "password", "secret", "session", "sessionid", "sig", "sign",
+    "signature", "token",
+}
 _URL_PATTERN = re.compile(r"(?i)https?://[^\s\"'<>]+")
-_HEADER_PATTERN = re.compile(r"(?i)\b(cookie|cookies|authorization)(?:\[\])?(\s*:\s*)[^\r\n]+")
+_HEADER_PATTERN = re.compile(
+    r"(?i)\b(cookie|cookies|authorization|set-cookie|x-api-key|api-key|"
+    r"x-auth-token|x-access-token|access-token|auth-token)(?:\[\])?(\s*:\s*)[^\r\n]+"
+)
 _QUOTED_PAIR_PATTERN = re.compile(
     r"(?P<key_quote>[\"'])(?P<key>[A-Za-z][\w-]*(?:\[\])?)(?P=key_quote)"
     r"(?P<separator>\s*[:=]\s*)(?P<value_quote>[\"']).*?(?P=value_quote)"
@@ -130,11 +143,32 @@ def _normalize_key(key: str) -> str:
 
 def is_sensitive_key(key: str) -> bool:
     normalized = _normalize_key(str(key) if key is not None else "")
-    parts = set(normalized.split("_"))
+    parts = normalized.split("_")
     return (
         normalized in _SENSITIVE_KEYS
-        or bool(parts.intersection(_SENSITIVE_PARTS))
-        or normalized.endswith(("token", "sessionid", "apikey", "_sign", "_signature"))
+        or bool(set(parts).intersection(_SENSITIVE_PARTS))
+        or (normalized and parts[-1] in _SENSITIVE_SUFFIX_PARTS)
+    )
+
+
+def _redact_fragment(fragment: str) -> str:
+    """Fragment credentials are as dangerous as query credentials.
+
+    A fragment that parses as query-string style (`a=1&access_token=x`) is
+    redacted key by key; anything else (plain anchor, unparseable text) is
+    dropped entirely so no secret can survive verbatim.
+    """
+    if not fragment or "=" not in fragment:
+        return ""
+    pairs = parse_qsl(fragment, keep_blank_values=True)
+    if not pairs or not all(
+        re.fullmatch(r"[A-Za-z0-9_.\-\[\]]*", key) for key, _ in pairs
+    ):
+        return ""
+    return urlencode(
+        [(key, "***" if is_sensitive_key(key) else value) for key, value in pairs],
+        doseq=True,
+        safe="*",
     )
 
 
@@ -153,7 +187,7 @@ def redact_url(url: str) -> str:
             doseq=True,
             safe="*",
         )
-        return urlunsplit((parsed.scheme, netloc, parsed.path, query, parsed.fragment))
+        return urlunsplit((parsed.scheme, netloc, parsed.path, query, _redact_fragment(parsed.fragment)))
     except ValueError:
         return url
 
@@ -187,3 +221,118 @@ def sanitize_recursive(value: Any, key: str = "") -> Any:
     if isinstance(value, tuple):
         return tuple(sanitize_recursive(item) for item in value)
     return redact_text(value) if isinstance(value, str) else value
+
+
+@dataclass(frozen=True)
+class SanitizeBounds:
+    """Resource budgets consumed live while a value is walked.
+
+    Every budget is checked during traversal, never after a full serialization:
+    hitting any of them stops the walk and marks the result truncated, so a
+    pathological input can neither blow memory nor produce a silently partial
+    "sanitized" value.
+    """
+
+    max_depth: int = 16
+    max_nodes: int = 4096
+    max_list_items: int = 1024
+    max_dict_items: int = 512
+    # Any single string larger than this can never fit a max_total_bytes
+    # record anyway; the knob exists so the per-string cost is explicit.
+    max_string_bytes: int = 32 * 1024
+    max_total_bytes: int = 32 * 1024
+
+
+@dataclass(frozen=True)
+class BoundedSanitize:
+    value: Any
+    # True when any budget was consumed: the result is NOT a complete,
+    # faithful sanitization of the input and must never be fingerprinted or
+    # presented as verified content.
+    truncated: bool
+
+
+_TRUNCATION_MARKER = "…"
+
+
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    if len(text.encode("utf-8")) <= max_bytes:
+        return text
+    return text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def sanitize_recursive_bounded(
+    value: Any, key: str = "", *, bounds: SanitizeBounds | None = None
+) -> BoundedSanitize:
+    """Budget-consuming variant of sanitize_recursive (same redaction rules).
+
+    Iterative so a 1000-level nested input cannot exhaust the interpreter
+    stack; depth, node count, container item counts and accumulated UTF-8
+    bytes are consumed live while the walk proceeds.  Hard budget exhaustion
+    (nodes, total bytes) stops the walk entirely; local limits (depth, item
+    counts, string size) truncate in place.  Either way the result is marked
+    truncated and must never be fingerprinted or presented as verified.
+    """
+    limits = bounds or SanitizeBounds()
+    truncated = False
+    nodes = 0
+    total_bytes = 0
+    # Entries: (depth, key, value, parent slot or None for the root).
+    stack: list[tuple[int, str, Any, Any]] = [(0, key, value, None)]
+    root: Any = None
+
+    def charge(size: int) -> None:
+        nonlocal truncated, total_bytes
+        total_bytes += size
+        if total_bytes > limits.max_total_bytes:
+            truncated = True
+
+    while stack:
+        depth, item_key, item, slot = stack.pop()
+        nodes += 1
+        if nodes > limits.max_nodes or total_bytes > limits.max_total_bytes:
+            truncated = True
+            break
+        if is_sensitive_key(item_key):
+            result: Any = "***"
+            charge(len('"***"'))
+        elif depth > limits.max_depth:
+            truncated = True
+            result = _TRUNCATION_MARKER
+            charge(len('"…"'))
+        elif isinstance(item, dict):
+            if len(item) > limits.max_dict_items:
+                truncated = True
+                item = dict(list(item.items())[: limits.max_dict_items])
+            result = {}
+            charge(2)  # braces
+            for child_key, child in reversed(list(item.items())):
+                stack.append((depth + 1, child_key, child, result))
+        elif isinstance(item, (list, tuple)):
+            if len(item) > limits.max_list_items:
+                truncated = True
+                item = item[: limits.max_list_items]
+            result = []
+            charge(2)  # brackets
+            for child in reversed(item):
+                stack.append((depth + 1, "", child, result))
+        elif isinstance(item, str):
+            text = _truncate_utf8(item, limits.max_string_bytes)
+            if text != item:
+                truncated = True
+            text = redact_text(text)
+            result = text
+            charge(len(text.encode("utf-8")) + 2)  # quotes
+        else:
+            result = item
+            charge(len(repr(item)) + 2)
+
+        if isinstance(slot, dict):
+            slot[item_key] = result
+            charge(len(item_key.encode("utf-8")) + 3)  # key + quotes + colon
+        elif isinstance(slot, list):
+            slot.append(result)
+            charge(1)  # comma
+        else:
+            root = result
+    return BoundedSanitize(value=root, truncated=truncated)

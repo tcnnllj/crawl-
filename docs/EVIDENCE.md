@@ -2,9 +2,43 @@
 
 Evidence 是版本化、可复核、可引用的产品证据层，位于 Result Center 与 Analysis/Report 之间。它不是 Result Center 的重命名：ResultService 仍负责 task/dataset 归属、发现、预览/导出兼容和原始结果访问边界；`SQLiteEvidenceRepository` 只负责不可变 Evidence snapshot、稳定身份、版本、provenance、来源完整性和规范化证据元数据。数据流保持 `Task → Engine/Platform → Result Center → Evidence → Analysis → Report`。AI / Model / ToolRegistry 不获得任意 filesystem、SQLite、result path 或 evidence file path 能力，未来只能通过产品服务层使用 Evidence ID。
 
-## R04 复现（pre-fix）
+## 统一历史读取契约（N09 最重要 contract）
 
-2026-10-05 在 N09 实现前用最小确定性脚本（`data/n09-r04-repro/r04_repro.py`，gitignored）对旧实现复现：
+对于 Evidence-backed dataset：
+
+- **历史内容权威来源 = 不可变 EvidenceVersion snapshot**。Result Center 的 preview/search/pagination/export 与 Analysis 输入全部从 snapshot 生成；
+- **当前 raw source 只用于完整性验证**：重新计算 fingerprint 并把当前 observation（verified/changed/missing/unverifiable）写入 `evidence_verifications`，绝不能成为 changed/missing 记录的历史内容来源；
+- 即使 source 当前仍一致，内容也统一来自 snapshot —— 不存在 verified 走 raw source、changed 走 snapshot 的两套读取语义；同一个 EvidenceVersion 任何时间读取内容恒定；
+- source 被替换：返回 snapshot A + `integrityStatus=changed`（不是 B + changed）；source 缺失/截断：snapshot A 仍可读 + `integrityStatus=missing`；export 导出 snapshot，绝不导出 mutation 后的 B；search 只搜索 snapshot 内容；
+- 旧任务（legacy_unverifiable）没有 snapshot，继续走旧 Result Center compatibility path，且必须显式 `legacy_unverifiable`，绝不冒充 verified。
+
+## EvidenceVersion 不可变 vs EvidenceVerification 当前观察
+
+两行分离（schema v12）：
+
+- `evidence_versions` = capture 时的事实，**插入后永不 UPDATE**：evidenceVersionId、logical identity、snapshot_json、content_hash、taskId、capture 时 datasetId、datasetType、recordOrdinal、platform、engineId/engineVersion、operation、capturedAt、capture 时 integrity（verified/unverifiable）、createdAt。历史 provenance（含 `provenance().datasetId`）永远是 capture 时值；Result discovery 后来产生的新 dataset locator 只写入 verification，绝不「刷新寻址」改历史行。
+- `evidence_verifications` = 可变的当前 source observation：integrity_status（current）、last_verified_at、current_source_locator、current_dataset_locator、verification_error。API 对外使用 currentIntegrityStatus（`integrityStatus` 字段读 verification）。
+
+## 统一历史读取契约（N09 最重要 contract）
+
+对于 Evidence-backed dataset：
+
+- **历史内容权威来源 = 不可变 EvidenceVersion snapshot**。Result Center 的 preview/search/pagination/export 与 Analysis 输入全部从 snapshot 生成；
+- **当前 raw source 只用于完整性验证**：重新计算 fingerprint 并把当前 observation（verified/changed/missing/unverifiable）写入 `evidence_verifications`，绝不能成为 changed/missing 记录的历史内容来源；
+- 即使 source 当前仍一致，内容也统一来自 snapshot —— 不存在 verified 走 raw source、changed 走 snapshot 的两套读取语义；同一个 EvidenceVersion 任何时间读取内容恒定；
+- source 被替换：返回 snapshot A + `integrityStatus=changed`（不是 B + changed）；source 缺失/截断：snapshot A 仍可读 + `integrityStatus=missing`；export 导出 snapshot，绝不导出 mutation 后的 B；search 只搜索 snapshot 内容；
+- 旧任务（legacy_unverifiable）没有 snapshot，继续走旧 Result Center compatibility path，且必须显式 `legacy_unverifiable`，绝不冒充 verified。
+
+## EvidenceVersion 不可变 vs EvidenceVerification 当前观察
+
+两行分离（schema v12）：
+
+- `evidence_versions` = capture 时的事实，**插入后永不 UPDATE**：evidenceVersionId、logical identity、snapshot_json、content_hash、taskId、captured 时 datasetId、datasetType、recordOrdinal、platform、engineId/engineVersion、operation、capturedAt、capture 时 integrity（verified/unverifiable）、createdAt。历史 provenance（含 `provenance().datasetId`）永远是 capture 时值；Result discovery 后来产生的新 dataset locator 只写入 verification，绝不“刷新寻址”改历史行。
+- `evidence_verifications` = 可变的当前 source observation：integrity_status（current）、last_verified_at、current_source_locator、current_dataset_locator、verification_error。API 对外使用 currentIntegrityStatus（`integrityStatus` 字段读 verification）。
+
+## R04 复现（pre-fix，绑定 frozen baseline）
+
+2026-10-05 首审整改后用 `scripts/r04_repro_baseline.py` 对 **N08 frozen baseline `4cccd86`** 复现：脚本在临时 detached git worktree 检出基线 commit（不改动用户主 working tree），在该 worktree 内 import 旧 backend 并以真实 assertions（非 print-only）证实旧失败模式；artifact（`data/n09-r04-repro/<timestamp>/artifact.json`，gitignored）携带 baselineCommit/command/platform/startedAt/finishedAt/checks/reproductionConfirmed。早期实现前的手工脚本记录保留在 `data/n09-r04-repro/r04_repro.py`（gitignored）：
 
 | 场景 | 操作 | 旧实现行为 | failure |
 | --- | --- | --- | --- |
@@ -22,13 +56,17 @@ N09 的回归测试（`tests/test_evidence.py`）在实现前先行编写，先�
 - platform 取值来自受信 PlatformRegistry，与平台真实 ID 之间以冒号分隔；`internal:` 前缀属于独立命名空间，真实平台 ID 不可能落入该空间（详见下面的 fallback 编码）。
 - 没有 platform record ID 时使用内部命名空间 `internal:<taskId>:<datasetType>:<absoluteRecordOrdinal>`。编码相对概念示例用 datasetType 替代 datasetId：Result Center 的 dataset ID 是每次 capture 重新生成的 UUID，进入身份会让 re-capture 产生新身份，破坏幂等引用。
 - 身份不只用 recordId 决定：每个 EvidenceVersion 行保存 taskId、datasetId、engineId/engineVersion、operation、capturedAt 与 source 文件绝对 ordinal。同 platform record ID 的不同 task/dataset/engine capture 各自保留独立行，绝不按 recordId 合并或覆盖。
-- 缺失 ID、重复 ID、真实 ID 与 fallback 同名、分页（绝对 ordinal）、不同 task/dataset/platform 的隔离均由 `tests/test_evidence.py` 覆盖。Analysis 的 SourceRef `recordId` 在真实 ID 缺失/重复时回落到 evidence logical identity（或 legacy 的 `internal:<taskId>:<datasetId>:<position>`），重复时以确定性的 `~n` 后缀区分，不再产生 `record-1` 覆盖（旧实现连 `None` 也会被 `str()` 变成 `"None"` 参与覆盖）。
+- **capture 内重复 platform ID 必须唯一**：首个保留基础身份（`xhs:contents:dup`），后续重复得到确定性的绝对 ordinal 后缀 `xhs:contents:dup~dup:<absoluteOrdinal>`。capture 按 ordinal 升序遍历 + 每 capture 的身份注册表保证：分页后稳定、restart 后稳定、re-capture 后稳定，绝不依赖 page/timing/随机 ID。后缀用绝对 ordinal 而非 `~2 ~3` 计数。crafted collision（真实 platform ID 恰好等于某个后缀身份）由注册表内的确定性 `~n` 兜底，同一 walk 内不可能实际发生。
+- 缺失 ID 继续使用 `internal:<taskId>:<datasetType>:<absoluteOrdinal>` 命名空间；真实 platform ID 即使是 `internal:xxx` 也仍处于 `platform:dataset:platformId` 空间。
+- 缺失 ID、重复 ID、真实 ID 与 fallback 同名、分页（绝对 ordinal）、不同 task/dataset/platform 的隔离、重复身份的分页/restart/re-capture 稳定性均由 `tests/test_evidence.py` 与 `tests/test_evidence_remediation.py` 覆盖。**Analysis 直接引用 Evidence logical identity 作为 SourceRef recordId**（capture 已保证 dataset 内唯一），不再依赖临时 collision repair；legacy 记录仍用旧 fallback（`internal:<taskId>:<datasetId>:<position>` + 确定性 `~n` 兜底），不再产生 `record-1` 覆盖（旧实现连 `None` 也会被 `str()` 变成 `"None"` 参与覆盖）。
 
 ## EvidenceVersion 与 snapshot
 
 每次产品正式 capture 的 record 拥有一个不可变 EvidenceVersion（行即版本，见「幂等 capture」）。它回答：这是什么记录、来自哪个平台/任务/dataset/engine、engine version、采集时间、发布时点（含精度）、当时实际保存了什么、内容 hash、来源文件后来有没有变化。
 
-Snapshot 是 capture 时生成的安全、规范化、有界 JSON，字段包括：`schemaVersion`、`logicalIdentity`、`platform`、`datasetType`、`platformRecordId`、`taskId`、`datasetId`、`recordOrdinal`、`engineId`、`engineVersion`、`operation`、`capturedAt`、`publishedAt`、`publishedAtRaw`、`timezone`、`timePrecision`、`title`、`content`、`author`、`metrics`、`relations`、`contentHash`，以及（当整体序列化不超限时）`rawSanitized`。Snapshot 先经过现有递归 sanitizer（Cookie、Authorization、API Key、proxy 密码、签名 query、browser state 一律不会进入持久化 snapshot）；来源 URL 经过 `redact_url`。超限时丢弃 rawSanitized 并置 `snapshotTruncated=true`，绝不 OOM。
+Snapshot 是 capture 时生成的安全、规范化、有界 JSON，字段包括：`schemaVersion`、`logicalIdentity`、`platform`、`datasetType`、`platformRecordId`、`taskId`、`datasetId`、`recordOrdinal`、`engineId`、`engineVersion`、`operation`、`capturedAt`、`publishedAt`、`publishedAtRaw`、`timezone`、`timePrecision`、`title`、`content`、`contentTruncated`、`author`、`metrics`、`relations`、`contentHash`，以及（当整体序列化不超限且 sanitize 未截断时）`rawSanitized`。Snapshot 先经过 bounded sanitizer（Cookie、Authorization、API Key、auth/sig/signature、modelApiKey、proxy 密码、签名 query/fragment、header 文本、browser state 一律不会进入持久化 snapshot）；来源 URL 经过 `redact_url`（含 fragment 逐 key redact，无法安全解析时保守删除 fragment）。超限时丢弃 rawSanitized 并置 `snapshotTruncated=true`，绝不 OOM。
+
+所有公开限制按 **UTF-8 bytes** 执行，绝不按字符数：单条 record canonical 序列化上限 `MAX_EVIDENCE_RECORD_BYTES` = 32 KiB、snapshot 序列化上限 `MAX_EVIDENCE_SNAPSHOT_BYTES` = 16 KiB、content = 8 KiB、title = 1 KiB、author = 512 B、platformRecordId = 256 B、sourceUrl = 2 KiB、metric raw = 256 B、relation id = 256 B。bounded sanitizer（`sanitize_recursive_bounded`）在遍历过程中实时消费预算：MAX_DEPTH=16、MAX_NODES=4096、MAX_LIST_ITEMS=1024、MAX_DICT_ITEMS=512、MAX_STRING_BYTES=32 KiB、MAX_TOTAL_BYTES=32 KiB；超限立即停止（迭代式遍历，1000 层嵌套不会 RecursionError），命中任何 budget 的 record 不得 fingerprint、以 unverifiable 捕获。绝不先 `json.dumps(巨大对象)` 再判断大小；最终 `len(snapshot_json.encode("utf-8")) <= MAX_EVIDENCE_SNAPSHOT_BYTES` 是硬验证。
 
 Evidence capture 只由 ResultService / EvidenceRepository 受信边界完成；AI 不得自行复制原文件。
 
@@ -42,9 +80,9 @@ Capture 时对每条 record 的 sanitized canonical 序列化（`json.dumps(sort
 
 验证时重新读取同一 ordinal / range、重新规范化、重新 hash 并比较，可检测：内容覆盖、记录修改、记录重排、截断、缺失、无法解析。文件尾部正常 append 不影响旧 range。
 
-- 读取路径（preview/search/export/analysis 共用的 `get_records`）在流式遍历时就地逐条验证，状态转移批量写回；遍历结束后，ordinal 超过源文件当前末尾的版本标记 `missing`（截断检测）。
-- 源文件整体缺失时，`ResultService._verify` 把对应 dataset 的版本标记 `missing`，Result Center 仍报告 MISSING。
-- dataset 级状态聚合取最坏状态；版本行存在时以行为准。
+- 读取路径（preview/search/export/analysis 共用的 `get_records`）在流式遍历时就地逐条验证：历史投影来自 snapshot，当前 source 仅用于重算 fingerprint；状态转移批量写回 `evidence_verifications`（绝不写 `evidence_versions`）。遍历结束后，ordinal 超过源文件当前末尾的版本验证标记 `missing`（截断检测），但 snapshot 仍可读。
+- 源文件整体缺失时，`ResultService._verify` 把对应 dataset 的全部验证标记 `missing`，Result Center 仍报告 MISSING；已 capture 的 evidence 仍按 snapshot 可读（integrity=missing）。
+- dataset 级状态聚合取验证表的最坏状态（缺失 verification 行时防御性回退到 capture 时状态）；版本行存在时以行为准。
 
 ## Integrity states
 
@@ -59,12 +97,14 @@ Capture 时对每条 record 的 sanitized canonical 序列化（`json.dumps(sort
 ## Append 与 source mutation 语义
 
 - 合法 append：旧 task range 的指纹不变，保持 `verified`；append 出的新 records 属于下一次 capture 的新 range。
-- source mutation：已有 EvidenceVersion 保持 immutable（snapshot、指纹、provenance 不变），验证把状态改为 `changed`；读取路径不会把 mutation 后的新 raw record 当作历史 Task 的原始内容静默展示。
-- 重复 capture 同一 task/dataset/record：指纹相同 → 无新行（仅刷新 dataset_id 寻址）；指纹不同 → 不创建新版本，原行状态改 `changed`。改变后的内容不能被洗成「Task A 的新合法原始版本」。
+- source mutation：已有 EvidenceVersion 保持 immutable（snapshot、指纹、provenance、capture 时 datasetId 都不变），当前 observation 改为 `changed`；读取路径不会把 mutation 后的新 raw record 当作历史 Task 的原始内容静默展示——投影永远来自 snapshot。
+- 重复 capture 同一 task/dataset/record：指纹相同 → 无新行（verification 刷新为 verified、current_dataset_locator 更新，历史行不动）；指纹不同 → 不创建新版本，当前 observation 改 `changed`。改变后的内容不能被洗成「Task A 的新合法原始版本」。
 
-## 幂等 capture
+## Dataset-atomic 幂等 capture
 
-`UNIQUE(task_id, dataset_type, record_ordinal)` 保证重复 index 同一 task/dataset/record 不产生重复 EvidenceVersion。Result discovery / archival 重复运行安全。跨 task 的相同 ordinal（共享日文件的两个 task）各有独立行。
+**一个 dataset capture = 一个 authoritative transaction**：所有 EvidenceVersion insert（或已有 ordinal 的 verification 更新）+ dataset marker 在同一 `BEGIN IMMEDIATE` 事务内提交；任何 record 出错（normalization 异常、task-owned JSONL 行 parse 失败、snapshot 超预算、DB 失败）→ 整个 capture ROLLBACK，不允许部分 verified EvidenceVersion rows。失败后可在独立事务写 unverifiable/parse_error 失败 marker（产品可持久记录失败），且 Result Center 本身不受影响。`dataset_status()` 与 marker/versions 事实一致。
+
+`UNIQUE(task_id, dataset_type, record_ordinal)` 保证重复 index 同一 task/dataset/record 不产生重复 EvidenceVersion；UNIQUE + 单事务是并发 capture 的最后保护（两个线程同时 capture 同一 dataset：无 duplicate versions、无 partial marker、结果 verified）。Result discovery / archival 重复运行安全。跨 task 的相同 ordinal（共享日文件的两个 task）各有独立行。
 
 ## Time / Metrics / Relations
 
@@ -74,14 +114,14 @@ Capture 时对每条 record 的 sanitized canonical 序列化（`json.dumps(sort
 
 ## Security / bounds
 
-- 所有 snapshot 内容经过递归 sanitizer；禁止持久化 Cookie、Authorization、API Key、proxy credential、browser profile path、签名 secret query、provider raw error、hidden reasoning。
+- 所有 snapshot 内容经过统一递归 sanitizer（`contract.py`，所有调用者获益）；禁止持久化 Cookie、Authorization/X-API-Key 等 header 文本、API Key（apiKey/api_key/api-key/modelApiKey/x-api-key 等）、auth/sig/signature/accessToken/refreshToken/proxyPassword、签名 secret query/fragment（`#access_token=…` 逐 key redact，无法安全解析时保守删除 fragment）、proxy credential、browser profile path、provider raw error、hidden reasoning。敏感键判断基于 normalized 全词 part，绝不 substring "key"（monkey/keyboard/keyCount 不受影响）。nested dict/list 递归有效；测试直接读 SQLite bytes/rows、Result API JSON、export 输出扫描 sentinel secret，要求 0 hits。
 - 来源 URL 经 `redact_url`。Evidence 内容属于 untrusted collected data。
-- 边界：单条 record canonical 序列化上限 `MAX_EVIDENCE_RECORD_BYTES`（32 KiB），超限 capture 为 unverifiable、不存指纹；snapshot 整体上限 16,000 字符，超限丢弃 rawSanitized 并标记 `snapshotTruncated`；content/title/author 分别截断并保留截断标记。复用现有 result record limits、streaming/line parser。
+- 边界：见上「Snapshot」节的 UTF-8 byte 表；所有 budget 在遍历过程中实时消费，超限 record 以 unverifiable 捕获（不生成部分内容 hash 冒充 verified）。测试覆盖 emoji byte overflow（9000 emoji = 36 KiB）、1000 层嵌套（无 RecursionError）、数万键宽 dict/list、巨型 metric raw/URL/relations、以及最终 snapshot bytes 硬断言。
 - 删除语义：EvidenceRepository 只能删除产品确实拥有的 metadata/snapshot 行；不会因为 Evidence 引用某原始文件而扩大文件删除权限。data clear 显式删除 evidence 行并继续遵守 R01/R02 的 ownership/reparse 契约。
 
 ## Migration / legacy
 
-Schema v10 → v11，forward only，只增加 `evidence_versions` 与 `evidence_datasets` 两张表及必要索引；保留所有已有 tasks/research/settings/engines/results 行。不重写用户原始结果文件，不为历史 task 编造 collectedAt、engine provenance、content fingerprint 或 Evidence version。N09 之前的 dataset 诚实报告 `legacy_unverifiable`。
+Schema v10 → v11 增加 `evidence_versions` 与 `evidence_datasets`；v11 → v12（N09 首审整改）增加 `evidence_verifications`（每 version 一条当前 source observation）并把已有 v11 行的最后已知状态/locator 幂等回填为初始 verification——forward only，`evidence_versions` 历史行自回填起冻结、不再 UPDATE。保留所有已有 tasks/research/settings/engines/results 行。不重写用户原始结果文件，不为历史 task 编造 collectedAt、engine provenance、content fingerprint 或 Evidence version。N09 之前的 dataset 诚实报告 `legacy_unverifiable`。fresh DB → v12、v10 → v12、v11 → v12 均有迁移测试。
 
 ## API surface
 

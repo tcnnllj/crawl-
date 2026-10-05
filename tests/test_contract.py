@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from backend.contract import (
+    sanitize_recursive_bounded,
     CrawlerRequest,
     build_command,
     command_for_log,
@@ -226,3 +227,68 @@ def test_adversarial_nested_and_encoded_credentials_are_redacted():
     assert secret not in redact_text(
         f"https://example.test/?cookies%5B%5D={secret}&accessToken={secret}%2Dencoded"
     )
+
+
+# --------------------------------------------------- N09 remediation: R-N09-02
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "modelApiKey", "model_api_key", "model-api-key", "X-API-Key", "x-api-key",
+        "apiKey", "apikey", "auth", "sig", "signature", "proxyPassword",
+        "refreshToken", "secretKey",
+    ],
+)
+def test_remediation_sensitive_key_variants_are_redacted(key):
+    secret = "remediation-hit-must-be-zero"
+    assert secret not in redact_text(f"{key}={secret}")
+    assert secret not in redact_text(f"https://example.test/path?public=kept&{key}={secret}")
+    assert "public=kept" in redact_text(f"https://example.test/path?public=kept&{key}={secret}")
+
+
+def test_remediation_plain_words_containing_key_are_not_redacted():
+    # "key" only matches as a whole normalized part, never as a substring.
+    assert redact_text("monkey=1 keyboard=2 keyCount=3") == "monkey=1 keyboard=2 keyCount=3"
+    assert sanitize_recursive({"monkey": "m", "keyboard": "k", "keyCount": 3}) == {
+        "monkey": "m", "keyboard": "k", "keyCount": 3,
+    }
+
+
+def test_remediation_bare_key_is_sensitive():
+    secret = "remediation-hit-must-be-zero"
+    assert secret not in redact_text(f"key={secret}")
+    assert sanitize_recursive({"key": secret}) == {"key": "***"}
+
+
+def test_remediation_url_fragment_credentials_are_redacted():
+    secret = "remediation-hit-must-be-zero"
+    text = redact_text(f"https://x.test/path#access_token={secret}")
+    assert secret not in text
+    # Query-string-style fragments are redacted key by key.
+    kept = redact_text("https://x.test/path#a=1&access_token=SECRET2&public=kept")
+    assert "SECRET2" not in kept and "public=kept" in kept
+    # Non-query fragments are dropped conservatively.
+    assert redact_text("https://x.test/path#section-2") == "https://x.test/path"
+
+
+def test_remediation_header_like_plain_strings_are_redacted():
+    secret = "remediation-hit-must-be-zero"
+    for line in (
+        f"Authorization: Bearer {secret}",
+        f"X-API-Key: {secret}",
+        f"Cookie: session={secret}",
+        f"x-auth-token: {secret}",
+    ):
+        assert secret not in redact_text(line)
+    assert secret not in redact_text(f"headers={{'X-API-Key': '{secret}'}}")
+
+
+def test_remediation_nested_dict_and_list_secrets_are_redacted():
+    secret = "remediation-hit-must-be-zero"
+    value = {
+        "nested": {"modelApiKey": secret, "deep": [{"auth": secret}]},
+        "items": [{"X-API-Key": secret}, [{"sig": secret}]],
+        "url": f"https://example.test/#access_token={secret}",
+    }
+    assert secret not in repr(sanitize_recursive(value))
+    assert secret not in repr(sanitize_recursive_bounded(value).value)

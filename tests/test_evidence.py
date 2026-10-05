@@ -68,10 +68,19 @@ def test_r04_replacement_detects_changed_and_keeps_snapshot(tmp_path):
     assert total == 1
     assert evidence.integrity_status == EvidenceIntegrityStatus.CHANGED.value
     assert evidence.evidence_id == "xhs:contents:A"
+    # Historical read contract: the projection shows snapshot A, never the
+    # mutated source B; the mutation only surfaces through the status.
+    assert rows[0].normalized["content"] == "Body A"
+    assert rows[0].raw.get("note_id") == "A"
     # The immutable snapshot still holds what Task A actually captured.
     stored = evidence_repo(service).get(evidence.evidence_version_id)
     assert stored.content_hash is not None and stored.snapshot()["content"] == "Body A"
     assert stored.snapshot()["platformRecordId"] == "A"
+    # The version row keeps its capture-time status; the CURRENT observation
+    # lives in the verification row.
+    assert stored.integrity_status == EvidenceIntegrityStatus.VERIFIED.value
+    verification = evidence_repo(service).get_verification(evidence.evidence_version_id)
+    assert verification.integrity_status == EvidenceIntegrityStatus.CHANGED.value
     assert evidence_repo(service).dataset_status(task.id, "contents")[0] == EvidenceIntegrityStatus.CHANGED.value
     assert service.get_task_result(task.id).status.value == "available"
 
@@ -91,7 +100,10 @@ def test_r04_reorder_flags_each_affected_record(tmp_path):
         EvidenceIntegrityStatus.CHANGED.value,
         EvidenceIntegrityStatus.VERIFIED.value,
     ]
-    # Snapshot ordinals keep the original content.
+    # The projection still shows the captured order/content from snapshots,
+    # never the reordered current source (B, A, C).
+    assert [row.normalized["content"] for row in rows] == ["Body A", "Body B", "Body C"]
+    assert [row.raw.get("note_id") for row in rows] == ["A", "B", "C"]
     stored = evidence_repo(service).list_for_dataset(task.id, "contents")
     assert [row.snapshot()["content"] for row in stored] == ["Body A", "Body B", "Body C"]
 
@@ -103,13 +115,23 @@ def test_r04_truncate_marks_removed_records_missing(tmp_path):
     result = capture_records(service, task, [record(v) for v in ("A", "B", "C")], path)
     path.write_text(json.dumps(record("A")) + "\n", encoding="utf-8")
 
+    # Truncated-away records stay readable from their snapshots with a
+    # missing current observation; the Result Center never silently loses
+    # them, but it also never claims they are still verified.
     rows, total = service.get_records(task.id, result.files[0].id)
-    assert total == 1
-    assert rows[0].evidence.integrity_status == EvidenceIntegrityStatus.VERIFIED.value
+    assert total == 3
+    assert [row.normalized["content"] for row in rows] == ["Body A", "Body B", "Body C"]
+    assert [row.evidence.integrity_status for row in rows] == [
+        EvidenceIntegrityStatus.VERIFIED.value,
+        EvidenceIntegrityStatus.MISSING.value,
+        EvidenceIntegrityStatus.MISSING.value,
+    ]
+    verifications = evidence_repo(service).verifications_for_dataset(task.id, "contents")
     stored = {row.record_ordinal: row for row in evidence_repo(service).list_for_dataset(task.id, "contents")}
-    assert stored[1].integrity_status == EvidenceIntegrityStatus.MISSING.value
-    assert stored[2].integrity_status == EvidenceIntegrityStatus.MISSING.value
+    assert verifications[stored[1].evidence_version_id].integrity_status == EvidenceIntegrityStatus.MISSING.value
+    assert verifications[stored[2].evidence_version_id].integrity_status == EvidenceIntegrityStatus.MISSING.value
     assert stored[0].snapshot()["content"] == "Body A"
+    assert evidence_repo(service).dataset_status(task.id, "contents")[0] == EvidenceIntegrityStatus.MISSING.value
 
 
 def test_r04_append_keeps_old_range_verified(tmp_path):
@@ -138,13 +160,16 @@ def test_r04_same_path_rewrite_is_never_taken_as_original(tmp_path):
     assert rows[0].evidence.integrity_status == EvidenceIntegrityStatus.CHANGED.value
 
     # Re-capture never launders the mutated content into a new original
-    # version: the same immutable row keeps snapshot A.
+    # version: the same immutable row keeps snapshot A and its capture-time
+    # status; the CURRENT changed observation lives in the verification row.
     service.begin_capture(task)
     service.finish_capture(task)
     after = evidence_repo(service).list_for_dataset(task.id, "contents")
     assert [row.evidence_version_id for row in before] == [row.evidence_version_id for row in after]
     assert after[0].snapshot()["content"] == "Body A"
-    assert after[0].integrity_status == EvidenceIntegrityStatus.CHANGED.value
+    assert after[0].integrity_status == EvidenceIntegrityStatus.VERIFIED.value
+    verification = evidence_repo(service).get_verification(after[0].evidence_version_id)
+    assert verification.integrity_status == EvidenceIntegrityStatus.CHANGED.value
 
 
 def test_r04_legacy_rows_are_legacy_unverifiable_not_verified(tmp_path):
@@ -202,10 +227,15 @@ def test_identity_missing_duplicate_and_pagination_are_distinct(tmp_path):
     identities = [row.evidence.logical_identity for row in rows]
     assert total == 3
     assert identities[0] == f"internal:{task.id}:contents:0"
-    assert identities[1] == identities[2] == "xhs:contents:dup"
+    # Duplicate platform IDs get deterministic absolute-ordinal suffixes at
+    # capture: the first keeps the base identity, later ones are unique.
+    assert identities[1] == "xhs:contents:dup"
+    assert identities[2] == f"xhs:contents:dup~dup:2"
+    assert len(set(identities)) == 3
     # Every capture row stays individually addressable despite the duplicate ID.
     versions = evidence_repo(service).list_for_dataset(task.id, "contents")
     assert len({row.evidence_version_id for row in versions}) == 3
+    assert len({row.evidence_id for row in versions}) == 3
     assert versions[0].snapshot()["platformRecordId"] is None
     assert versions[1].snapshot()["platformRecordId"] == "dup"
 
@@ -479,7 +509,10 @@ def test_analysis_sources_anchor_evidence_and_fix_identity_collisions(tmp_path):
                 provider=ModelProvider.OPENAI, model="fake", text=json.dumps({
                     "summary": "ok", "findings": [{
                         "observation": "seen", "inference": None,
-                        "sourceRecordIds": ["record-1", "dup", "xhs:contents:dup"],
+                        "sourceRecordIds": [
+                            "xhs:contents:record-1", "xhs:contents:dup",
+                            "xhs:contents:dup~dup:2",
+                        ],
                     }], "warnings": [],
                 }), finish_reason="stop", usage=ModelUsage(),
             )
@@ -500,11 +533,10 @@ def test_analysis_sources_anchor_evidence_and_fix_identity_collisions(tmp_path):
     ))
     sources = {source.record_id: source for source in result.sources}
     assert len(sources) == 3
-    assert "record-1" in sources and sources["record-1"].evidence_version_id is not None
-    # First duplicate keeps the platform ID; the second is identity-anchored
-    # instead of overwriting the first.
-    assert "dup" in sources and "xhs:contents:dup" in sources
-    # A missing-ID fallback cannot collide with a real "record-1".
+    # Analysis cites the Evidence logical identity directly; duplicates are
+    # already unique at capture, so no temporary collision repair is needed.
+    assert sources["xhs:contents:record-1"].evidence_version_id is not None
+    assert "xhs:contents:dup" in sources and "xhs:contents:dup~dup:2" in sources
     for source in result.sources:
         assert source.integrity_status == EvidenceIntegrityStatus.VERIFIED.value
         assert source.evidence_id is not None
