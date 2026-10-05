@@ -9,11 +9,11 @@ WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
 BASELINE_COMMIT: see current git HEAD for the V2-R1 handoff
 V1_SNAPSHOT: f09ab42 / v1.0.0-ai7
-CURRENT_PHASE: V2-6 / N08 — remediation complete; independent re-review pending
+CURRENT_PHASE: V2-6 / N08 — independently accepted and status frozen; N09 planning may begin
 V2_0_PASS: YES
 V2_1_PASS: YES
 V2_5_PASS: YES
-V2_6_PASS: NO
+V2_6_PASS: YES
 ENGINEERING_REDISTRIBUTION_REVIEW: PASS — exact N07 wheel/runtime artifact set only; not legal advice or commercial-release approval
 COMMERCIAL_RELEASE_READY: NO
 N03_PASS: YES — revalidated
@@ -23,12 +23,14 @@ N06_STATUS: PASS — registry/adapter/provenance foundation and R13 local accept
 N07_IMPLEMENTATION: COMPLETE
 N07_TECHNICAL_ACCEPTANCE: PASS
 N07_STATUS: COMPLETE — isolated wheel/runtime supersedes the old GPL executable; 2026-09-26 Gate F/L remain historical only
-N08_IMPLEMENTATION: REMEDIATED
-N08_REVIEW: PENDING_REVIEW — first independent review was FAIL
-N08_STATUS: REMEDIATION_COMPLETE_PENDING_INDEPENDENT_REVIEW
+N08_IMPLEMENTATION: COMPLETE
+N08_REVIEW: PASS — second independent review accepted the remediation
+N08_STATUS: COMPLETE
+N08_ACCEPTED: YES
+N08_ARTIFACT_PROVENANCE_DEBT: R-N08-10 / P3 / NON-BLOCKING
 REAL_MULTI_ENGINE_PROOF: YES
 AI_7_STATUS: SOURCE_SNAPSHOT; real E2E / clean-install AI gates remain open
-NEXT_ALLOWED_WORK: N08 independent re-review
+NEXT_ALLOWED_WORK: N09 planning / implementation may begin after N08 freeze
 UPSTREAM: E:\crawl\MediaCrawler-main
 ```
 
@@ -38,7 +40,7 @@ V2-0 / V2-1 的先前 PASS 在后续审查中被撤销；V2-R1 已以回归测�
 
 CURRENT IMPLEMENTED BASELINE：Task / Result Center / Account Center / Settings / API Connections / 内部 Model Catalog + Router / 单次内存兼容 Agent，以及 N05 的持久 Research 控制面和 N06 的 Engine Registry/Adapter 基础。V2-R1 证明应用只删除自身新建且登记的根、所有受控写入拒绝 reparse/junction、SQLite 读写故障使 scheduler 明确降级且不重复启动；N03 的 UI 会把实际显示的 default/fallback connectionId 传给 Agent，连接测试与 Agent 使用同一 TOOL_AGENT 路由。N04 已将目录声明与当前实际路由的能力快照分开，并加入受限图像/音频请求、资源边界、finish 归一化和跨 SSE 片段脱敏；N06 以 EngineCatalog/Registry/Selector、MediaCrawlerAdapter、任务/Research provenance 和开发/打包一致的结果目录关闭 R13。
 
-N05 已以 SQLite schema v10 保存 `ResearchRun`、`research_attempts` 和 Research 子任务归属；N06 在不改变历史行语义的前提下增加允许引擎集合、任务/attempt 的 engineId/engineVersion 快照，以及只读 `GET /api/engines`。N07 将 `yt-dlp` 作为 catalog-only 的 Windows-x64 可选引擎：每个版本下载固定 SHA-256 的 PyPI wheel 和 CPython 3.13.15 Embedded runtime，使用 product-owned `python313._pth`、全文件 manifest 和无继承环境直接执行 `python.exe -m yt_dlp`。安装根 marker/SQLite root ID、任务 `engine-output/records.jsonl`、与非终态任务互斥的生命周期操作、rollback 和 legacy executable fail-closed migration 均保留。2026-09-26 的 Gate F/L 是旧 PyInstaller executable 的历史溯源，不能证明该新运行时；2026-10-03 的 timestamped Gate F/L 已通过 wheel/runtime 的真实重叠和 installed-app lifecycle 证据。2026-10-03 engineering redistribution review 已对当前实际 artifact 集合 PASS：旧 executable、FFmpeg、pip、Chromium/browser runtime 和额外 yt-dlp optional dependencies 均不属于 N07 实际下载/分发集合；核心 installer 不捆绑 yt-dlp wheel 或 CPython Embedded runtime。N08 已把该控制面交付到桌面 UI：Settings 新增「引擎」页，展示受信 catalog 与已注册引擎的安装状态、版本、健康、能力与启用状态，提供 catalog-only 安装/更新/卸载（带确认）与显式启用/禁用，错误只按安全错误码映射展示；`/api/engine-catalog` 增加 `currentVersion` 投影以推导 updateAvailable。TaskApiClient/http/mock 客户端补齐引擎与 Research `allowedEngineIds` 契约，新 Research 的 omitted allowlist 在创建时由服务端解析并保存实际 IDs；显式非空可信 IDs 保存为允许范围，显式空/未知 IDs 在持久化前拒绝。后续选择仍受当前健康/启用/安装/能力限制。历史 null 不伪造快照，禁止 resume 与新采集。AI Workspace 新增最小 Research 创建、Engine picker、服务端查询/加载与只读历史快照；Engine 刷新按 generation 排序，pending 按 Engine 独立保护。本轮实现已整改，仍待独立复审，V2_6_PASS=NO；R09/R14 保持 OPEN。Research 创建与采集操作均有持久幂等边界，采集归属只能由服务端 Research context 写入；不保存凭据、原始 provider 错误、隐藏推理或完整隐藏 transcript。真实 provider/platform Research E2E 仍未运行。
+N05 已以 SQLite schema v10 保存 `ResearchRun`、`research_attempts` 和 Research 子任务归属；N06 在不改变历史行语义的前提下增加允许引擎集合、任务/attempt 的 engineId/engineVersion 快照，以及只读 `GET /api/engines`。N07 将 `yt-dlp` 作为 catalog-only 的 Windows-x64 可选引擎：每个版本下载固定 SHA-256 的 PyPI wheel 和 CPython 3.13.15 Embedded runtime，使用 product-owned `python313._pth`、全文件 manifest 和无继承环境直接执行 `python.exe -m yt_dlp`。安装根 marker/SQLite root ID、任务 `engine-output/records.jsonl`、与非终态任务互斥的生命周期操作、rollback 和 legacy executable fail-closed migration 均保留。2026-09-26 的 Gate F/L 是旧 PyInstaller executable 的历史溯源，不能证明该新运行时；2026-10-03 的 timestamped Gate F/L 已通过 wheel/runtime 的真实重叠和 installed-app lifecycle 证据。2026-10-03 engineering redistribution review 已对当前实际 artifact 集合 PASS：旧 executable、FFmpeg、pip、Chromium/browser runtime 和额外 yt-dlp optional dependencies 均不属于 N07 实际下载/分发集合；核心 installer 不捆绑 yt-dlp wheel 或 CPython Embedded runtime。N08 已把该控制面交付到桌面 UI：Settings 新增「引擎」页，展示受信 catalog 与已注册引擎的安装状态、版本、健康、能力与启用状态，提供 catalog-only 安装/更新/卸载（带确认）与显式启用/禁用，错误只按安全错误码映射展示；`/api/engine-catalog` 增加 `currentVersion` 投影以推导 updateAvailable。TaskApiClient/http/mock 客户端补齐引擎与 Research `allowedEngineIds` 契约，新 Research 的 omitted allowlist 在创建时由服务端解析并保存实际 IDs；显式非空可信 IDs 保存为允许范围，显式空/未知 IDs 在持久化前拒绝。后续选择仍受当前健康/启用/安装/能力限制。历史 null 不伪造快照，禁止 resume 与新采集。AI Workspace 新增最小 Research 创建、Engine picker、服务端查询/加载与只读历史快照；Engine 刷新按 generation 排序，pending 按 Engine 独立保护。第二次独立复审已关闭 R-N08-01–09，Gates A–O PASS，N08 已正式验收，V2_6_PASS=YES；R09/R14 保持 OPEN。R-N08-10 保留为 artifact provenance schema 的 P3、非阻塞债务。Research 创建与采集操作均有持久幂等边界，采集归属只能由服务端 Research context 写入；不保存凭据、原始 provider 错误、隐藏推理或完整隐藏 transcript。真实 provider/platform Research E2E 仍未运行。
 
 V2 TARGET：版本化 Evidence、更多真实可安装引擎/适配、视频/权重、持久可信报告和三导航仍是后续目标。未来目标是多个可安装引擎，MediaCrawler 只是其中一个；用户将可安装、更新、卸载、启用/禁用，并为每次 Research 选择允许的引擎集合。N06 已交付 Registry foundation、MediaCrawlerAdapter、fake-engine 架构证明和只读 Engine API；N07 已交付首个真实可安装可选引擎并完成工程验收；N08 已交付桌面引擎管理 UI（Settings「引擎」页）与最小持久 Research 创建/查询 UI；完整 N16 仍未交付。N04 仅覆盖 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 的模型契约与受限内部图像/音频基础；它不宣称用户媒体上传、视频分析、抽帧、字幕、时间轴证据或视频研究流程。下一开发阶段范围以 Deep Review 的执行表为准。
 
@@ -62,9 +64,9 @@ Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 
 3. 按用户本轮范围推进，沿用 TaskService、Scheduler、Gateway、PlatformAdapter、ResultService 和 DesktopRuntime 边界。
 4. 运行与改动匹配的验证，交付时更新当前状态。已通过的七平台、installer 和历史审计仅在相关改动或明确要求下重跑。
 
-## N08 首审整改交接
+## N08 closeout / status freeze
 
-首审 FAIL（2 个 P1、7 个阻断验收的 P2）。R-N08-01 至 R-N08-09 当前均为 FIX_IMPLEMENTED，最终关闭由独立复审判断。见 [Finding Closure Implementation Matrix 与可重复证据](docs/N08_REMEDIATION.md)。本轮未修改 N07 lifecycle、Selector 算法、runtime、installer、Tauri 启动或 Gate F/L harness；继续引用下方冻结 N07 证据，未重跑 F/L。下一步仅为 N08 independent re-review。
+首审 FAIL（2 个 P1、7 个阻断验收的 P2）后的整改已由第二次独立复审通过：R-N08-01 至 R-N08-09 全部 CLOSED，N08_REVIEW=PASS、N08_ACCEPTED=YES、V2_6_PASS=YES，Gates A–O 均 PASS。见 [N08 remediation and acceptance record](docs/N08_REMEDIATION.md)。复审确认本次整改未修改 N07 lifecycle、Selector 算法、runtime、installer、Tauri 启动或 Gate F/L harness，因此未重跑 Gate F/L。R-N08-10 保留为 P3、非阻塞 artifact provenance schema 债务；下一步可进行 N09 planning，但本次 freeze 不开始 N09。
 
 ## 最近验证
 
@@ -84,16 +86,16 @@ Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 
 | ENGINEERING_REDISTRIBUTION_REVIEW | Historical executable review BLOCKED；旧 runtime 结论不迁移到最终 wheel/runtime |
 | N08 full regression（2026-10-03） | Python 434 passed / 4 skipped / 1 warning；Frontend 61/61 passed；Frontend build PASS；Rust cargo check PASS；Rust cargo test 5 passed；compileall PASS；root 与 packaging `uv.lock` PASS；`git diff --check` PASS（仅 LF/CRLF warning） |
 
-### N08 first-review remediation verification（2026-10-05）
+### N08 remediation verification and independent acceptance（2026-10-05）
 
 | 验证 | 结果 |
 | --- | --- |
 | Python full | 447 passed / 4 skipped / 1 existing TestClient deprecation warning；首次默认临时目录 cleanup 权限失败，fresh `--basetemp` 完整重跑 exit 0 |
 | Frontend test / build | 86 passed / production build PASS；既有大 chunk 提示 |
 | Rust / compileall / locks | cargo check PASS；cargo test 5 passed；compileall、root/packaging lock PASS |
-| N08 integration | `data/n08-e2e/20261004T174440Z-ad852eba/artifact.json`：21/21 checks true，automatedPass=true，临时 DB 已清理；合成外部 adapters，不代表真实平台/provider 或 installed-app 验收 |
+| N08 integration | 目标 artifact 与当前 HEAD 独立重跑均为 21/21 checks true、automatedPass=true，临时 DB 已清理；合成外部 adapters，不代表真实平台/provider 或 installed-app 验收。R-N08-10 记录 artifact schema 缺少 commit/command/platform/timestamps 的 P3 provenance debt |
 | Focused / matrix / diff | Research/Engine/API 41 passed；Engine UI 17、Research UI 12、Http/Mock 28 passed；[完整整改报告](docs/N08_REMEDIATION.md)；diff check PASS |
-| Acceptance | N08_REVIEW=PENDING_REVIEW；V2_6_PASS=NO；下一步为独立复审 |
+| Acceptance | N08_IMPLEMENTATION=COMPLETE；N08_REVIEW=PASS；N08_ACCEPTED=YES；V2_6_PASS=YES；Gates A–O PASS；下一步可进行 N09 planning，不在本次 closeout 开始 |
 
 ### Remediated N07 technical evidence（2026-10-03）
 

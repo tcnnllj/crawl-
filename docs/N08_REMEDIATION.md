@@ -1,29 +1,36 @@
-# N08 FIRST-REVIEW REMEDIATION REPORT
+# N08 REMEDIATION AND ACCEPTANCE RECORD
 
 N07 baseline: `c0739e2b201f0d0c5250f71050a4723fb14633b2`.
 N08 original: `715b2e1407364b5d4ddcca4edf34a1289e8d61d8`.
 First independent review: FAIL, two P1 and seven acceptance-blocking P2.
+Second independent re-review: PASS; R-N08-01–09 are CLOSED.
 
-Date: 2026-10-05 (Asia/Shanghai). Branch: main. Remediation commit: the commit
-containing this report; resolve with `git rev-parse HEAD`.
+Date: 2026-10-05 (Asia/Shanghai). Branch: main. Remediation commit:
+`8ca7938d1df9260d12b6a90bf65fdfc7a669411c`.
 
-Implementation status: REMEDIATED. Independent review status: PENDING_REVIEW
-(first review was FAIL). V2_6_PASS=NO. Commercial release readiness remains NO. This document records implementation, never independently
-closes a finding. N09 is outside this work.
+Implementation status: COMPLETE. Independent review status: PASS. N08_ACCEPTED=YES
+and V2_6_PASS=YES. Gates A–O passed. Commercial release readiness remains NO.
+This closeout records acceptance without closing R09/R14 or starting N09.
 
 ## Finding closure implementation matrix
 
-| Finding | Root cause | Minimal fix implemented | Changed files | Verification | Implementation status |
+| Finding | Root cause | Minimal fix implemented | Changed files | Verification | Final status |
 | --- | --- | --- | --- | --- | --- |
-| R-N08-01 | Empty list normalized into unrestricted default | Reject explicit empty before persistence or idempotency replay | backend/research.py, backend/api.py, mockTaskApi.ts | API negative: safe 4xx, no rows/tasks/model calls/key occupancy | FIX_IMPLEMENTED |
-| R-N08-02 | Default remains null and uses mutable registry | Resolve eligible IDs only for a newly created Research; separate original request fingerprint from frozen snapshot | backend/research.py, mockTaskApi.ts, task.ts | Create z, enable a, reopen same SQLite, replay/resume: frozen z, provenance and budget retained | FIX_IMPLEMENTED |
-| R-N08-03 | Types shipped without a visible persistent flow | Minimal Research create/detail section in existing AI surface | researchPane.tsx, pages.tsx | Default/explicit picker, empty prevention, create/detail/reload/historical snapshot UI | FIX_IMPLEMENTED |
-| R-N08-04 | No trusted-ID validation at create boundary | Registry membership validation before persistence/queue | backend/research.py, backend/api.py, mockTaskApi.ts | Unknown generic ID fails safely without rows/tasks/model calls | FIX_IMPLEMENTED |
-| R-N08-05 | Concurrent refreshes applied without ordering | Refresh generation and unmount protection | pages.tsx | Delayed old GET cannot replace post-update projection | FIX_IMPLEMENTED |
-| R-N08-06 | Single busy ID represents multiple actions | Per-engine pending ref/state with synchronous duplicate guard | pages.tsx | Three-engine fixture; A/B pending; completing B never unlocks A; duplicate/conflicting A call blocked | FIX_IMPLEMENTED |
-| R-N08-07 | Installed retained mistaken for usable | Fact-only retained-install wording | pages.tsx | Unhealthy/disabled retained install never promises usability | FIX_IMPLEMENTED |
-| R-N08-08 | Happy-path mocks and weak reload assertions | Contract/component scenarios first, medium-complexity API→SQLite→Scheduler E2E and safe artifact | tests/test_research.py, enginesPane.test.tsx, researchPane.test.tsx, httpTaskApi.test.ts, mockTaskApi.test.ts, scripts/n08_e2e.py | Failure modes below; existing full regression and focused suites | FIX_IMPLEMENTED |
-| R-N08-09 | Self-reported implementation treated as acceptance | Correct status/contract/docs; preserve debt and frozen N07 evidence | HANDOFF, SDD, README, Engine Lifecycle, API Control Plane, Desktop Architecture, Deep Review | No N08 accepted/COMPLETE/PASS or NEXT N09 claims; R09/R14 OPEN | FIX_IMPLEMENTED |
+| R-N08-01 | Empty list normalized into unrestricted default | Reject explicit empty before persistence or idempotency replay | backend/research.py, backend/api.py, mockTaskApi.ts | API negative: safe 4xx, no rows/tasks/model calls/key occupancy | CLOSED |
+| R-N08-02 | Default remains null and uses mutable registry | Resolve eligible IDs only for a newly created Research; separate original request fingerprint from frozen snapshot | backend/research.py, mockTaskApi.ts, task.ts | Create z, enable a, reopen same SQLite, replay/resume: frozen z, provenance and budget retained | CLOSED |
+| R-N08-03 | Types shipped without a visible persistent flow | Minimal Research create/detail section in existing AI surface | researchPane.tsx, pages.tsx | Default/explicit picker, empty prevention, create/detail/reload/historical snapshot UI | CLOSED |
+| R-N08-04 | No trusted-ID validation at create boundary | Registry membership validation before persistence/queue | backend/research.py, backend/api.py, mockTaskApi.ts | Unknown generic ID fails safely without rows/tasks/model calls | CLOSED |
+| R-N08-05 | Concurrent refreshes applied without ordering | Refresh generation and unmount protection | pages.tsx | Delayed old GET cannot replace post-update projection | CLOSED |
+| R-N08-06 | Single busy ID represents multiple actions | Per-engine pending ref/state with synchronous duplicate guard | pages.tsx | Three-engine fixture; A/B pending; completing B never unlocks A; duplicate/conflicting A call blocked | CLOSED |
+| R-N08-07 | Installed retained mistaken for usable | Fact-only retained-install wording | pages.tsx | Unhealthy/disabled retained install never promises usability | CLOSED |
+| R-N08-08 | Happy-path mocks and weak reload assertions | Contract/component scenarios first, medium-complexity API→SQLite→Scheduler E2E and safe artifact | tests/test_research.py, enginesPane.test.tsx, researchPane.test.tsx, httpTaskApi.test.ts, mockTaskApi.test.ts, scripts/n08_e2e.py | Failure modes below; existing full regression and focused suites | CLOSED |
+| R-N08-09 | Self-reported implementation treated as acceptance | Correct status/contract/docs; preserve debt and frozen N07 evidence | HANDOFF, SDD, README, Engine Lifecycle, API Control Plane, Desktop Architecture, Deep Review | Independent acceptance status freeze; R09/R14 remain OPEN | CLOSED |
+
+## Closeout evidence-provenance debt
+
+| Finding | Severity | Status | Scope and disposition |
+| --- | --- | --- | --- |
+| R-N08-10 | P3 | OPEN / NON-BLOCKING | The N08 E2E artifact schema omits commit, command, platform, and run timestamps. Independent current-HEAD reruns supplied acceptance evidence, so this does not block N08; improve the artifact schema in later evidence work without changing the N08 runtime. |
 
 ## Failure modes recorded before production changes
 
@@ -214,16 +221,17 @@ model lifecycle tool was added. UI remains projection/action-only.
 ## Documentation truth and review debt
 
 HANDOFF, SDD, Deep Review, Engine Lifecycle, API Control Plane, Desktop
-Architecture and README were updated for the actual contract, minimal UI and
-pending-review status. None declares this implementation independently accepted
-or authorizes N09. Legacy null is not called a frozen default snapshot.
+Architecture and README were updated for the accepted contract, minimal UI and
+final status freeze. They record N08_ACCEPTED=YES and V2_6_PASS=YES without
+claiming that R09/R14, full N16 UX, or commercial release are complete. Legacy
+null is not called a frozen default snapshot.
 
 Debt remains: R01 CLOSED, R02 CLOSED, R03 CLOSED, R04 OPEN, R05 CLOSED,
 R06 OPEN, R07 OPEN, R08 CLOSED, R09 OPEN, R10 OPEN, R11 OPEN, R12 OPEN,
 R13 CLOSED, R14 OPEN, R15 OPEN, R16 CLOSED. In particular, this minimal card
 never closes R09/R14's full N16 requirements.
 
-## Gate self-check (not independent acceptance)
+## Gates confirmed by independent acceptance
 
 | Gate | Implementation self-check | Evidence |
 | --- | --- | --- |
@@ -241,21 +249,23 @@ never closes R09/R14's full N16 requirements.
 | L — Safe Error UX | PASS | Fixed code mapping; no raw secret/error rendering; retained installation factual |
 | M — Refresh / Persistence | PASS | Stale/unmount generation checks, exact optional remount, Research server reload |
 | N — Tests / Regression | PASS | Tests-first RED, 447 Python/86 frontend/5 Rust, 21-check integration |
-| O — Documentation Truth | PASS | Seven documents corrected, R09/R14 OPEN, V2_6_PASS=NO |
+| O — Documentation Truth | PASS | Closeout documents record N08 COMPLETE/PASS/ACCEPTED, R09/R14 OPEN, V2_6_PASS=YES and commercial readiness NO |
 
 ## Delivery status
 
 ```text
-N08_IMPLEMENTATION: REMEDIATED
-N08_REVIEW: PENDING_REVIEW
-V2_6_PASS: NO
-N08_STATUS: REMEDIATION_COMPLETE_PENDING_INDEPENDENT_REVIEW
+N08_IMPLEMENTATION: COMPLETE
+N08_REVIEW: PASS
+N08_ACCEPTED: YES
+V2_6_PASS: YES
+N08_STATUS: COMPLETE
 COMMERCIAL_RELEASE_READY: NO
-NEXT_ALLOWED_WORK: N08 independent re-review
+NEXT_ALLOWED_WORK: N09 planning / implementation may begin after N08 freeze
 ```
 
-All R-N08-01…09 statuses are FIX_IMPLEMENTED. Only independent re-review can
-close them. Authorized Git delivery is a normal commit and push to origin/main;
-actual hash/remote/clean-tree results are recorded in the final delivery report.
+R-N08-01–09 are CLOSED. R-N08-10 remains OPEN / P3 / NON-BLOCKING. Authorized
+Git delivery is a normal commit and push to origin/main; actual hash/remote/
+clean-tree results are recorded in the final delivery report.
 
-N08 remediation is complete and ready for independent Codex re-review.
+N08 is formally accepted and frozen. N09 may be planned, but is not started by
+this closeout.

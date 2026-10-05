@@ -254,9 +254,11 @@ invented. Full N16 navigation and AI-only migration remain future work.
 Lifecycle actions remain outside `ToolRegistry`, so no model/agent can
 install, update, uninstall, enable, or disable an engine.
 
-N08 implementation is REMEDIATED / PENDING_REVIEW; V2_6_PASS=NO. The first
-independent review was FAIL; [remediation evidence](N08_REMEDIATION.md) is an
-implementation self-check, not acceptance.
+N08 is COMPLETE / PASS: its second independent review closed R-N08-01–09,
+accepted the remediation, and supports V2_6_PASS=YES. [The N08 acceptance
+record](N08_REMEDIATION.md) preserves R-N08-10 as a non-blocking P3 artifact
+provenance-schema debt. This does not change commercial release readiness,
+which remains NO.
 
 ## Network and execution boundary
 

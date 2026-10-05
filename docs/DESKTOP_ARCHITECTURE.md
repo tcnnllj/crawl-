@@ -33,7 +33,7 @@ The UI is Simplified Chinese. Status labels are centralized and mirror all backe
 
 ## Task client boundary
 
-Components obtain `TaskApiClient` from `TaskApiProvider`. The interface covers health, platforms, accounts, tasks, results, settings, diagnostics, AI provider presets, AI connections/credentials/connection tests/Agent runs, persistent Research create/list/detail/cancel/resume (including `allowedEngineIds`), the engine control plane (trusted catalog list and catalog-only install/update/uninstall/enable/disable), legacy AI model profiles, logs, and event subscription. Components contain no `fetch`, `WebSocket`, Python, SQLite, or CLI knowledge. N05 supplies the typed Research client contract. N08 supplies the Settings Engines tab and, after first-review remediation, a minimal persistent Research create/detail section alongside the existing one-shot Agent.
+Components obtain `TaskApiClient` from `TaskApiProvider`. The interface covers health, platforms, accounts, tasks, results, settings, diagnostics, AI provider presets, AI connections/credentials/connection tests/Agent runs, persistent Research create/list/detail/cancel/resume (including `allowedEngineIds`), the engine control plane (trusted catalog list and catalog-only install/update/uninstall/enable/disable), legacy AI model profiles, logs, and event subscription. Components contain no `fetch`, `WebSocket`, Python, SQLite, or CLI knowledge. N05 supplies the typed Research client contract. Accepted N08 supplies the Settings Engines tab and a minimal persistent Research create/detail section alongside the existing one-shot Agent.
 
 `MockTaskApiClient` remains available for browser development and unit tests. Tauri uses `HttpTaskApiClient`, which owns fetch/WebSocket transport, authentication, error mapping, finite reconnect, and cleanup. Leaving task detail unsubscribes its listener.
 
@@ -75,7 +75,7 @@ request. An idempotency conflict preserves uncertainty (the default connection
 may have changed). Loading another Research is blocked during submission.
 Detail refreshes use generation/unmount guards, reload from the server on
 remount, and show the saved creation snapshot independently of Settings.
-N08 is REMEDIATED / PENDING_REVIEW, V2_6_PASS=NO; R09/R14 remain OPEN.
+N08 is COMPLETE / PASS, N08_ACCEPTED=YES and V2_6_PASS=YES; R09/R14 remain OPEN. R-N08-10 is a non-blocking P3 artifact-provenance-schema debt.
 
 ## Runtime integration
 
