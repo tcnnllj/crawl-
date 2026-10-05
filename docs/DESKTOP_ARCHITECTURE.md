@@ -62,6 +62,15 @@ contract (`allowedEngineIds` on creation and the frozen read-only projection
 on the detail response, plus per-attempt engine provenance); the Research
 create/detail section now uses those contracts inside the existing AI Workspace. Full N16 navigation, reports and AI-only migration remain future work.
 
+N09 adds additive evidence fields to the same Result Center projections: task
+result datasets carry `evidenceStatus` / `evidenceVersions`, and each record
+page item carries an optional `evidence` anchor (evidenceId,
+evidenceVersionId, integrityStatus, logicalIdentity, provenance) that is
+`null` for pre-N09 legacy records. The Result Center UI behavior is
+unchanged; the typed client mirrors the new optional fields, and the UI
+renders no filesystem path, fingerprint, or snapshot content. Evidence
+statuses refresh on record reads; see [Evidence](EVIDENCE.md).
+
 Engine refreshes carry a monotonically increasing generation; stale success
 and error responses and unmounted completions are ignored. A synchronous
 per-engine pending Set blocks duplicate/conflicting actions while allowing

@@ -3,13 +3,22 @@ from __future__ import annotations
 import csv
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 from uuid import uuid4
 
 from .contract import redact_text, sanitize_recursive
+from .evidence import (
+    SCHEMA_VERSION,
+    EvidenceIntegrityStatus,
+    EvidenceReference,
+    EvidenceVersion,
+    build_evidence_snapshot,
+    content_fingerprint,
+)
+from .evidence_repository import SQLiteEvidenceRepository, snapshot_to_json
 from .path_safety import PathSafetyError, assert_contained_without_reparse, ensure_directory, ensure_file_target
 from .platforms import get_platform_adapter
 from .result import (
@@ -47,6 +56,7 @@ class ResultService:
         data_root: Path,
         folder_opener: Callable[[Path], None] | None = None,
         result_root: Path | None = None,
+        evidence_repository: SQLiteEvidenceRepository | None = None,
     ):
         self.repository = repository
         self.task_repository = task_repository
@@ -57,6 +67,9 @@ class ResultService:
         self.result_roots = {self.result_root}
         self._captures: dict[str, dict[Path, _FileState] | Exception] = {}
         self._folder_opener = folder_opener or self._default_folder_opener
+        self.evidence_repository = evidence_repository or SQLiteEvidenceRepository(
+            getattr(task_repository, "path", Path(self.data_root) / "app.db")
+        )
 
     def add_data_root(self, path: Path) -> None:
         self.data_root = Path(os.path.abspath(path))
@@ -111,6 +124,11 @@ class ResultService:
                 result_id, task.id, task.platform, task.crawler_type, task.status.value, status, utc_now(), files=files
             )
             self.repository.save(result)
+            try:
+                self._capture_evidence(task, files)
+            except Exception:
+                # Evidence failure must never degrade the Result Center result.
+                pass
             return result
         except Exception as exc:
             result = TaskResult(
@@ -119,6 +137,78 @@ class ResultService:
             )
             self.repository.save(result)
             return result
+
+    def _capture_evidence(self, task: CrawlerTask, files: list[ResultFile]) -> None:
+        """Capture immutable evidence for the task-owned ranges that were just indexed.
+
+        Runs inside the trusted ResultService boundary; never exposed to AI.
+        Per-file failures degrade that dataset's evidence to a safe marker and
+        never break the Result Center result itself.
+        """
+        if self.evidence_repository is None:
+            return
+        captured_at = utc_now()
+        for file in files:
+            try:
+                if file.format == "excel":
+                    self._mark_dataset(
+                        task, file, EvidenceIntegrityStatus.UNVERIFIABLE.value, captured_at
+                    )
+                    continue
+                self._capture_evidence_file(task, file, captured_at)
+            except ResultParseError:
+                self._mark_dataset(task, file, EvidenceIntegrityStatus.PARSE_ERROR.value, captured_at)
+            except Exception:
+                self._mark_dataset(task, file, EvidenceIntegrityStatus.UNVERIFIABLE.value, captured_at)
+
+    def _mark_dataset(
+        self, task: CrawlerTask, file: ResultFile, status: str, captured_at: datetime
+    ) -> None:
+        try:
+            self.evidence_repository.upsert_dataset_marker(
+                task.id, file.dataset_type, file.id, status, captured_at.isoformat()
+            )
+        except Exception:
+            pass
+
+    def _capture_evidence_file(
+        self, task: CrawlerTask, file: ResultFile, captured_at: datetime
+    ) -> None:
+        adapter = get_platform_adapter(task.platform)
+        for ordinal, safe in self._task_records_with_ordinals(file):
+            sanitized = self._sanitize(safe)
+            fingerprint = content_fingerprint(sanitized)
+            snapshot = build_evidence_snapshot(
+                adapter, file.dataset_type, sanitized,
+                task_id=task.id, dataset_id=file.id, ordinal=ordinal,
+                engine_id=task.engine_id, engine_version=task.engine_version,
+                operation=task.crawler_type, captured_at=captured_at,
+                content_hash=fingerprint,
+            )
+            self.evidence_repository.capture_version(EvidenceVersion(
+                evidence_version_id=f"evidencev_{uuid4().hex}",
+                evidence_id=snapshot["logicalIdentity"],
+                schema_version=SCHEMA_VERSION,
+                platform=task.platform,
+                dataset_type=file.dataset_type,
+                platform_record_id=snapshot["platformRecordId"],
+                logical_identity=snapshot["logicalIdentity"],
+                task_id=task.id,
+                dataset_id=file.id,
+                record_ordinal=ordinal,
+                engine_id=task.engine_id,
+                engine_version=task.engine_version,
+                operation=task.crawler_type,
+                captured_at=captured_at,
+                content_hash=fingerprint,
+                integrity_status=(
+                    EvidenceIntegrityStatus.VERIFIED.value
+                    if fingerprint else EvidenceIntegrityStatus.UNVERIFIABLE.value
+                ),
+                snapshot_json=snapshot_to_json(snapshot),
+                created_at=captured_at,
+            ))
+        self._mark_dataset(task, file, EvidenceIntegrityStatus.VERIFIED.value, captured_at)
 
     def _snapshot(self, task: CrawlerTask) -> dict[Path, _FileState]:
         save_format = str(task.configuration.get("saveOption", "jsonl")).lower()
@@ -242,13 +332,30 @@ class ResultService:
         return self._verify(self.repository.get_for_task(task_id))
 
     def _verify(self, result: TaskResult) -> TaskResult:
-        try:
-            valid = all(self._indexed_path(file).is_file() for file in result.files)
-        except ResultFileMissingError:
-            valid = False
-        if result.files and not valid:
+        missing_files: list[ResultFile] = []
+        for file in result.files:
+            try:
+                valid = self._indexed_path(file).is_file()
+            except ResultFileMissingError:
+                valid = False
+            if not valid:
+                missing_files.append(file)
+        if missing_files:
             self.repository.mark_missing(result.task_id)
             result.status = ResultStatus.MISSING
+            if self.evidence_repository is not None:
+                for file in missing_files:
+                    try:
+                        self.evidence_repository.mark_status_above(
+                            result.task_id, file.dataset_type, -1,
+                            EvidenceIntegrityStatus.MISSING.value,
+                        )
+                        self.evidence_repository.update_dataset_status(
+                            result.task_id, file.dataset_type,
+                            EvidenceIntegrityStatus.MISSING.value,
+                        )
+                    except Exception:
+                        pass
         return result
 
     def get_records(
@@ -259,16 +366,87 @@ class ResultService:
         total = 0
         wanted = query.casefold().strip()
         adapter = get_platform_adapter(self.task_repository.get(task_id).platform)
-        for safe in self._task_records(file):
+        evidence_rows = self._evidence_rows(file)
+        evidence_changes: list[tuple[str, str]] = []
+        last_ordinal = -1
+        for ordinal, safe in self._task_records_with_ordinals(file):
+            last_ordinal = max(last_ordinal, ordinal)
             normalized = adapter.normalize_result(file.dataset_type, safe)
             if wanted and wanted not in " ".join(
                 str(normalized.get(key, "")) for key in ("title", "content", "author")
             ).casefold():
                 continue
+            evidence = self._record_evidence(file, ordinal, safe, evidence_rows, evidence_changes)
             if offset <= total < offset + limit:
-                records.append(ResultRecord(normalized, safe))
+                records.append(ResultRecord(normalized, safe, evidence))
             total += 1
+        if self.evidence_repository is not None:
+            try:
+                if evidence_changes:
+                    self.evidence_repository.update_statuses(evidence_changes)
+                # Truncation: versions beyond the source's current last ordinal
+                # can no longer be read from the file; snapshots stay immutable.
+                if any(row.record_ordinal > last_ordinal for row in evidence_rows.values()):
+                    self.evidence_repository.mark_status_above(
+                        task_id, file.dataset_type, last_ordinal,
+                        EvidenceIntegrityStatus.MISSING.value,
+                    )
+            except Exception:
+                # Evidence status persistence is a cache of what the read just
+                # verified in memory; it must not break the Result Center read.
+                pass
         return records, total
+
+    def _evidence_rows(self, file: ResultFile) -> dict[int, EvidenceVersion]:
+        if self.evidence_repository is None:
+            return {}
+        try:
+            return {
+                row.record_ordinal: row
+                for row in self.evidence_repository.list_for_dataset(file.task_id, file.dataset_type)
+            }
+        except Exception:
+            # A broken evidence repository must not break Result Center reads.
+            return {}
+
+    @staticmethod
+    def _record_evidence(
+        file: ResultFile,
+        ordinal: int,
+        safe: dict[str, Any],
+        evidence_rows: dict[int, EvidenceVersion],
+        changes: list[tuple[str, str]],
+    ) -> EvidenceReference | None:
+        row = evidence_rows.get(ordinal)
+        if row is None:
+            return None
+        status = row.integrity_status
+        if row.content_hash is None:
+            status = EvidenceIntegrityStatus.UNVERIFIABLE.value
+        else:
+            fingerprint = content_fingerprint(safe)
+            if fingerprint is None:
+                status = EvidenceIntegrityStatus.UNVERIFIABLE.value
+            elif fingerprint == row.content_hash:
+                status = EvidenceIntegrityStatus.VERIFIED.value
+            else:
+                status = EvidenceIntegrityStatus.CHANGED.value
+        if status != row.integrity_status:
+            changes.append((row.evidence_version_id, status))
+            row = replace(row, integrity_status=status)
+        return EvidenceReference(
+            evidence_id=row.evidence_id,
+            evidence_version_id=row.evidence_version_id,
+            integrity_status=status,
+            logical_identity=row.logical_identity,
+            provenance=row.provenance(),
+        )
+
+    def evidence_dataset_summary(self, task_id: str, file: ResultFile) -> tuple[str, int]:
+        """Dataset-level integrity status plus version count for API projection."""
+        if self.evidence_repository is None:
+            return EvidenceIntegrityStatus.LEGACY_UNVERIFIABLE.value, 0
+        return self.evidence_repository.dataset_status(task_id, file.dataset_type)
 
     def export(self, task_id: str, dataset_id: str, output_format: str) -> tuple[Path, int]:
         if output_format not in {"json", "jsonl", "csv"}:
@@ -316,6 +494,11 @@ class ResultService:
                     pass
 
     def _task_records(self, file: ResultFile) -> Iterator[dict[str, Any]]:
+        for _, raw in self._task_records_with_ordinals(file):
+            yield raw
+
+    def _task_records_with_ordinals(self, file: ResultFile) -> Iterator[tuple[int, dict[str, Any]]]:
+        """Task-owned records with their absolute source-file ordinals."""
         path = self._indexed_path(file)
         end = file.start_record + file.record_count
         for index, raw in enumerate(self._iter_records(path)):
@@ -323,7 +506,7 @@ class ResultService:
                 continue
             if index >= end:
                 break
-            yield self._sanitize(raw)
+            yield index, self._sanitize(raw)
 
     @staticmethod
     def _write_export(

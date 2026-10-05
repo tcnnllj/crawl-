@@ -46,7 +46,7 @@
 | R01 | P1 | 清理数据会删除自选根目录中应用未创建的同名平台目录 | CLOSED — V2-R1 revalidated（V2-0 结论曾撤销） |
 | R02 | P1 | exports junction 可使导出写到可信根外 | CLOSED — V2-R1 revalidated（V2-0 结论曾撤销） |
 | R03 | P1 | AI 创建任务未应用全局代理等设置，账号 busy 规则也不一致 | CLOSED — V2-0 |
-| R04 | P1 | 原路径文件替换后，历史任务仍读取新内容并显示可用 | 已复现 |
+| R04 | P1 | 原路径文件替换后，历史任务仍读取新内容并显示可用 | 已复现；N09 修复实现完成，FIX_IMPLEMENTED_PENDING_REVIEW（独立审核前不 CLOSED） |
 | R05 | P1 | 快照写失败可终止唯一调度 worker，后续任务持续排队 | CLOSED — V2-R1 revalidated（V2-0 结论曾撤销） |
 | R06 | P1 | 已校验的来源与报告未作为权威产物交付到最终界面 | 静态确认，部分契约已复现 |
 | R07 | P2 | 预览、导出和结果捕获同步阻塞控制面，分页扫描完整数据 | 已测量 |
@@ -67,7 +67,7 @@
 | R01 | CLOSED — V2-R1 revalidated | N01 | V2-0 初判 CLOSED 后重开；`tests/test_settings.py` 覆盖 pre-existing collision 不认领、owner/root-ID、marker replacement、parent/root substitution 与 clear preservation |
 | R02 | CLOSED — V2-R1 revalidated | N01 | V2-0 初判 CLOSED 后重开；`tests/test_results.py`、`tests/test_tasks.py`、`tests/test_runtime.py` 覆盖 root/task/log/export/account/package reparse 边界 |
 | R03 | CLOSED — V2-0 | N02 | `tests/test_tool_registry.py` 比较 HTTP / ToolRegistry / direct TaskService effective config，并覆盖 account busy 一致拒绝 |
-| R04 | OPEN | N09 Versioned Evidence | Not fixed in V2-0; historical content replacement remains future Evidence work |
+| R04 | FIX_IMPLEMENTED_PENDING_REVIEW | N09 Versioned Evidence | N09 实现：不可变 EvidenceVersion、canonical 指纹、幂等 capture、changed/missing/unverifiable/legacy_unverifiable 状态与读取路径就地验证；replace/reorder/truncate/append/legacy 回归全绿（tests/test_evidence.py、scripts/n09_e2e.py 19/19）。CLOSED 需 Codex 独立审核 |
 | R05 | CLOSED — V2-R1 revalidated | N02 | V2-0 初判 CLOSED 后重开；`tests/test_tasks.py` 覆盖 queue/read/write、post-launch、wait、snapshot/log/result capture fault、health 与无重复启动 |
 | R06 | OPEN | N15 Sourced Report Delivery | Not fixed in V2-0 |
 | R07 | OPEN | N18 Performance Baseline | Not fixed in V2-0 |
@@ -132,6 +132,8 @@ Result Center 以共享日文件的 start_record / record_count 表示任务范�
 建议：短期给已归属范围增加内容指纹和文件身份，识别覆盖、截断和重排并标记 changed/unverifiable。共享文件正常追加时应允许读取原范围，不能仅比较整文件哈希或 mtime 就误判。长期优先让新任务写入各自目录；如果需要脱敏快照或不可变数据副本，由 ResultService 创建并管理，不由 AI 读取任意文件。该方案会改变当前共享文件契约，应先更新 SDD 与迁移规则。
 
 验收：覆盖、重排、截断被检测；同日追加不影响旧任务；报告引用对应固定内容版本；遇到无法验证的历史数据时清楚显示限制。
+
+**N09 实现（2026-10-05）**：按上述方向在 schema v11 交付版本化 Evidence——canonical SHA-256 指纹（非整文件 hash、非 mtime/size）、不可变 EvidenceVersion snapshot、幂等 capture（同指纹不新增、异指纹只标记 changed 不洗白 mutation）、verified/changed/missing/unverifiable/parse_error/legacy_unverifiable 状态、跨引擎 provenance 全保留、legacy 数据诚实标记 unverifiable。pre-fix 复现脚本记录四个 failure mode；`tests/test_evidence.py` 24 项回归与 `scripts/n09_e2e.py` 19/19 checks 全绿。Analysis SourceRef 增加 evidenceId/evidenceVersionId/integrityStatus 可选字段（N15 引用基础），并修复 recordId 缺失/重复/fallback 冲突与分页绝对 ordinal。详见 [Evidence](EVIDENCE.md)。R04 = FIX_IMPLEMENTED_PENDING_REVIEW，等待 Codex 独立审核后才可 CLOSED。
 
 **R05 · 辅助快照故障会拖垮整个队列**
 
@@ -625,7 +627,7 @@ SDD 仍将无持久研究/报告、真实模型/平台验收和视频工作流�
 | N06 | DONE：Installable Multi-Engine Registry Foundation；引擎注册、安装状态、能力矩阵、MediaCrawlerAdapter、统一输出和安全账号引用 | engine.py、runtime.py、platforms.py、task/research repository、api.py | N02 | 3–4 | 多 fake engine 泛化；无隐藏 MediaCrawler fallback；dev/release 输出一致；启用状态、选择、Task/Research 版本快照，覆盖 R13 |
 | N07 | COMPLETE：catalog-only yt-dlp wheel/runtime 安装、适配与受控切换已实现；2026-10-03 新 Gate F、installed-app Gate L、最终回归、strict upstream verification 和 engineering redistribution review 已通过，历史 executable Gate F/Gate L 不迁移为新证据；commercial release 仍为 NO | engine.py、runtime.py、task/result service、api.py、packaging | N06 | 4–7 | 至少两个独立真实引擎有一项重叠平台/操作通过；停止、部分结果、去重、exact artifact inventory、license/notices retention 和 redistribution engineering review 均已验证 |
 | N08 | COMPLETE（N08_IMPLEMENTATION=COMPLETE，N08_REVIEW=PASS，N08_ACCEPTED=YES，V2_6_PASS=YES）：Engine 管理 + 创建时冻结 Research 允许集合 + 当前 AI Workspace 内最小持久创建/查询/历史快照区；N09 可被规划，但本次 closeout 未开始 N09 | research.py、api.py、pages.tsx、researchPane.tsx、task.ts、http/mock客户端、tests、scripts/n08_e2e.py、docs | N03、N04、N06 | 2–3 | R-N08-01…09 CLOSED，Gates A–O PASS，证据见 [验收记录](N08_REMEDIATION.md)；R-N08-10 为 artifact provenance schema 的非阻塞 P3；R09/R14 OPEN，不关闭完整 N16 |
-| N09 | 版本化 Evidence/记录索引、统一身份/时间/指标/关系 | result_service/repository、result.py、归一化映射 | N02、N06 | 3–5 | 原文件替换可识别；新任务不串数据；跨引擎去重不丢来源，覆盖 R04 |
+| N09 | IMPLEMENTED_PENDING_REVIEW：版本化 Evidence/记录索引、统一身份/时间/指标/关系（schema v11、evidence_versions/evidence_datasets、幂等 capture、canonical 指纹、六态完整性、Analysis SourceRef 锚定与 recordId 冲突修复）；R04=FIX_IMPLEMENTED_PENDING_REVIEW，本地回归与 n09_e2e 19/19 全绿，见 [Evidence](EVIDENCE.md) | result_service/repository、result.py、归一化映射、evidence.py/evidence_repository.py、analysis_service.py、api.py | N02、N06 | 3–5 | 原文件替换可识别；新任务不串数据；跨引擎去重不丢来源，覆盖 R04 |
 | N10 | 多平台批次规划、去重/转载/独立组、全量处理计数和分层分析 | ResearchService、AnalysisService、ToolRegistry | N05、N09 | 3–5 | 突破单数据集200条限制；已采集与已分析分开统计；长记录不整页消失，覆盖 R11 |
 | N11 | 接通平台媒体获取、字幕/音轨/抽帧、缓存与作业边界 | 引擎媒体能力、拟新增 media_service、打包资源 | N04、N06、N09 | 3–4 | 至少两个现有视频平台可取得测试媒体；每段可归属/停止；媒体缓存不越界 |
 | N12 | API 语音+视觉闭环或已验证原生音画路径，时间轴证据 | ModelAdapter、MediaService、EvidenceSpan | N04、N11 | 4–6 | 语音、屏幕文字、画面证据与时间戳可回查；缺失覆盖不伪装完整 |

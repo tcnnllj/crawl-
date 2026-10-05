@@ -6,7 +6,7 @@
 
 当前是本地优先的多平台采集与分析桌面应用，已具备 Task、Result Center、Account Center、Settings、API Connections、内部 Model Catalog/Router、单次内存兼容 Agent、N05 持久 Research 控制面和 N06 Engine Registry foundation。N07 已将 catalog-only `yt-dlp` 从旧 GPL PyInstaller executable 迁移到精确 PyPI wheel 加独立 CPython Embedded runtime；安装、更新、取消、任务隔离和卸载仍沿用同一受信 lifecycle/adapter 边界。2026-10-03 的 timestamped Gate F 与实际安装 Gate L 已验证 wheel runtime；历史 Gate F/L 只证明旧 executable。2026-10-03 engineering redistribution review 已对精确 N07 artifact set PASS，但这不是法律意见或商业发布批准。商业发布仍为 `COMMERCIAL_RELEASE_READY=NO`，阻塞项包括 MediaCrawler upstream commercial authorization、Windows code signing、SmartScreen/reputation 和最终 release acceptance。Windows 安装版基础链路、七平台真实 Search 已验证，AI-1 至 AI-6 已完成；AI-7 为源码快照，真实模型/平台 Agent E2E 与 clean-install AI 验收仍未完成。
 
-V2-0 / V2-1 曾被标记完成，后续审查撤销了 R01、R02、R05 与 N03 的结论；V2-R1 已以回归和完整门禁重新验证。普通 API 接入仍是“选择内置服务商并保存 Key”，真实模型、Endpoint、协议和角色候选由内部目录/路由管理。N04 已将模型能力快照、受限探测、结束状态和内部图像/音频请求表示加入此边界，且其本地契约门禁已通过；它不创建用户媒体上传、视频处理、版本化 Evidence 或持久 Report。N05 已通过本地持久性/API 验收；N06 提供受信 EngineCatalog、EngineRegistry/Selector、MediaCrawlerAdapter、能力/健康过滤、任务与 Research 快照和统一 dev/release 输出根。N07 进一步提供 hash-pinned optional `yt-dlp` wheel/runtime lifecycle/adapter；新的 Gate F/Gate L 技术验证、最终 full regression、strict upstream verification 和 engineering redistribution review 均已完成。N08 已在 Settings 交付「引擎」管理页（catalog 查看、安装/更新/卸载/启用禁用、健康/版本/能力展示、安全错误码映射与本地轮询）以及 Research `allowedEngineIds` 契约；整改增加当前 AI Workspace 内的最小持久 Research 创建/选择/查询区，完整 N16 导航与 AI-only 创建仍待实施。第二次独立复审已关闭 R-N08-01–09：N08_IMPLEMENTATION=COMPLETE、N08_REVIEW=PASS、N08_ACCEPTED=YES、V2_6_PASS=YES；`/api/engine-catalog` 新增 `currentVersion` 投影。R-N08-10 是 artifact provenance schema 的 P3、非阻塞债务。真实模型/平台 Agent E2E 仍为 NOT_RUN，完整证据见 [HANDOFF](HANDOFF.md)。
+V2-0 / V2-1 曾被标记完成，后续审查撤销了 R01、R02、R05 与 N03 的结论；V2-R1 已以回归和完整门禁重新验证。普通 API 接入仍是“选择内置服务商并保存 Key”，真实模型、Endpoint、协议和角色候选由内部目录/路由管理。N04 已将模型能力快照、受限探测、结束状态和内部图像/音频请求表示加入此边界，且其本地契约门禁已通过；它不创建用户媒体上传、视频处理或持久 Report。N05 已通过本地持久性/API 验收；N06 提供受信 EngineCatalog、EngineRegistry/Selector、MediaCrawlerAdapter、能力/健康过滤、任务与 Research 快照和统一 dev/release 输出根。N07 进一步提供 hash-pinned optional `yt-dlp` wheel/runtime lifecycle/adapter；新的 Gate F/Gate L 技术验证、最终 full regression、strict upstream verification 和 engineering redistribution review 均已完成。N08 已在 Settings 交付「引擎」管理页（catalog 查看、安装/更新/卸载/启用禁用、健康/版本/能力展示、安全错误码映射与本地轮询）以及 Research `allowedEngineIds` 契约；整改增加当前 AI Workspace 内的最小持久 Research 创建/选择/查询区，完整 N16 导航与 AI-only 创建仍待实施。第二次独立复审已关闭 R-N08-01–09：N08_IMPLEMENTATION=COMPLETE、N08_REVIEW=PASS、N08_ACCEPTED=YES、V2_6_PASS=YES；`/api/engine-catalog` 新增 `currentVersion` 投影。R-N08-10 是 artifact provenance schema 的 P3、非阻塞债务。N09 已实现版本化 Evidence（SQLite schema v11、`evidence_versions`/`evidence_datasets`、幂等 capture、canonical 指纹、verified/changed/missing/unverifiable/parse_error/legacy_unverifiable 状态、统一时间/指标/关系 snapshot），R04 为 FIX_IMPLEMENTED_PENDING_REVIEW；详见 [Evidence](docs/EVIDENCE.md)。真实模型/平台 Agent E2E 仍为 NOT_RUN，完整证据见 [HANDOFF](HANDOFF.md)。
 
 ## 架构与边界
 
@@ -29,6 +29,7 @@ ToolRegistry -> TaskService / AnalysisService -> ResultService
 | CrawlerGateway | CLI 参数和进程控制；Task/UI 不接触 shell、CLI flags 或上游模块。见 [Process Runtime](docs/PROCESS_RUNTIME.md) |
 | PlatformRegistry / PlatformAdapter | 平台能力、数量边界、登录、结果集及错误映射只维护在 [platforms.py](backend/platforms.py)。见 [平台矩阵](docs/PLATFORMS.md)、[扩展规则](docs/MULTI_PLATFORM.md) |
 | ResultService | 结果归属、读取、预览和导出的唯一业务边界。见 [Result Center](docs/RESULT_CENTER.md) |
+| EvidenceRepository | 不可变 Evidence snapshot、稳定身份、版本、provenance、来源完整性与规范化证据元数据；capture 只发生在 ResultService 受信边界内。见 [Evidence](docs/EVIDENCE.md) |
 | ResearchService / SQLiteResearchRepository | 持久 Research 生命周期、总预算、attempt/checkpoint、取消、恢复、Research→Task 归属和安全投影；不复制 CrawlerTask 状态机，也不直接控制 crawler PID。见 [Task Runtime](docs/TASK_RUNTIME.md) 和 [API Control Plane](docs/API_CONTROL_PLANE.md) |
 | ModelAdapter / ToolRegistry | 模型协议翻译与受控工具执行分离；Research 用仅服务端可构造的 context 将子任务交给既有 TaskService，模型工具参数不能提供 `researchId` |
 
@@ -39,7 +40,7 @@ ToolRegistry -> TaskService / AnalysisService -> ResultService
 - 本地控制面默认 `127.0.0.1:8765`；除 health 外 HTTP 必须 Bearer 认证，WebSocket token 只经 subprotocol 传递。完整端点和错误契约见 [API Control Plane](docs/API_CONTROL_PLANE.md)。
 - Rust 只接受当前自有子进程匹配的一次性 readiness marker；WebView 仅有 `core:default`，没有 shell、filesystem、opener 或采集进程权限。
 - Cookie、token、proxy credential、完整敏感命令和 browser profile 不进入普通日志、任务快照、API 响应、报告或导出；预览/导出复用递归脱敏，CSV 防公式注入。
-- AI 只能通过 allowlisted 工具调用 TaskService、AnalysisService 和 ResultService，不获得任意文件、SQL、浏览器或 shell 能力。
+- AI 只能通过 allowlisted 工具调用 TaskService、AnalysisService 和 ResultService，不获得任意文件、SQL、浏览器或 shell 能力；Evidence capture 只由 ResultService/EvidenceRepository 受信边界执行，AI 只能通过产品服务层使用 Evidence ID，不能写 Evidence 或指定任意路径。
 - 引擎生命周期只接受受信 catalog 引擎 ID 和固定动作；Desktop 引擎 UI 只发送 `engineId` + 空对象，不接触或展示下载 URL、运行时归档、解释器命令、安装根与 argv，ToolRegistry 也不注册生命周期操作。
 - 采集内容和模型输出均是不可信数据，不能改变权限；Desktop 使用 React 转义文本展示回答，不执行模型返回的 HTML、脚本或链接。
 
@@ -142,7 +143,7 @@ SQLite schema v10 是任务状态、Research 控制面和索引权威，保存�
 - **任务入口（R03）**：HTTP、ToolRegistry 和 ResearchService 都是输入转换层；TaskService 统一默认数量、comments/subcomments、proxy、browser mode、平台校验和 account busy。明确值与 unset 分开；账号操作期间创建并启动/启动任务明确拒绝，HTTP 为 `ACCOUNT_BUSY`，工具为 `TOOL_BUSY`。Research ownership/fingerprint 在 TaskService 默认填充前由服务端 context 计算，不能通过模型参数伪造。
 - **调度可靠性（R05）**：快照、日志、事件和结果捕获异常只产生安全诊断，不终止整个 worker。所有决定调度的 SQLite 读/写失败都会进入 `degraded` 并停止启动新任务（包括已唤醒队列）；health 暴露 `schedulerHealth`。已有 crawler run 保持受控停止/回收，worker 已退出或 degraded 时不自动冒险恢复造成重复采集。
 
-任务日志/快照/导出位于有效数据根的 `tasks/<task-id>/`；SQLite 仍使用启动时数据库位置。结果根和历史索引归属见 [Result Center](docs/RESULT_CENTER.md)。当前范围索引不证明原文件不可变，R04 保持 OPEN，等待版本化 Evidence。
+任务日志/快照/导出位于有效数据根的 `tasks/<task-id>/`；SQLite 仍使用启动时数据库位置。结果根和历史索引归属见 [Result Center](docs/RESULT_CENTER.md)。N09 起每次 capture 同时写入版本化 Evidence（canonical 指纹 + 有界规范化 snapshot），读取路径就地验证指纹，覆盖/重排/截断/缺失被标记为 changed/missing，合法 append 不影响旧 range；N09 之前的旧数据诚实报告 legacy_unverifiable。R04 = FIX_IMPLEMENTED_PENDING_REVIEW（等待独立审核），详见 [Evidence](docs/EVIDENCE.md)。
 
 ### V2-R1 状态提交与补偿
 
@@ -161,7 +162,7 @@ Research -> AI 规划 -> 平台/引擎采集 -> Evidence -> Analysis -> Report
 | 概念 | 后续目标与迁移边界 |
 | --- | --- |
 | Research | N05 当前实现已持久化 Research 与其 attempt/子任务归属，底层复用现有 Task；N08 已验收 AI Workspace 内最小 Research 创建/查询；手动创建与兼容 Agent 保留，完整导航与 AI-only 创建仍属 N16 |
-| Evidence | 报告引用版本化证据；当前 Result Center 继续运行，R04 留到 N09 |
+| Evidence | N09 已实现版本化 Evidence（身份/版本/provenance/指纹/规范化 snapshot，见 [Evidence](docs/EVIDENCE.md)）；Result Center 继续运行；R04 = FIX_IMPLEMENTED_PENDING_REVIEW；近似去重/转载分组属 N10 |
 | Engine | Platform 与 Engine 分离；N06 已实现受信目录、Registry/Selector、MediaCrawlerAdapter、能力/健康过滤、启用状态和 provenance 快照。N07 以 catalog-only hash-pinned `yt-dlp` wheel 加隔离 runtime 实现安装/更新/卸载和 task-scoped result adapter；2026-10-03 新 Gate F/Gate L 已验证该运行时，历史 executable 证据不迁移为新证据；engineering redistribution review 已对精确 N07 artifact set PASS，但 commercial release 仍为 NO。N08 已验收 Settings「引擎」管理 UI 与最小 Research allowed-engine 创建/查询区，状态 COMPLETE / PASS，V2_6_PASS=YES；R-N08-10 provenance schema debt 是非阻塞 P3。 |
 | Model connection | N03 已完成普通“服务商 + API Key”连接；N04 增加目录声明与实际路由验证快照、受限图像/音频输入和结束状态；model/endpoint/protocol 仍内部管理，视频工作流仍在 N11/N12 |
 | 分析与前端 | 多平台多来源自适应加权、视频解析、可信报告、AI-only 创建和三导航均为后续目标 |

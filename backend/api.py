@@ -42,6 +42,7 @@ from .platforms import get_platform_adapter, list_platforms
 from .runtime import ProcessManager, RuntimeResolver
 from .result import ResultError
 from .result_repository import SQLiteResultRepository
+from .evidence_repository import SQLiteEvidenceRepository
 from .result_service import ResultService
 from .model_adapter import ModelAdapter, ModelConfig
 from .model_settings import (
@@ -154,6 +155,8 @@ class ResultDatasetResponse(BaseModel):
     format: str
     record_count: int = Field(alias="recordCount")
     parse_errors: int = Field(alias="parseErrors")
+    evidence_status: str | None = Field(default=None, alias="evidenceStatus")
+    evidence_versions: int = Field(default=0, alias="evidenceVersions")
 
 
 class TaskResultResponse(BaseModel):
@@ -453,6 +456,7 @@ def create_default_task_service() -> TaskService:
         resolver.engine_root,
         data_root,
         result_root=result_root,
+        evidence_repository=SQLiteEvidenceRepository(task_repository.path),
     )
     service = TaskService(
         task_repository, engine, data_root, result_service=result_service, registry=registry
@@ -1087,9 +1091,29 @@ def create_app(
             raise APIError(503, "RESULT_DISCOVERY_FAILED", "Result service is unavailable.")
         return service.result_service
 
+    def with_evidence(result: TaskResult, response: TaskResultResponse) -> TaskResultResponse:
+        for dataset in response.datasets:
+            file = next(
+                (candidate for candidate in result.files if candidate.id == dataset.id), None
+            )
+            if file is None:
+                dataset.evidence_status = "legacy_unverifiable"
+                continue
+            try:
+                status, versions = result_service().evidence_dataset_summary(result.task_id, file)
+            except Exception:
+                # Evidence metadata is additive; it must never break the Result list.
+                continue
+            dataset.evidence_status = status
+            dataset.evidence_versions = versions
+        return response
+
     @app.get("/api/results", response_model=list[TaskResultResponse], dependencies=[Depends(require_token)])
     async def list_results():
-        return [TaskResultResponse.from_result(result) for result in result_service().list_results()]
+        return [
+            with_evidence(result, TaskResultResponse.from_result(result))
+            for result in result_service().list_results()
+        ]
 
     @app.get(
         "/api/tasks/{task_id}/results",
@@ -1097,7 +1121,8 @@ def create_app(
         dependencies=[Depends(require_token)],
     )
     async def task_results(task_id: str):
-        return TaskResultResponse.from_result(result_service().get_task_result(task_id))
+        result = result_service().get_task_result(task_id)
+        return with_evidence(result, TaskResultResponse.from_result(result))
 
     @app.get(
         "/api/tasks/{task_id}/results/{dataset_id}/records",
@@ -1117,7 +1142,11 @@ def create_app(
             offset=offset,
             limit=limit,
             total=total,
-            items=[{"normalized": record.normalized, "raw": record.raw} for record in records],
+            items=[{
+                "normalized": record.normalized,
+                "raw": record.raw,
+                "evidence": record.evidence.as_dict() if record.evidence else None,
+            } for record in records],
         )
 
     @app.post(

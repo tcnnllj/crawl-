@@ -4,7 +4,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+
+if TYPE_CHECKING:
+    from .evidence import EvidenceReference
 
 
 class NormalizedRecord(TypedDict):
@@ -86,6 +89,8 @@ class ResultDataset:
 class ResultRecord:
     normalized: NormalizedRecord
     raw: dict[str, Any]
+    # Present for N09 evidence-backed records; None for pre-N09 legacy data.
+    evidence: EvidenceReference | None = None
 
 
 @dataclass

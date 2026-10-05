@@ -9,7 +9,7 @@ WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
 BASELINE_COMMIT: see current git HEAD for the V2-R1 handoff
 V1_SNAPSHOT: f09ab42 / v1.0.0-ai7
-CURRENT_PHASE: V2-6 / N08 — independently accepted and status frozen; N09 planning may begin
+CURRENT_PHASE: V2-7 / N09 — implementation complete, awaiting independent review
 V2_0_PASS: YES
 V2_1_PASS: YES
 V2_5_PASS: YES
@@ -28,9 +28,14 @@ N08_REVIEW: PASS — second independent review accepted the remediation
 N08_STATUS: COMPLETE
 N08_ACCEPTED: YES
 N08_ARTIFACT_PROVENANCE_DEBT: R-N08-10 / P3 / NON-BLOCKING
+N09_IMPLEMENTATION: IMPLEMENTED_PENDING_REVIEW
+N09_REVIEW: PENDING
+V2_7_PASS: NO
+N09_STATUS: IMPLEMENTED_PENDING_INDEPENDENT_REVIEW
+R04: FIX_IMPLEMENTED_PENDING_REVIEW
 REAL_MULTI_ENGINE_PROOF: YES
 AI_7_STATUS: SOURCE_SNAPSHOT; real E2E / clean-install AI gates remain open
-NEXT_ALLOWED_WORK: N09 planning / implementation may begin after N08 freeze
+NEXT_ALLOWED_WORK: N09 independent review
 UPSTREAM: E:\crawl\MediaCrawler-main
 ```
 
@@ -44,7 +49,7 @@ N05 已以 SQLite schema v10 保存 `ResearchRun`、`research_attempts` 和 Rese
 
 V2 TARGET：版本化 Evidence、更多真实可安装引擎/适配、视频/权重、持久可信报告和三导航仍是后续目标。未来目标是多个可安装引擎，MediaCrawler 只是其中一个；用户将可安装、更新、卸载、启用/禁用，并为每次 Research 选择允许的引擎集合。N06 已交付 Registry foundation、MediaCrawlerAdapter、fake-engine 架构证明和只读 Engine API；N07 已交付首个真实可安装可选引擎并完成工程验收；N08 已交付桌面引擎管理 UI（Settings「引擎」页）与最小持久 Research 创建/查询 UI；完整 N16 仍未交付。N04 仅覆盖 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 的模型契约与受限内部图像/音频基础；它不宣称用户媒体上传、视频分析、抽帧、字幕、时间轴证据或视频研究流程。下一开发阶段范围以 Deep Review 的执行表为准。
 
-Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 的统一 configured output root 回归关闭）；R04、R06、R07、R09-R12、R14、R15 仍 OPEN。N08 最小持久 Research 区不关闭完整研究状态/AI-only 创建债务，R09 与 R14 仍 OPEN；真实 provider、第二个真实引擎、媒体/视频和安装验收债务也未由 N06 关闭。优先级、计划关闭阶段和验证证据以 [Review Debt 账本](docs/DEEP_REVIEW_2026-09-13.md) 为准。
+Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 的统一 configured output root 回归关闭）；R04 = FIX_IMPLEMENTED_PENDING_REVIEW（N09 版本化 Evidence，等待 Codex 独立审核后才可 CLOSED）；R06、R07、R09-R12、R14、R15 仍 OPEN。N08 最小持久 Research 区不关闭完整研究状态/AI-only 创建债务，R09 与 R14 仍 OPEN；真实 provider、第二个真实引擎、媒体/视频和安装验收债务也未由 N06 关闭。优先级、计划关闭阶段和验证证据以 [Review Debt 账本](docs/DEEP_REVIEW_2026-09-13.md) 为准。
 
 仍需保留的验收与限制：
 
@@ -67,6 +72,10 @@ Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 
 ## N08 closeout / status freeze
 
 首审 FAIL（2 个 P1、7 个阻断验收的 P2）后的整改已由第二次独立复审通过：R-N08-01 至 R-N08-09 全部 CLOSED，N08_REVIEW=PASS、N08_ACCEPTED=YES、V2_6_PASS=YES，Gates A–O 均 PASS。见 [N08 remediation and acceptance record](docs/N08_REMEDIATION.md)。复审确认本次整改未修改 N07 lifecycle、Selector 算法、runtime、installer、Tauri 启动或 Gate F/L harness，因此未重跑 Gate F/L。R-N08-10 保留为 P3、非阻塞 artifact provenance schema 债务；下一步可进行 N09 planning，但本次 freeze 不开始 N09。
+
+## N09 implementation（awaiting independent review）
+
+N09 已实现版本化 Evidence：SQLite schema v11 增加 `evidence_versions` / `evidence_datasets`；`backend/evidence.py` 定义 EvidenceIntegrityStatus / EvidenceProvenance / EvidenceReference / EvidenceVersion、逻辑身份（platform+datasetType+platformRecordId，缺失时 `internal:<taskId>:<datasetType>:<absoluteOrdinal>`）、有界规范化 snapshot（时间 published/collected/raw/timezone/precision、指标 value/raw/unit/missing/observedAt、关系 contentId/parentId/creatorId/脱敏 sourceUrl）与 canonical SHA-256 指纹；`SQLiteEvidenceRepository` 提供幂等 capture（同指纹不新增版本、异指纹只改状态不洗白 mutation）、状态聚合与截断/缺失标记。ResultService 在 finish_capture 受信边界内 capture，preview/search/export/analysis 共用读取路径就地验证指纹并批量写回状态；Result API 的 dataset/record projection 携带 evidenceStatus/evidenceId/evidenceVersionId/provenance；Analysis SourceRef 增加 evidenceId/evidenceVersionId/integrityStatus 可选字段，并修复 recordId 缺失/重复/fallback 冲突（含旧实现 `str(None)`→"None" 的覆盖缺陷）。R04 的 replace/reorder/truncate/append/legacy 回归与身份、时间/指标/关系、跨引擎、任务隔离、兼容性测试在 `tests/test_evidence.py`（24 项）全部通过；`scripts/n09_e2e.py` 19/19 checks、`automatedPass=true`，artifact schema 自带 artifactSchema/gitCommit/branch/platform/command/pythonVersion/databaseSchemaVersion/startedAt/finishedAt/cleanup（这是 N09 artifact 自身的 provenance；R-N08-10 仍 OPEN，未修改 N08 artifact schema）。文档见 [Evidence](docs/EVIDENCE.md)。R04 = FIX_IMPLEMENTED_PENDING_REVIEW、N09_REVIEW = PENDING、V2_7_PASS = NO，等待 Codex 独立审核，不得提前标记 COMPLETE/CLOSED 或开始 N10。
 
 ## 最近验证
 

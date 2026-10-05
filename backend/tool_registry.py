@@ -399,7 +399,14 @@ class ToolRegistry:
             "limit": value.limit,
             "total": total,
             "items": [
-                {"normalized": record.normalized, "raw": record.raw}
+                {
+                    "normalized": record.normalized,
+                    "raw": record.raw,
+                    "evidence": (
+                        evidence.as_dict()
+                        if (evidence := getattr(record, "evidence", None)) else None
+                    ),
+                }
                 for record in records
             ],
         }

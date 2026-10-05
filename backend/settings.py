@@ -791,6 +791,8 @@ class SettingsService:
         with self._lock, self._connect() as connection:
             connection.execute("DELETE FROM result_files")
             connection.execute("DELETE FROM task_results")
+            connection.execute("DELETE FROM evidence_versions")
+            connection.execute("DELETE FROM evidence_datasets")
             connection.execute("DELETE FROM crawler_tasks")
             connection.execute("DELETE FROM research_attempts")
             connection.execute("DELETE FROM research_runs")

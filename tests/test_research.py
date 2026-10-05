@@ -391,7 +391,7 @@ def test_schema_v9_migrates_research_tables_without_adopting_legacy_tasks(tmp_pa
     repository = SQLiteTaskRepository(path)
     assert repository.get("task_legacy").research_id is None
     with repository._connect() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SQLiteTaskRepository.SCHEMA_VERSION
         assert connection.execute("SELECT COUNT(*) FROM research_runs").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM research_attempts").fetchone()[0] == 0
         columns = {row[1] for row in connection.execute("PRAGMA table_info(crawler_tasks)")}

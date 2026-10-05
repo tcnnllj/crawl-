@@ -425,6 +425,16 @@ export interface ResultDataset {
   format: string;
   recordCount: number;
   parseErrors: number;
+  /** N09 versioned-evidence summary; legacy datasets report legacy_unverifiable. */
+  evidenceStatus?:
+    | "verified"
+    | "changed"
+    | "missing"
+    | "unverifiable"
+    | "parse_error"
+    | "legacy_unverifiable"
+    | null;
+  evidenceVersions?: number;
 }
 
 export interface TaskResult {
@@ -469,6 +479,14 @@ export interface PlatformDefinition {
 export interface ResultRecord {
   normalized: Record<string, unknown>;
   raw: Record<string, unknown>;
+  /** N09 evidence anchor; null for pre-N09 legacy records. */
+  evidence?: {
+    evidenceId: string;
+    evidenceVersionId: string;
+    integrityStatus: "verified" | "changed" | "missing" | "unverifiable" | "parse_error";
+    logicalIdentity: string;
+    provenance: Record<string, unknown>;
+  } | null;
 }
 
 export interface ResultRecordPage {

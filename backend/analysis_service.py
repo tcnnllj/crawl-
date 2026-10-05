@@ -31,6 +31,14 @@ class SourceRef(BaseModel):
     record_id: str = Field(alias="recordId", min_length=1, max_length=256)
     platform: str = Field(min_length=1, max_length=64)
     source_url: str | None = Field(default=None, alias="sourceUrl", max_length=2048)
+    # N09 versioned-evidence anchoring; None for pre-N09 legacy records.
+    evidence_id: str | None = Field(default=None, alias="evidenceId", min_length=1, max_length=512)
+    evidence_version_id: str | None = Field(
+        default=None, alias="evidenceVersionId", min_length=1, max_length=64
+    )
+    integrity_status: str | None = Field(
+        default=None, alias="integrityStatus", min_length=1, max_length=32
+    )
 
 
 class AnalysisFinding(BaseModel):
@@ -252,13 +260,20 @@ class AnalysisService:
                 raise AnalysisServiceError("ANALYSIS_INVALID_INPUT")
             total = page_total
             for record in page:
-                record_id = _record_id(record.normalized, offset + len(records), seen_ids)
+                evidence = getattr(record, "evidence", None)
+                record_id = _record_id(
+                    record.normalized, evidence, offset + len(records),
+                    request.task_id, request.dataset_id, seen_ids,
+                )
                 source = SourceRef(
                     taskId=request.task_id,
                     datasetId=request.dataset_id,
                     recordId=record_id,
                     platform=_platform(record.normalized),
                     sourceUrl=_source_url(record.normalized),
+                    evidenceId=evidence.evidence_id if evidence else None,
+                    evidenceVersionId=evidence.evidence_version_id if evidence else None,
+                    integrityStatus=evidence.integrity_status if evidence else None,
                 )
                 records.append({"source": source, "record": _record(record.normalized)})
                 if len(records) == limit:
@@ -424,12 +439,43 @@ class AnalysisService:
             self._analyses.popitem(last=False)
 
 
-def _record_id(normalized: dict[str, Any], index: int, seen: set[str]) -> str:
-    candidate = redact_text(str(normalized.get("id", "")).strip())[:256]
-    if not candidate or candidate in seen:
-        candidate = f"record-{index}"
-    seen.add(candidate)
-    return candidate
+def _record_id(
+    normalized: dict[str, Any],
+    evidence: Any,
+    position: int,
+    task_id: str,
+    dataset_id: str,
+    seen: set[str],
+) -> str:
+    """Stable, collision-safe citation ID.
+
+    A real platform record ID wins when unique. Missing/duplicate IDs fall
+    back to a dedicated internal namespace (evidence logical identity when
+    available, else ``internal:<taskId>:<datasetId>:<position>``) that can
+    never collide with a bare platform ID such as ``record-1``; a crafted
+    collision still degrades deterministically with a ``~n`` suffix instead
+    of overwriting another source.
+    """
+    raw_id = normalized.get("id")
+    candidate = (
+        redact_text(str(raw_id).strip())[:256]
+        if raw_id is not None and str(raw_id).strip()
+        else ""
+    )
+    if candidate and candidate not in seen:
+        seen.add(candidate)
+        return candidate
+    if evidence is not None:
+        base = str(evidence.logical_identity)[:256]
+    else:
+        base = f"internal:{task_id}:{dataset_id}:{position}"
+    unique = base
+    counter = 1
+    while unique in seen:
+        counter += 1
+        unique = f"{base}~{counter}"
+    seen.add(unique)
+    return unique
 
 
 def _platform(normalized: dict[str, Any]) -> str:

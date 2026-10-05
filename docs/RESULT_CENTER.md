@@ -12,10 +12,14 @@ cannot point at a global result root or arbitrary sibling. Completed tasks remai
 
 ## Storage
 
-Result Center was introduced in SQLite schema v2; the current product schema is v8. Its result tables are:
+Result Center was introduced in SQLite schema v2; the current product schema is v11. Its result tables are:
 
 - `task_results`: one summary per task, including task/result status and discovery error;
 - `result_files`: indexed file, dataset type, format, metadata, record range, and parse-error count.
+
+N09 adds the versioned Evidence layer on the same database (`evidence_versions`,
+`evidence_datasets`); attribution, preview, search, export, open-folder and
+dataset indexing behavior is unchanged. See [Evidence](EVIDENCE.md).
 
 Exports are new sanitized files under `<effective-data-root>/tasks/<task-id>/exports/`; export does not modify raw crawler files. Creation validates the raw task root, `exports`, temporary file and final target at directory creation/write/replace boundaries, including Windows reparse/junction checks. The same boundary protects task snapshots/logs, result-folder opening and controlled deletion. Root ownership and the remaining non-handle-based TOCTOU window are documented in [SDD](../SDD.md).
 
@@ -42,7 +46,7 @@ Dataset IDs are repository lookups, never paths. Folder opening accepts only ind
 
 Data clearing requires application ownership, not just path trust. User-selected storage parents get a freshly created, registered `MediaCrawlerDesktop` child root with `.mediacrawler-owner.json` and matching root ID; existing same-name, legacy or unowned platform-like directories are preserved and counted in the clear plan instead of recursively deleted. Marker and registration are revalidated immediately before recursive deletion.
 
-The scheduler prevents concurrent crawler tasks, but before/after ranges cannot distinguish unrelated external writes or prove historical file content is unchanged (R04 remains OPEN for versioned Evidence). There is no file watcher or historical import; JSON preview remains document-sized.
+The scheduler prevents concurrent crawler tasks, and N09 adds per-record canonical fingerprints plus immutable Evidence snapshots: preview/search/export reads re-verify the fingerprint inline, so a replaced, reordered or truncated source is surfaced as `changed` / `missing` instead of being served silently as the historical task's content. Legal appends leave the old task range `verified`. Pre-N09 datasets report `legacy_unverifiable` and are never presented as verified historical evidence. R04 = FIX_IMPLEMENTED_PENDING_REVIEW (independent review pending); see [Evidence](EVIDENCE.md). Dataset summary statuses are the aggregate of the last verification pass; opening a dataset's records refreshes them without adding extra full-file scans. There is no file watcher or historical import; JSON preview remains document-sized.
 
 ## Real Desktop smoke — 2026-08-23
 

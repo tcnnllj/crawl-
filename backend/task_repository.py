@@ -29,7 +29,7 @@ class TaskRepository(Protocol):
 class SQLiteTaskRepository:
     # Keep the public schema marker stable; the additive N06 columns are
     # backfilled idempotently below so existing clients seeing version 10 keep working.
-    SCHEMA_VERSION = 10
+    SCHEMA_VERSION = 11
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path or Path(__file__).resolve().parents[1] / "data" / "app.db")
@@ -288,6 +288,15 @@ class SQLiteTaskRepository:
                     "WHERE research_id IS NOT NULL AND operation_fingerprint IS NOT NULL"
                 )
                 connection.execute("PRAGMA user_version = 10")
+            if version < 11:
+                # N09 versioned Evidence: immutable per-record capture rows and
+                # per-dataset capture markers. Existing tasks/results/research/
+                # settings/engines rows are preserved; historical result data is
+                # never retroactively marked verified.
+                from .evidence_repository import EVIDENCE_TABLE_DDL
+                for statement in EVIDENCE_TABLE_DDL:
+                    connection.execute(statement)
+                connection.execute("PRAGMA user_version = 11")
             # N06 provenance is additive and isolated so legacy positional
             # inserts against crawler_tasks remain valid.
             if version <= self.SCHEMA_VERSION:
