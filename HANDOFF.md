@@ -1,6 +1,6 @@
 # MediaCrawler Desktop 接手文档
 
-更新：2026-10-05。先读本文，再读 [SDD](SDD.md) 和当前任务涉及的专题文档；原问题、修复证据与后续计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
+更新：2026-10-07。先读本文，再读 [SDD](SDD.md) 和当前任务涉及的专题文档；原问题、修复证据与后续计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
 
 ## 当前基线
 
@@ -9,7 +9,7 @@ WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
 BASELINE_COMMIT: see current git HEAD for the V2-R1 handoff
 V1_SNAPSHOT: f09ab42 / v1.0.0-ai7
-CURRENT_PHASE: V2-7 / N09 — first review remediation complete, awaiting independent re-review
+CURRENT_PHASE: V2-7 / N09 — second remediation complete, awaiting independent re-review
 V2_0_PASS: YES
 V2_1_PASS: YES
 V2_5_PASS: YES
@@ -31,7 +31,7 @@ N08_ARTIFACT_PROVENANCE_DEBT: R-N08-10 / P3 / NON-BLOCKING
 N09_IMPLEMENTATION: REMEDIATED
 N09_REVIEW: PENDING_REVIEW
 V2_7_PASS: NO
-N09_STATUS: REMEDIATION_COMPLETE_PENDING_INDEPENDENT_REVIEW
+N09_STATUS: SECOND_REMEDIATION_COMPLETE_PENDING_INDEPENDENT_REVIEW
 R04: FIX_IMPLEMENTED_PENDING_REVIEW
 REAL_MULTI_ENGINE_PROOF: YES
 AI_7_STATUS: SOURCE_SNAPSHOT; real E2E / clean-install AI gates remain open
@@ -73,19 +73,33 @@ Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 
 
 首审 FAIL（2 个 P1、7 个阻断验收的 P2）后的整改已由第二次独立复审通过：R-N08-01 至 R-N08-09 全部 CLOSED，N08_REVIEW=PASS、N08_ACCEPTED=YES、V2_6_PASS=YES，Gates A–O 均 PASS。见 [N08 remediation and acceptance record](docs/N08_REMEDIATION.md)。复审确认本次整改未修改 N07 lifecycle、Selector 算法、runtime、installer、Tauri 启动或 Gate F/L harness，因此未重跑 Gate F/L。R-N08-10 保留为 P3、非阻塞 artifact provenance schema 债务；下一步可进行 N09 planning，但本次 freeze 不开始 N09。
 
-## N09 first-review remediation（awaiting independent re-review）
+## N09 first + second review remediation（awaiting independent re-review）
 
-N09 已实现版本化 Evidence（SQLite schema v12：`evidence_versions` 不可变行 + `evidence_verifications` 当前 source observation + `evidence_datasets`）。首次独立审核（Codex）FAIL，7 项 findings 已按整改矩阵 [N09_FIRST_REVIEW_REMEDIATION.md](docs/N09_FIRST_REVIEW_REMEDIATION.md) 整改：
+N09 已实现版本化 Evidence（SQLite schema v13：`evidence_versions` 不可变行 + `evidence_verifications` 当前 source observation + `evidence_datasets`）。首次独立审核（Codex）FAIL，7 项 findings 已按整改矩阵 [N09_FIRST_REVIEW_REMEDIATION.md](docs/N09_FIRST_REVIEW_REMEDIATION.md) 整改：
 
 - R-N09-01 统一历史读取契约：Evidence-backed 的 preview/search/pagination/export/Analysis 一律从 immutable snapshot 投影；当前 raw source 只用于重算 fingerprint 与更新 verification；changed/missing 返回 snapshot A + 当前状态（绝不返回 mutation 后的 B）；source 缺失时 snapshot 仍可读。
 - R-N09-02 统一 sanitizer（`contract.py`）：补齐 modelApiKey/api_key/X-API-Key/auth/sig/signature/refreshToken/proxyPassword 等（按 normalized 全词 part 判断，绝不 substring "key"，monkey/keyboard/keyCount 不受影响）；URL fragment 逐 key redact、无法安全解析时保守删除；header 文本（X-API-Key/Authorization/Cookie）清理；测试直接扫描 SQLite bytes/rows、Result API JSON、export 输出，sentinel 0 hits。
 - R-N09-03 资源边界全部按 UTF-8 bytes 执行（record 32 KiB / snapshot 16 KiB / content 8 KiB / title 1 KiB / author 512 B / url 2 KiB / metric raw 256 B），bounded sanitizer 遍历中实时消费 MAX_DEPTH 16 / MAX_NODES 4096 / MAX_LIST_ITEMS 1024 / MAX_DICT_ITEMS 512 / MAX_STRING_BYTES / MAX_TOTAL_BYTES；9000 emoji（36 KiB）不再被 fingerprint，1000 层嵌套无 RecursionError，最终 `len(snapshot.encode("utf-8")) <= 16 KiB` 硬验证。
 - R-N09-04 dataset capture 单事务原子提交：所有 version insert + dataset marker 同一 `BEGIN IMMEDIATE`；任一 record 失败（normalize 异常、task-owned JSONL 行 parse 失败、DB 失败）整体 ROLLBACK，无部分 verified rows；失败 marker 独立事务写入，Result Center 不受影响；并发 capture 由 UNIQUE + 单事务保护（测试覆盖双线程同 dataset）。
 - R-N09-05 EvidenceVersion 插入后永不 UPDATE：captured datasetId/provenance/snapshot/hash/capture 状态全部冻结；当前 observation（status/lastVerifiedAt/current locators/error）在独立 `evidence_verifications` 表可 UPDATE；v11 → v12 forward migration + 幂等回填，fresh/v10/v11 → v12 均有迁移测试。
-- R-N09-06 重复 platform ID 在 capture 层获得确定性唯一身份：首个 `xhs:contents:dup`，后续 `xhs:contents:dup~dup:<absoluteOrdinal>`；分页/restart/re-capture 稳定；Analysis SourceRef recordId 直接使用 Evidence logical identity，不再依赖临时 collision repair。
+- R-N09-06 重复 platform ID 在 capture 层获得确定性唯一身份：首个 `xhs:contents:dup`，后续 `xhs:contents:dup~dup:<absoluteOrdinal>`；分页/restart/re-capture 稳定；Analysis SourceRef recordId 直接使用 Evidence logical identity，不再依赖临时 collision repair。（二次整改已整体替换为 digest + `#occ:` 结构性隔离模型，见下。）
 - R-N09-07 pre-fix 复现绑定 N08 frozen baseline `4cccd86`：`scripts/r04_repro_baseline.py` 在 detached git worktree 内以 assertions 证实旧 failure modes（replacement 读 B/仍 available、reorder 静默、truncate 静默丢失、append 为合法基线）并生成 provenance artifact；`scripts/n09_e2e.py` 扩展 replacement/reorder/truncate/missing/append 全链检查（integrity + snapshot 内容 + Result 投影内容 + dataset status）+ SQLite bytes sentinel 扫描 + schema v12，28/28 checks、`automatedPass=true`。
 
-文档见 [Evidence](docs/EVIDENCE.md)。R04 = FIX_IMPLEMENTED_PENDING_REVIEW、N09_IMPLEMENTATION = REMEDIATED、N09_REVIEW = PENDING_REVIEW、V2_7_PASS = NO，等待 Codex 独立复审，不得提前标记 COMPLETE/CLOSED/ACCEPTED 或开始 N10。R-N08-10 仍 OPEN（P3、非阻塞）。
+### N09 second-review remediation
+
+第二次独立复审（Codex）结果：N09_REVIEW = FAIL、V2_7_PASS_SUPPORTED = NO、N09_ACCEPTED = NO、R04_CLOSURE_SUPPORTED = NO、COMMERCIAL_RELEASE_READY = NO；旧 findings 5 项未闭（R-N09-01/02/03/04/06）并新增 3 项（R-N09-08 JSONL logical-record contract、R-N09-09 stale summary、R-N09-10 failed re-capture authority）。本轮按三个统一底层合同整改（见 [N09 second-review remediation](docs/N09_SECOND_REVIEW_REMEDIATION.md)）：
+
+- **JSONL logical-record contract**：单一权威 parser `backend/jsonl_records.py`（logical ordinal 只对有效 dict record 递增、blank 不计、malformed 产生带 physical line 的 parse-failure），result count / range read / Evidence capture / verification / preview / pagination / search / export 全部共用，physical/logical 语义不再分裂；A+blank+B → 2 行、ordinals 0,1，无 raw fallback。
+- **Dataset state authority**：`dataset_status()` 先读 authoritative dataset marker，不再由 verified rows 反推；failed re-capture 写 parse_error marker 后旧 snapshot 保留但 dataset 不假装 verified；每次 capture/verification 单事务写一个 dataset observation（marker + metadata + verification updates + dataset_id 限定的 truncation）。
+- **Summary freshness（R-N09-09）**：marker 记录 source size/mtime_ns（schema v13），summary 返回前 stat 一次，metadata 变化才执行 task-owned range 的 targeted verification（碰到 range 末尾即停，不扫共享日文件，malformed tail 不解析）；missing 直接 missing；无 background watcher。
+- **No raw fallback invariant（R-N09-01）**：Evidence-backed dataset 的 ordinal 缺 EvidenceVersion → 空 integrity record（content null），整个 dataset unverifiable，绝不投影 raw B；preview/search/pagination/export/Analysis 全覆盖。
+- **Structured secret redaction（R-N09-02）**：敏感 key 的 value 整体替换 `***`（`auth=Bearer SECRET` → `auth=***`，覆盖 URL-encoded/header/fragment 变体）；sentinel 增加 `SECRET_BEARER_321`，SQLite/API/export/E2E artifact 0 hits。
+- **Truly bounded traversal（R-N09-03）**：宽 dict 用 `itertools.islice` 边迭代边预算（instrumented 250k-key mapping 访问计数 == MAX_DICT_ITEMS），绝不先 materialize；巨大 string 单次 encode；final byte boundary 硬验证不变。
+- **Identity 结构性隔离（R-N09-06）**：base logical identity = `platform:datasetType:<sha256(canonical JSON tuple)>`，evidenceId = `source:<digest>` / duplicate `source:<digest>#occ:<absoluteOrdinal>`；真实 ID `dup~dup:3` 与合成 duplicate 标记不可能碰撞；cross-engine 同源 identity 相同、provenance 分离；duplicate detection 由 persistent rows seed，re-capture/restart/pagination deterministic；Analysis 引用 evidenceId。
+- **R04 E2E 再扩展**：`scripts/n09_e2e.py` 增加 blank JSONL、malformed rollback、failed re-capture、stale summary、no raw fallback、crafted duplicate、wide-dict instrumentation、spaced-Bearer sentinel，38/38 checks、`automatedPass=true`、sentinel 0 hits、schema v13。
+- 回归：pytest 557 passed / 4 skipped；compileall、根/打包 lock checks、diff check 绿；frontend 86/86、build 绿；cargo check + cargo test 5/5 绿。R-N09-05/07 = PRESERVED_CLOSED（不再重新声明修复）；本轮 findings 全部 FIX_IMPLEMENTED。
+
+文档见 [Evidence](docs/EVIDENCE.md)。R04 = FIX_IMPLEMENTED_PENDING_REVIEW、N09_IMPLEMENTATION = REMEDIATED、N09_REVIEW = PENDING_REVIEW、V2_7_PASS = NO、N09_STATUS = SECOND_REMEDIATION_COMPLETE_PENDING_INDEPENDENT_REVIEW，等待 Codex 独立复审，不得提前标记 COMPLETE/CLOSED/ACCEPTED 或开始 N10。R-N08-10 仍 OPEN（P3、非阻塞）。
 
 ## 最近验证
 

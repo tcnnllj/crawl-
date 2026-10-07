@@ -21,8 +21,14 @@ from .evidence import (
     content_fingerprint,
     sanitize_record,
     snapshot_projection,
+    source_identity_key,
 )
-from .evidence_repository import SQLiteEvidenceRepository, snapshot_to_json
+from .evidence_repository import (
+    SQLiteEvidenceRepository,
+    snapshot_to_json,
+    worst_integrity_status,
+)
+from .jsonl_records import KIND_PARSE_ERROR, iter_jsonl_records
 from .path_safety import PathSafetyError, assert_contained_without_reparse, ensure_directory, ensure_file_target
 from .platforms import get_platform_adapter
 from .result import (
@@ -170,9 +176,19 @@ class ResultService:
     def _mark_dataset(
         self, task: CrawlerTask, file: ResultFile, status: str, captured_at: datetime
     ) -> None:
+        """Persist a failure marker in its own transaction (after a rolled-back
+        capture) together with the corrupt source's cheap metadata, so later
+        summaries reuse the marker instead of re-scanning the bad file."""
         try:
+            size = mtime_ns = None
+            try:
+                stat = self._indexed_path(file).stat()
+                size, mtime_ns = stat.st_size, stat.st_mtime_ns
+            except (OSError, ResultFileMissingError, PathSafetyError):
+                pass
             self.evidence_repository.upsert_dataset_marker(
-                task.id, file.dataset_type, file.id, status, captured_at.isoformat()
+                task.id, file.dataset_type, file.id, status, captured_at.isoformat(),
+                source_size=size, source_mtime_ns=mtime_ns,
             )
         except Exception:
             pass
@@ -182,16 +198,50 @@ class ResultService:
     ) -> None:
         """Build all versions for one dataset, then capture them atomically.
 
-        Any record-level failure (parse error inside the task range,
-        normalization exception, snapshot budget overflow) aborts the WHOLE
-        dataset capture before anything is written: no partial verified
-        EvidenceVersion rows can exist.  Duplicate platform IDs inside the
-        capture get deterministic unique identities via the registry.
+        Any record-level failure (parse error inside the task-owned span,
+        normalization exception, snapshot budget overflow, the owned range
+        coming up shorter than indexed) aborts the WHOLE dataset capture
+        before anything is written: no partial verified EvidenceVersion rows
+        can exist, and "capture as many good lines as possible" is never
+        allowed to produce a verified claim.
+
+        Identity assignment is deterministic and never depends on a previous
+        function call's in-memory state: the duplicate-detection digest set
+        is seeded from the PERSISTENT capture rows of this dataset, and an
+        already-captured ordinal REUSES its stored identity (immutable
+        capture-time fact), so re-capture can never renumber an ordinal or
+        mint a duplicate evidence identity.
         """
         adapter = get_platform_adapter(task.platform)
-        identity_registry: dict[str, set[str]] = {}
+        existing_rows: dict[int, EvidenceVersion] = {}
+        seen: set[str] = set()
+        try:
+            existing_rows = {
+                row.record_ordinal: row
+                for row in self.evidence_repository.list_for_dataset(task.id, file.dataset_type)
+            }
+            seen = {
+                source_identity_key(row.platform, row.dataset_type, row.platform_record_id)
+                for row in existing_rows.values()
+                if row.platform_record_id
+            }
+        except Exception:
+            # Identity assignment degrades to the current traversal alone;
+            # capture itself must still be atomic.
+            existing_rows = {}
+            seen = set()
         versions: list[EvidenceVersion] = []
+        captured = 0
         for ordinal, safe in self._capture_records(file):
+            captured += 1
+            existing = existing_rows.get(ordinal)
+            # Existing ordinals reuse their stored identity (immutable);
+            # new ordinals derive theirs inside build_evidence_snapshot from
+            # the record's own id against the seeded `seen` digest set.
+            identity = (
+                (existing.logical_identity, existing.evidence_id, existing.platform_record_id)
+                if existing is not None else None
+            )
             sanitized = sanitize_record(safe)
             fingerprint = None if sanitized.truncated else content_fingerprint(sanitized.value)
             snapshot = build_evidence_snapshot(
@@ -200,7 +250,8 @@ class ResultService:
                 engine_id=task.engine_id, engine_version=task.engine_version,
                 operation=task.crawler_type, captured_at=captured_at,
                 content_hash=fingerprint,
-                identity_registry=identity_registry,
+                identity_seen=seen,
+                existing_identity=identity,
                 raw_truncated=sanitized.truncated,
             )
             snapshot_json = snapshot_to_json(snapshot)
@@ -210,7 +261,7 @@ class ResultService:
                 raise ValueError("evidence snapshot exceeds the serialized byte budget")
             versions.append(EvidenceVersion(
                 evidence_version_id=f"evidencev_{uuid4().hex}",
-                evidence_id=snapshot["logicalIdentity"],
+                evidence_id=snapshot["evidenceId"],
                 schema_version=SCHEMA_VERSION,
                 platform=task.platform,
                 dataset_type=file.dataset_type,
@@ -231,47 +282,90 @@ class ResultService:
                 snapshot_json=snapshot_json,
                 created_at=captured_at,
             ))
+        if file.format == "jsonl" and captured < file.record_count:
+            # The indexed range promised record_count logical records; the
+            # file no longer delivers them (concurrent truncation/corruption).
+            # Best-effort capture of the surviving lines would silently claim
+            # less history than the Result Center indexed - fail closed.
+            raise ResultParseError(
+                f"task-owned JSONL range is shorter than indexed: {captured} < {file.record_count}"
+            )
         dataset_status = (
             EvidenceIntegrityStatus.VERIFIED.value
             if versions and all(version.content_hash is not None for version in versions)
             else EvidenceIntegrityStatus.UNVERIFIABLE.value
         )
+        size = mtime_ns = None
+        try:
+            stat = self._indexed_path(file).stat()
+            size, mtime_ns = stat.st_size, stat.st_mtime_ns
+        except (OSError, ResultFileMissingError, PathSafetyError):
+            pass
         self.evidence_repository.capture_dataset(
-            task.id, file.dataset_type, file.id, dataset_status, captured_at, versions
+            task.id, file.dataset_type, file.id, dataset_status, captured_at, versions,
+            source_locator=str(file.path), source_size=size, source_mtime_ns=mtime_ns,
         )
 
     def _capture_records(self, file: ResultFile) -> Iterator[tuple[int, dict[str, Any]]]:
-        """Task-owned records with absolute ordinals; a malformed JSONL line
-        INSIDE the task range aborts the capture (whole dataset parse_error).
+        """Task-owned records with absolute LOGICAL ordinals via the shared
+        JSONL contract; a malformed JSONL line inside the task-owned span
+        aborts the capture (whole dataset parse_error).
 
         Unlike preview reads, capture must not silently skip malformed task
         records: skipping would let a partially unparseable dataset claim
         verified evidence for the surviving lines.
         """
         path = self._indexed_path(file)
-        end = file.start_record + file.record_count
         if path.suffix.lower() == ".jsonl":
-            with path.open(encoding="utf-8-sig", errors="replace") as stream:
-                for index, line in enumerate(stream):
-                    if index < file.start_record:
-                        continue
-                    if index >= end:
-                        break
-                    if not line.strip():
-                        continue
-                    try:
-                        value = json.loads(line)
-                    except json.JSONDecodeError as exc:
-                        raise ResultParseError("task-owned JSONL line is malformed") from exc
-                    if isinstance(value, dict):
-                        yield index, value
+            yield from self._span_walk(file, path, capture=True)
             return
+        end = file.start_record + file.record_count
         for index, raw in enumerate(self._iter_records(path)):
             if index < file.start_record:
                 continue
             if index >= end:
                 break
             yield index, raw
+
+    def _span_walk(
+        self, file: ResultFile, path: Path, *, capture: bool = False
+    ) -> Iterator[tuple[int, dict[str, Any]]]:
+        """Walk one task-owned span of a JSONL file through the shared
+        logical-record contract.
+
+        Yields (logical ordinal, record) for every owned record.  A malformed
+        non-blank line at logical position ``v`` fails the walk when it is
+        inside the task-owned span:
+
+        - capture (``capture=True``): ``start <= v <= end`` - the inclusive
+          boundaries mean a malformed line right after the last owned record
+          (e.g. a fresh ``A + MALFORMED`` tail attributed to this task by the
+          Result ownership diff) still fails the whole capture.
+        - reads/verification (``capture=False``): ``start <= v < end`` - the
+          walk stops at the last owned record, so an appended tail (even a
+          malformed one) beyond the owned range is never parsed and never
+          fails this task's verification; the next task's capture discovers
+          it instead.
+
+        A malformed line strictly before the span belongs to an earlier
+        task's records and is skipped in both modes, so another task's
+        corruption never expands this task's failure scope.
+        """
+        start = file.start_record
+        end = file.start_record + file.record_count
+        upper = end if capture else end - 1
+        for event in iter_jsonl_records(path):
+            if event.kind == KIND_PARSE_ERROR:
+                if start <= event.ordinal <= upper:
+                    raise ResultParseError(
+                        f"task-owned JSONL line {event.physical_line} is malformed"
+                    )
+                continue
+            if event.ordinal >= end:
+                break
+            if event.ordinal < start:
+                continue
+            yield event.ordinal, event.record
 
     def _snapshot(self, task: CrawlerTask) -> dict[Path, _FileState]:
         save_format = str(task.configuration.get("saveOption", "jsonl")).lower()
@@ -334,18 +428,18 @@ class ResultService:
         return "excel" if path.suffix.lower() == ".xlsx" else path.suffix.lower().lstrip(".")
 
     def _count(self, path: Path) -> tuple[int, int]:
+        """Logical record count plus parse-failure count via the shared JSONL
+        contract: blank lines are never records, only parsed dict records
+        count, malformed non-blank lines count as errors."""
         if path.suffix.lower() == ".xlsx":
             return 0, 0
         if path.suffix.lower() == ".jsonl":
             count = errors = 0
-            with path.open(encoding="utf-8-sig", errors="replace") as file:
-                for line in file:
-                    if not line.strip():
-                        continue
-                    try:
-                        count += isinstance(json.loads(line), dict)
-                    except json.JSONDecodeError:
-                        errors += 1
+            for event in iter_jsonl_records(path):
+                if event.kind == KIND_PARSE_ERROR:
+                    errors += 1
+                else:
+                    count += 1
             return count, errors
         count = errors = 0
         try:
@@ -359,16 +453,13 @@ class ResultService:
         suffix = path.suffix.lower()
         try:
             if suffix == ".jsonl":
-                with path.open(encoding="utf-8-sig", errors="replace") as file:
-                    for line in file:
-                        if not line.strip():
-                            continue
-                        try:
-                            value = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if isinstance(value, dict):
-                            yield value
+                # Same shared JSONL contract as every other JSONL consumer;
+                # malformed lines are skipped here (preview semantics) while
+                # capture/verification walks treat them per the span rules.
+                for event in iter_jsonl_records(path):
+                    if event.kind == KIND_PARSE_ERROR:
+                        continue
+                    yield event.record
                 return
             if suffix == ".json":
                 value = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
@@ -409,13 +500,14 @@ class ResultService:
             if self.evidence_repository is not None:
                 for file in missing_files:
                     try:
-                        self.evidence_repository.mark_status_above(
-                            result.task_id, file.dataset_type, -1,
+                        # Authoritative dataset observation: marker missing,
+                        # every version of THIS result file missing (dataset_id
+                        # scoped), no source metadata to record.
+                        self.evidence_repository.observe_dataset(
+                            result.task_id, file.dataset_type, file.id,
                             EvidenceIntegrityStatus.MISSING.value,
-                        )
-                        self.evidence_repository.update_dataset_status(
-                            result.task_id, file.dataset_type,
-                            EvidenceIntegrityStatus.MISSING.value,
+                            source_locator=str(file.path),
+                            truncate_after=(file.id, -1),
                         )
                     except Exception:
                         pass
@@ -461,53 +553,75 @@ class ResultService:
     ) -> Iterator[tuple[int, dict[str, Any], dict[str, Any], EvidenceReference | None]]:
         """Yield the historical projection for one dataset.
 
-        Evidence-backed ordinals project from their snapshots (content
-        authority) with current verification status; ordinals without a
-        captured version read from the current source (legacy compatibility).
-        Verification state changes are batch-persisted after the walk, and
-        versions beyond the source's current last ordinal are marked missing
-        (truncation detection) - both as a best-effort cache that must never
-        break the Result Center read.
+        For an Evidence-BACKED dataset (authoritative marker exists) every
+        logical record of the owned range projects from its immutable
+        EvidenceVersion snapshot with the current verification status.  An
+        owned ordinal WITHOUT an EvidenceVersion is an evidence
+        inconsistency: the read FAILS CLOSED - it projects an empty
+        integrity record and marks the dataset unverifiable, and NEVER falls
+        back to the raw current source (raw B can never masquerade as
+        history).  The raw source is read only to recompute fingerprints
+        and update the current verification state.  Datasets without an
+        evidence marker keep the legacy Result Center compatibility path
+        (evidence=None) and are never presented as verified history.
+
+        The walk ends with ONE authoritative dataset observation
+        (marker + per-version verification updates + scoped truncation) in
+        a single transaction; persistence failure must never break the
+        Result Center read.
         """
-        source: dict[int, dict[str, Any]] = {}
-        source_state = "ok"
-        if evidence_rows:
-            try:
-                source = {
-                    ordinal: safe
-                    for ordinal, safe in self._task_records_with_ordinals(file)
-                }
-            except ResultFileMissingError:
-                source_state = "missing"
-            except ResultParseError:
-                source_state = "unreadable"
-        else:
+        evidence_backed = self._evidence_backed(file)
+        if not evidence_backed:
             for _, safe in self._task_records_with_ordinals(file):
                 normalized = adapter.normalize_result(file.dataset_type, safe)
                 if wanted and not self._matches(normalized, wanted):
                     continue
                 yield -1, normalized, safe, None
             return
+        source: dict[int, dict[str, Any]] = {}
+        source_state = "ok"
+        try:
+            source = {
+                ordinal: safe
+                for ordinal, safe in self._task_records_with_ordinals(file)
+            }
+        except ResultFileMissingError:
+            # No snapshots to project: preserve the legacy error contract
+            # (missing files still raise, they never silently return []).
+            if not evidence_rows:
+                raise
+            source_state = "missing"
+        except ResultParseError:
+            # No snapshots to project: preserve the legacy error contract
+            # (unreadable formats like xlsx still raise).
+            if not evidence_rows:
+                raise
+            source_state = "unreadable"
         changes: list[tuple[str, str, str | None]] = []
+        observed: list[str] = []
         start = file.start_record
         end = file.start_record + file.record_count
-        ordinals = sorted({
-            ordinal for ordinal in evidence_rows if start <= ordinal < end
-        } | set(source))
+        ordinals = sorted(
+            set(range(start, end))
+            | {ordinal for ordinal in evidence_rows if start <= ordinal < end}
+        )
         for ordinal in ordinals:
             row = evidence_rows.get(ordinal)
             if row is None:
-                safe = source[ordinal]
-                normalized = adapter.normalize_result(file.dataset_type, safe)
+                # Fail closed: no raw-source fallback for an evidence-backed
+                # dataset with a missing capture row.
+                observed.append(EvidenceIntegrityStatus.UNVERIFIABLE.value)
+                normalized = self._empty_projection(file, adapter)
                 if wanted and not self._matches(normalized, wanted):
                     continue
-                yield ordinal, normalized, safe, None
+                yield ordinal, normalized, {}, None
                 continue
             snapshot = row.snapshot() or {}
             normalized, raw = snapshot_projection(adapter, file.dataset_type, snapshot)
             current = verifications.get(row.evidence_version_id)
             baseline = current.integrity_status if current else row.integrity_status
             status = self._verify_record(row, source, source_state, ordinal, baseline, changes)
+            observed.append(status)
             evidence = EvidenceReference(
                 evidence_id=row.evidence_id,
                 evidence_version_id=row.evidence_version_id,
@@ -520,20 +634,92 @@ class ResultService:
             yield ordinal, normalized, raw, evidence
         if self.evidence_repository is not None:
             try:
-                if changes:
-                    self.evidence_repository.update_verifications(changes)
-                # Truncation: versions beyond the source's current last ordinal
-                # can no longer be read from the file; snapshots stay immutable.
-                last_ordinal = max(source) if source_state == "ok" and source else -1
-                if any(row.record_ordinal > last_ordinal for row in evidence_rows.values()):
-                    self.evidence_repository.mark_status_above(
-                        file.task_id, file.dataset_type, last_ordinal,
-                        EvidenceIntegrityStatus.MISSING.value,
-                    )
+                self._persist_observation(
+                    file, source, source_state, changes, observed, evidence_rows,
+                )
             except Exception:
                 # Evidence status persistence is a cache of what the read just
                 # verified in memory; it must not break the Result Center read.
                 pass
+
+    def _persist_observation(
+        self,
+        file: ResultFile,
+        source: dict[int, dict[str, Any]],
+        source_state: str,
+        changes: list[tuple[str, str, str | None]],
+        observed: list[str],
+        evidence_rows: dict[int, EvidenceVersion],
+    ) -> None:
+        """Persist one authoritative dataset observation after a read walk."""
+        size = mtime_ns = None
+        if source_state == "ok":
+            try:
+                stat = self._indexed_path(file).stat()
+                size, mtime_ns = stat.st_size, stat.st_mtime_ns
+            except (OSError, ResultFileMissingError, PathSafetyError):
+                pass
+        start = file.start_record
+        end = file.start_record + file.record_count
+        last_ordinal = max(source) if source_state == "ok" and source else -1
+        if source_state == "missing":
+            status = EvidenceIntegrityStatus.MISSING.value
+            truncate_after = (file.id, -1)
+        elif source_state == "unreadable":
+            status = EvidenceIntegrityStatus.PARSE_ERROR.value
+            truncate_after = None
+        else:
+            beyond = any(
+                start <= row.record_ordinal < end and row.record_ordinal > last_ordinal
+                for row in evidence_rows.values()
+            )
+            candidates = list(observed)
+            if beyond:
+                candidates.append(EvidenceIntegrityStatus.MISSING.value)
+            truncate_after = (file.id, last_ordinal) if beyond else None
+            status = worst_integrity_status(candidates) or EvidenceIntegrityStatus.UNVERIFIABLE.value
+        self.evidence_repository.observe_dataset(
+            file.task_id, file.dataset_type, file.id, status,
+            source_locator=str(file.path),
+            source_size=size, source_mtime_ns=mtime_ns,
+            updates=changes, truncate_after=truncate_after,
+        )
+
+    def _evidence_backed(self, file: ResultFile) -> bool:
+        """An authoritative dataset marker exists = the dataset is managed by
+        the Evidence layer; its historical projection must come from
+        EvidenceVersion snapshots only."""
+        if self.evidence_repository is None:
+            return False
+        try:
+            return (
+                self.evidence_repository.get_dataset_marker(
+                    file.task_id, file.dataset_type
+                )
+                is not None
+            )
+        except Exception:
+            # A broken evidence repository must not break Result Center reads;
+            # degrade to the legacy compatibility path.
+            return False
+
+    @staticmethod
+    def _empty_projection(file: ResultFile, adapter: Any) -> dict[str, Any]:
+        """Safe empty integrity record for an evidence-backed ordinal whose
+        EvidenceVersion is missing: the raw current source is NEVER projected
+        as historical content."""
+        return {
+            "id": None,
+            "platform": adapter.definition.id,
+            "dataset": file.dataset_type,
+            "title": None,
+            "content": None,
+            "author": None,
+            "timestamp": None,
+            "metrics": {},
+            "source_url": None,
+            "raw_sanitized": {},
+        }
 
     @staticmethod
     def _matches(normalized: dict[str, Any], wanted: str) -> bool:
@@ -596,10 +782,111 @@ class ResultService:
             return {}
 
     def evidence_dataset_summary(self, task_id: str, file: ResultFile) -> tuple[str, int]:
-        """Dataset-level integrity status plus version count for API projection."""
+        """Dataset-level integrity status plus version count for API projection.
+
+        The summary must never be stale-verified: it reflects the CURRENT
+        known authoritative verification state.  Cheap invalidation - the
+        source file's size + mtime_ns recorded at the last capture or
+        verification - decides whether the stored state can be reused; when
+        the metadata differs the task-owned range is re-verified (bounded to
+        the owned logical records, never a scan of the whole shared daily
+        file) before the status is returned.  A missing file reports missing
+        without any scan; unavailable metadata degrades conservatively.
+        """
         if self.evidence_repository is None:
             return EvidenceIntegrityStatus.LEGACY_UNVERIFIABLE.value, 0
+        marker = self._dataset_marker(task_id, file.dataset_type)
+        if marker is None:
+            return self.evidence_repository.dataset_status(task_id, file.dataset_type)
+        try:
+            stat = self._indexed_path(file).stat()
+            size, mtime_ns = stat.st_size, stat.st_mtime_ns
+        except ResultFileMissingError:
+            count = self._version_count(task_id, file.dataset_type)
+            try:
+                self.evidence_repository.observe_dataset(
+                    task_id, file.dataset_type, file.id,
+                    EvidenceIntegrityStatus.MISSING.value,
+                    source_locator=str(file.path),
+                    truncate_after=(file.id, -1),
+                )
+            except Exception:
+                pass
+            return EvidenceIntegrityStatus.MISSING.value, count
+        except OSError:
+            # Metadata unavailable: conservatively unverifiable, no scan.
+            return EvidenceIntegrityStatus.UNVERIFIABLE.value, self._version_count(
+                task_id, file.dataset_type
+            )
+        if marker.get("source_size") == size and marker.get("source_mtime_ns") == mtime_ns:
+            # Metadata unchanged since the last authoritative observation:
+            # reuse the current verification state (a stat, no file scan).
+            return marker["status"], self._version_count(task_id, file.dataset_type)
+        return self._refresh_dataset_summary(task_id, file, size, mtime_ns)
+
+    def _refresh_dataset_summary(
+        self, task_id: str, file: ResultFile, size: int, mtime_ns: int
+    ) -> tuple[str, int]:
+        """Targeted re-verification of ONLY this task's owned logical range.
+
+        Never parses the whole shared daily file: the walk stops at the last
+        owned record, so an appended tail of thousands of records is not even
+        read.  The result is persisted as one authoritative dataset
+        observation (marker + metadata + per-version updates) and returned.
+        """
+        adapter = get_platform_adapter(self.task_repository.get(task_id).platform)
+        evidence_rows = self._evidence_rows(file)
+        verifications = self._verification_rows(file)
+        count = len(evidence_rows)
+        if not evidence_rows:
+            # Nothing captured to verify; the marker (e.g. parse_error from a
+            # failed capture) stays the authority.
+            marker = self._dataset_marker(task_id, file.dataset_type)
+            status = marker["status"] if marker else EvidenceIntegrityStatus.UNVERIFIABLE.value
+            return status, count
+        source: dict[int, dict[str, Any]] = {}
+        source_state = "ok"
+        try:
+            source = {
+                ordinal: safe
+                for ordinal, safe in self._task_records_with_ordinals(file)
+            }
+        except ResultFileMissingError:
+            source_state = "missing"
+        except ResultParseError:
+            source_state = "unreadable"
+        changes: list[tuple[str, str, str | None]] = []
+        observed: list[str] = []
+        start = file.start_record
+        end = file.start_record + file.record_count
+        for row in evidence_rows.values():
+            if not (start <= row.record_ordinal < end):
+                continue
+            current = verifications.get(row.evidence_version_id)
+            baseline = current.integrity_status if current else row.integrity_status
+            observed.append(
+                self._verify_record(row, source, source_state, row.record_ordinal, baseline, changes)
+            )
+        try:
+            self._persist_observation(file, source, source_state, changes, observed, evidence_rows)
+        except Exception:
+            # A broken evidence repository must not break the Result list.
+            pass
         return self.evidence_repository.dataset_status(task_id, file.dataset_type)
+
+    def _dataset_marker(self, task_id: str, dataset_type: str) -> dict | None:
+        if self.evidence_repository is None:
+            return None
+        try:
+            return self.evidence_repository.get_dataset_marker(task_id, dataset_type)
+        except Exception:
+            return None
+
+    def _version_count(self, task_id: str, dataset_type: str) -> int:
+        try:
+            return self.evidence_repository.count_for_dataset(task_id, dataset_type)
+        except Exception:
+            return 0
 
     def export(self, task_id: str, dataset_id: str, output_format: str) -> tuple[Path, int]:
         if output_format not in {"json", "jsonl", "csv"}:
@@ -619,10 +906,12 @@ class ResultService:
 
             def export_values() -> Iterator[dict[str, Any]]:
                 """Evidence-backed export writes snapshot content (never the
-                mutated current source); legacy datasets export source records."""
+                mutated current source, and never raw fallback for ordinals
+                whose EvidenceVersion is missing); legacy datasets export
+                source records."""
                 adapter = get_platform_adapter(task.platform)
-                evidence_rows = self._evidence_rows(file)
-                if evidence_rows:
+                if self._evidence_backed(file):
+                    evidence_rows = self._evidence_rows(file)
                     verifications = self._verification_rows(file)
                     for _, _, raw, _ in self._project_records(
                         file, adapter, evidence_rows, verifications, ""
@@ -666,8 +955,17 @@ class ResultService:
             yield raw
 
     def _task_records_with_ordinals(self, file: ResultFile) -> Iterator[tuple[int, dict[str, Any]]]:
-        """Task-owned records with their absolute source-file ordinals."""
+        """Task-owned records with their absolute LOGICAL ordinals.
+
+        JSONL records walk through the shared logical-record contract (the
+        same parser capture and counting use); a malformed line inside the
+        task-owned span raises instead of silently shifting ordinals.
+        """
         path = self._indexed_path(file)
+        if path.suffix.lower() == ".jsonl":
+            for ordinal, record in self._span_walk(file, path):
+                yield ordinal, self._sanitize(record)
+            return
         end = file.start_record + file.record_count
         for index, raw in enumerate(self._iter_records(path)):
             if index < file.start_record:

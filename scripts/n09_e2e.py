@@ -10,14 +10,18 @@ artifact schema, which this script does not modify.
 
 Remediation scope: every R04 failure mode (replacement / reorder / truncate
 / missing file / append) checks the full chain - current integrity, snapshot
-content, Result projection content and dataset status - plus a persisted-
-output secret scan (SQLite bytes and the artifact itself must never contain
-the sentinel secrets).
+content, Result projection content and dataset status - plus the second
+review's failure modes: blank JSONL logical ordinals, malformed rollback,
+failed re-capture authority, stale-summary invalidation, no raw fallback,
+structured secret redaction, crafted duplicate identities and truly bounded
+wide-dict traversal. A persisted-output secret scan (SQLite bytes and the
+artifact itself must never contain the sentinel secrets) closes the run.
 """
 from __future__ import annotations
 
 import gc
 import json
+import sqlite3
 import subprocess
 import sys
 from contextlib import ExitStack
@@ -30,14 +34,23 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY))
 
 from backend.contract import CrawlerRequest
-from backend.evidence import EvidenceIntegrityStatus
+from backend.evidence import (
+    EVIDENCE_SANITIZE_BOUNDS,
+    EvidenceIntegrityStatus,
+    occurrence_identity,
+    source_identity_key,
+)
+from backend.contract import sanitize_recursive_bounded
 from backend.evidence_repository import SQLiteEvidenceRepository
 from backend.result_repository import SQLiteResultRepository
 from backend.result_service import ResultService
 from backend.task import CrawlerTask, TaskStatus, utc_now
 from backend.task_repository import SQLiteTaskRepository
 
-SENTINELS = ("SECRET_API_KEY_123", "SECRET_ACCESS_TOKEN_456", "SECRET_SIG_789")
+SENTINELS = (
+    "SECRET_API_KEY_123", "SECRET_ACCESS_TOKEN_456", "SECRET_SIG_789",
+    "SECRET_BEARER_321",
+)
 
 
 def make_task(repository, tmp_path, task_id, platform="xhs", engine_id=None, engine_version=None):
@@ -64,10 +77,15 @@ def sentinel_record():
         "title": "Sentinel record",
         "desc": "safe body",
         "modelApiKey": SENTINELS[0],
-        "auth": SENTINELS[1],
+        "auth": f"Bearer {SENTINELS[3]}",
+        "authorization": f"Basic {SENTINELS[3]}",
+        "token": f"Token {SENTINELS[3]}",
         "sig": SENTINELS[2],
         "X-API-Key": SENTINELS[0],
-        "headers_text": f"Authorization: Bearer {SENTINELS[1]}",
+        "headers_text": (
+            f"Authorization: Bearer {SENTINELS[3]}"
+            f"\nCookie: session={SENTINELS[1]}"
+        ),
         "note_url": (
             f"https://example.test/note?auth={SENTINELS[1]}&sig={SENTINELS[2]}"
             f"#access_token={SENTINELS[1]}"
@@ -83,6 +101,18 @@ def capture(service, task, records, path):
     return service.finish_capture(task)
 
 
+def write_jsonl(path, lines):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+
+
+def evidence_id_of(platform, dataset_type, record_id, ordinal=0):
+    _, evidence_id, _ = occurrence_identity(
+        platform, dataset_type, record_id, "task-result", ordinal, set()
+    )
+    return evidence_id
+
+
 def git_info():
     def run(*arguments):
         return subprocess.run(
@@ -93,6 +123,23 @@ def git_info():
 
 def scan_text(text: str) -> list[str]:
     return [sentinel for sentinel in SENTINELS if sentinel in text]
+
+
+class CountingDict(dict):
+    """Instrumented dict: counts how many entries its items() iterator yielded."""
+
+    def __init__(self, values):
+        super().__init__()
+        self.accessed = 0
+        self._values = values
+
+    def __len__(self):
+        return len(self._values)
+
+    def items(self):
+        for key in self._values:
+            self.accessed += 1
+            yield key, self._values[key]
 
 
 def main():
@@ -217,7 +264,10 @@ def main():
             capture(service, task_d, [shared], path_d)
             row_c = evidence_repository.list_for_dataset(task_c.id, "contents")[0]
             row_d = evidence_repository.list_for_dataset(task_d.id, "contents")[0]
-            check("cross_engine_logical_identity_equal", row_c.evidence_id == row_d.evidence_id == "xhs:contents:shared-1")
+            check("cross_engine_logical_identity_equal", (
+                row_c.evidence_id == row_d.evidence_id == evidence_id_of("xhs", "contents", "shared-1")
+                and row_c.logical_identity == row_d.logical_identity
+            ))
             check("cross_engine_versions_both_retained", (
                 row_c.evidence_version_id != row_d.evidence_version_id
                 and row_c.engine_id == "engine-c" and row_d.engine_id == "engine-d"
@@ -231,10 +281,130 @@ def main():
             dup_records[10] = {"note_id": "dup", "title": "Dup two", "desc": "second dup"}
             capture(service, task_dup, dup_records, path_dup)
             dup_rows = evidence_repository.list_for_dataset(task_dup.id, "contents")
+            dup_digest = source_identity_key("xhs", "contents", "dup")
             check("duplicate_identities_unique_and_ordinal_stable", (
-                dup_rows[3].logical_identity == "xhs:contents:dup"
-                and dup_rows[10].logical_identity == "xhs:contents:dup~dup:10"
-                and len({row.logical_identity for row in dup_rows}) == 11
+                dup_rows[3].evidence_id == f"source:{dup_digest}"
+                and dup_rows[10].evidence_id == f"source:{dup_digest}#occ:10"
+                and len({row.evidence_id for row in dup_rows}) == 11
+            ))
+
+            # crafted duplicate identity: a REAL id that looks like a synthetic
+            # suffix can never collide with the duplicate occurrence marker
+            task_crafted = make_task(repository, root, "task-n09-crafted")
+            path_crafted = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-09.jsonl"
+            crafted_records = [
+                {"note_id": "dup", "title": "Dup one", "desc": "first dup"},
+                {"note_id": "dup~dup:3", "title": "Real crafted id", "desc": "crafted"},
+                {"note_id": "dup", "title": "Dup two", "desc": "second dup"},
+            ]
+            capture(service, task_crafted, crafted_records, path_crafted)
+            crafted_rows = evidence_repository.list_for_dataset(task_crafted.id, "contents")
+            crafted_ids = [row.evidence_id for row in crafted_rows]
+            crafted_digest = source_identity_key("xhs", "contents", "dup~dup:3")
+            check("crafted_duplicate_ids_never_collide", (
+                len(crafted_ids) == len(set(crafted_ids)) == 3
+                and crafted_rows[0].evidence_id == f"source:{dup_digest}"
+                and crafted_rows[1].evidence_id == f"source:{crafted_digest}"
+                and crafted_rows[2].evidence_id == f"source:{dup_digest}#occ:2"
+            ))
+
+            # blank JSONL lines: logical ordinals stay contiguous, both records
+            # captured with evidence - never a physical/logical split
+            task_blank = make_task(repository, root, "task-n09-blank")
+            path_blank = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-10.jsonl"
+            service.begin_capture(task_blank)
+            write_jsonl(path_blank, [json.dumps(record("A")), "", json.dumps(record("B"))])
+            result_blank = service.finish_capture(task_blank)
+            blank_rows = evidence_repository.list_for_dataset(task_blank.id, "contents")
+            check("blank_jsonl_logical_ordinals_contiguous", (
+                [row.record_ordinal for row in blank_rows] == [0, 1]
+            ))
+            page_blank, total_blank = service.get_records(task_blank.id, result_blank.files[0].id)
+            check("blank_jsonl_both_records_evidence_backed", (
+                total_blank == 2
+                and [item.normalized["content"] for item in page_blank] == ["Body A", "Body B"]
+                and all(item.evidence is not None for item in page_blank)
+            ))
+
+            # malformed tail: whole dataset capture fails, 0 evidence versions
+            task_malformed = make_task(repository, root, "task-n09-malformed")
+            path_malformed = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-11.jsonl"
+            service.begin_capture(task_malformed)
+            write_jsonl(path_malformed, [json.dumps(record("A")), "{broken"])
+            service.finish_capture(task_malformed)
+            check("malformed_tail_rolls_back_to_zero_versions", (
+                evidence_repository.list_for_dataset(task_malformed.id, "contents") == []
+                and evidence_repository.dataset_status(task_malformed.id, "contents")
+                == (EvidenceIntegrityStatus.PARSE_ERROR.value, 0)
+            ))
+
+            # failed re-capture: the old verified snapshot stays immutable and
+            # readable, but the authoritative dataset state is parse_error
+            task_recap = make_task(repository, root, "task-n09-recapture")
+            path_recap = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-12.jsonl"
+            capture(service, task_recap, [record("A")], path_recap)
+            service.begin_capture(task_recap)
+            write_jsonl(path_recap, [json.dumps(record("A")), "{corrupt", json.dumps(record("E"))])
+            service.finish_capture(task_recap)
+            recap_rows = evidence_repository.list_for_dataset(task_recap.id, "contents")
+            check("failed_recapture_dataset_not_verified", (
+                evidence_repository.dataset_status(task_recap.id, "contents")
+                == (EvidenceIntegrityStatus.PARSE_ERROR.value, 1)
+            ))
+            check("failed_recapture_old_snapshot_remains", (
+                len(recap_rows) == 1 and recap_rows[0].snapshot()["content"] == "Body A"
+            ))
+
+            # stale summary: A -> B without any /records call; the result
+            # summary must surface changed (cheap metadata invalidation +
+            # targeted range verification)
+            task_stale = make_task(repository, root, "task-n09-stale")
+            path_stale = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-13.jsonl"
+            result_stale = capture(service, task_stale, [record("A")], path_stale)
+            check("summary_verified_after_capture", (
+                service.evidence_dataset_summary(task_stale.id, result_stale.files[0])[0]
+                == EvidenceIntegrityStatus.VERIFIED.value
+            ))
+            path_stale.write_text(json.dumps(record("B")) + "\n", encoding="utf-8")
+            check("summary_not_stale_verified_after_mutation", (
+                service.evidence_dataset_summary(task_stale.id, result_stale.files[0])[0]
+                == EvidenceIntegrityStatus.CHANGED.value
+            ))
+
+            # no raw fallback: delete an EvidenceVersion row; the ordinal must
+            # never project the raw current source
+            task_fallback = make_task(repository, root, "task-n09-fallback")
+            path_fallback = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-14.jsonl"
+            result_fallback = capture(service, task_fallback, [record("A"), record("B")], path_fallback)
+            connection = sqlite3.connect(repository.path)
+            try:
+                connection.execute(
+                    "DELETE FROM evidence_versions WHERE task_id=? AND dataset_type=? AND record_ordinal=?",
+                    (task_fallback.id, "contents", 1),
+                )
+                connection.commit()
+            finally:
+                connection.close()
+            page_fallback, total_fallback = service.get_records(task_fallback.id, result_fallback.files[0].id)
+            check("missing_evidence_row_never_raw_fallback", (
+                total_fallback == 2
+                and page_fallback[1].normalized["content"] is None
+                and page_fallback[1].raw == {}
+                and page_fallback[1].evidence is None
+                and evidence_repository.dataset_status(task_fallback.id, "contents")[0]
+                == EvidenceIntegrityStatus.UNVERIFIABLE.value
+            ))
+
+            # truly bounded traversal: instrumented 250k-key dict - at most
+            # max_dict_items entries may be visited
+            wide = CountingDict({f"k{index}": index for index in range(250_000)})
+            bounded = sanitize_recursive_bounded(
+                {"note_id": "wide", "big": wide}, bounds=EVIDENCE_SANITIZE_BOUNDS
+            )
+            check("wide_dict_iteration_bounded", (
+                wide.accessed == EVIDENCE_SANITIZE_BOUNDS.max_dict_items
+                and bounded.truncated is True
+                and len(bounded.value["big"]) == EVIDENCE_SANITIZE_BOUNDS.max_dict_items
             ))
 
             # truncate -> removed records stay snapshot-readable with missing
@@ -318,7 +488,7 @@ def main():
             check("restart_reads_reports_changed_honestly", all(
                 item.evidence.integrity_status == EvidenceIntegrityStatus.CHANGED.value for item in page_r
             ))
-            check("schema_version_is_current", restarted_repository.SCHEMA_VERSION == 12)
+            check("schema_version_is_current", restarted_repository.SCHEMA_VERSION == 13)
 
             evidence["automatedPass"] = True
         temporary_removed = True

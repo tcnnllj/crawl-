@@ -1,3 +1,4 @@
+import itertools
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -131,8 +132,26 @@ _QUOTED_PAIR_PATTERN = re.compile(
     r"(?P<key_quote>[\"'])(?P<key>[A-Za-z][\w-]*(?:\[\])?)(?P=key_quote)"
     r"(?P<separator>\s*[:=]\s*)(?P<value_quote>[\"']).*?(?P=value_quote)"
 )
+# Plain ``key=value`` / ``key: value`` text: a single-token value, used for
+# non-sensitive pairs and as the fallback pass after the sensitive pass.
 _PLAIN_PAIR_PATTERN = re.compile(
     r"(?i)(?<![\w-])(?P<key>[a-z][\w-]*(?:\[\])?)(?P<separator>\s*[:=]\s*)[^\s,&{}\[\]]+"
+)
+# Sensitive plain pairs may carry a STRUCTURED value with spaces
+# (``auth=Bearer SECRET``): the whole value must be replaced, never just the
+# first token.  The value runs to the next structural delimiter (``, & { [``,
+# quote, end of line or end of string); the next whitespace-separated token
+# is part of the value unless a delimiter stops it, so ``auth=Bearer SECRET``
+# redacts to ``auth=***`` while ``monkey=1 keyboard=2`` stays untouched
+# (``monkey`` is not sensitive and this pass returns non-sensitive matches
+# unchanged).  Fail closed: when the value really is followed by more
+# key=value text on the same line, the sensitive value wins and the tail is
+# redacted with it - leaking a secret is never acceptable, over-redaction
+# is.
+_SENSITIVE_PLAIN_PAIR_PATTERN = re.compile(
+    r"(?i)(?<![\w-])(?P<key>[a-z][\w-]*(?:\[\])?)(?P<separator>\s*[:=]\s*)"
+    r"(?P<value>(?:[^\s,&{}\[\]\"'\r\n]+(?:[ \t]+[^\s,&\{}\[\]\"'\r\n]+)*)?)"
+    r"[ \t]*(?=,|&|\{|\[|\r|\n|$)"
 )
 
 
@@ -203,11 +222,19 @@ def redact_text(text: str) -> str:
         value_quote = match.group("value_quote")
         return f"{quote}{match.group('key')}{quote}{match.group('separator')}{value_quote}***{value_quote}"
 
+    def sensitive_plain(match: re.Match[str]) -> str:
+        # A sensitive key's WHOLE structured value (e.g. ``Bearer SECRET``)
+        # is replaced; only the first token is not enough.
+        if not is_sensitive_key(match.group("key")):
+            return match.group(0)
+        return f"{match.group('key')}{match.group('separator')}***"
+
     def plain(match: re.Match[str]) -> str:
         if not is_sensitive_key(match.group("key")):
             return match.group(0)
         return f"{match.group('key')}{match.group('separator')}***"
 
+    text = _SENSITIVE_PLAIN_PAIR_PATTERN.sub(sensitive_plain, text)
     return _PLAIN_PAIR_PATTERN.sub(plain, _QUOTED_PAIR_PATTERN.sub(quoted, text))
 
 
@@ -256,9 +283,17 @@ _TRUNCATION_MARKER = "…"
 
 
 def _truncate_utf8(text: str, max_bytes: int) -> str:
-    if len(text.encode("utf-8")) <= max_bytes:
+    """UTF-8 byte bound with a SINGLE full encode.
+
+    A huge input string must not be fully encoded multiple times: encode
+    once, keep the bounded slice, decode once.  The byte boundary stays
+    exact (the slice is cut at a byte offset; a split code point is dropped
+    by errors="ignore" on decode, never exceeded).
+    """
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
         return text
-    return text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
 def sanitize_recursive_bounded(
@@ -303,10 +338,14 @@ def sanitize_recursive_bounded(
         elif isinstance(item, dict):
             if len(item) > limits.max_dict_items:
                 truncated = True
-                item = dict(list(item.items())[: limits.max_dict_items])
+            # Bounded traversal: read AT MOST max_dict_items entries live
+            # from the original container (source insertion order).  Never
+            # materialize the whole mapping first - a 250k-key dict must
+            # cost max_dict_items item visits, not 250k.
+            entries = list(itertools.islice(item.items(), limits.max_dict_items))
             result = {}
             charge(2)  # braces
-            for child_key, child in reversed(list(item.items())):
+            for child_key, child in reversed(entries):
                 stack.append((depth + 1, child_key, child, result))
         elif isinstance(item, (list, tuple)):
             if len(item) > limits.max_list_items:

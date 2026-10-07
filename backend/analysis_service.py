@@ -449,17 +449,19 @@ def _record_id(
 ) -> str:
     """Stable, collision-safe citation ID.
 
-    Evidence-backed records cite their Evidence logical identity directly:
-    capture guarantees it is unique per dataset (duplicate platform IDs get
-    deterministic absolute-ordinal suffixes at capture time), so no temporary
-    collision repair is needed here.  Legacy records keep the old fallback: a
-    unique platform record ID wins, missing/duplicate IDs fall back to
+    Evidence-backed records cite their Evidence evidence ID directly: capture
+    guarantees it is occurrence-unique per dataset (duplicate platform IDs
+    get the structurally separated ``#occ:<absolute ordinal>`` segment at
+    capture time), so no temporary collision repair is needed here - a
+    crafted real platform record ID can never collide with a synthetic
+    duplicate marker.  Legacy records keep the old fallback: a unique
+    platform record ID wins, missing/duplicate IDs fall back to
     ``internal:<taskId>:<datasetId>:<position>`` which can never collide with
     a bare platform ID; a crafted legacy collision degrades deterministically
     with a ``~n`` suffix instead of overwriting another source.
     """
     if evidence is not None:
-        base = str(evidence.logical_identity)[:256]
+        base = str(evidence.evidence_id)[:256]
     else:
         raw_id = normalized.get("id")
         candidate = (

@@ -27,7 +27,8 @@ from backend.evidence import (
     EvidenceVersion,
     build_evidence_snapshot,
     logical_identity,
-    unique_logical_identity,
+    occurrence_identity,
+    source_identity_key,
 )
 from backend.evidence_repository import SQLiteEvidenceRepository
 from backend.result import ResultStatus
@@ -41,6 +42,14 @@ TOKEN = "remediation-test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 SENTINELS = ("SECRET_API_KEY_123", "SECRET_ACCESS_TOKEN_456", "SECRET_SIG_789")
+
+
+def evidence_id_of(platform, dataset_type, record_id, task_id="t", ordinal=0, seen=None):
+    _, evidence_id, _ = occurrence_identity(
+        platform, dataset_type, record_id, task_id, ordinal,
+        seen if seen is not None else set(),
+    )
+    return evidence_id
 
 
 def sentinel_record():
@@ -59,7 +68,7 @@ def sentinel_record():
         "headers_text": f"Authorization: Bearer {SENTINELS[1]}",
         "note_url": (
             f"https://example.test/note?auth={SENTINELS[1]}&sig={SENTINELS[2]}"
-            f"#access_token={SENTINELS[1]}"
+            f"&public=kept#access_token={SENTINELS[1]}"
         ),
         "nested": {"deep": [{"refresh_token": SENTINELS[1]}]},
     }
@@ -108,6 +117,8 @@ def test_export_writes_snapshot_not_mutated_source(tmp_path):
 def test_analysis_receives_snapshot_content_after_mutation(tmp_path):
     from backend.analysis_service import AnalysisService, AnalysisRequest
 
+    record_id = evidence_id_of("xhs", "contents", "A")
+
     class FakeModel:
         def __init__(self):
             self.requests = []
@@ -119,7 +130,7 @@ def test_analysis_receives_snapshot_content_after_mutation(tmp_path):
                 provider=ModelProvider.OPENAI, model="fake", text=json.dumps({
                     "summary": "ok", "findings": [{
                         "observation": "seen", "inference": None,
-                        "sourceRecordIds": ["xhs:contents:A"],
+                        "sourceRecordIds": [record_id],
                     }], "warnings": [],
                 }), finish_reason="stop", usage=ModelUsage(),
             )
@@ -253,7 +264,8 @@ def test_snapshot_redacts_all_sentinel_key_forms(tmp_path):
     assert raw["headers_text"].count("***") >= 1 and SENTINELS[1] not in raw["headers_text"]
     assert SENTINELS[0] not in raw["nested"]["deep"][0]["refresh_token"]
     url = snapshot["relations"]["sourceUrl"]
-    assert SENTINELS[1] not in url and SENTINELS[2] not in url and "public=kept" in url or True
+    assert SENTINELS[1] not in url and SENTINELS[2] not in url
+    assert "public=kept" in url  # non-sensitive query keys survive redaction
 
 
 # ---------------------------------------------------------------- R-N09-03
@@ -602,13 +614,14 @@ def test_duplicate_identities_unique_stable_across_restart_and_recapture(tmp_pat
     first = capture_records(service, task, records, path)
 
     identities = lambda repo: {
-        row.record_ordinal: row.logical_identity
+        row.record_ordinal: row.evidence_id
         for row in repo.list_for_dataset(task.id, "contents")
     }
+    dup_digest = source_identity_key("xhs", "contents", "dup")
     expected_3 = identities(evidence_repo(service))[3]
     expected_10 = identities(evidence_repo(service))[10]
-    assert expected_3 == "xhs:contents:dup"
-    assert expected_10 == "xhs:contents:dup~dup:10"
+    assert expected_3 == f"source:{dup_digest}"
+    assert expected_10 == f"source:{dup_digest}#occ:10"
     all_identities = identities(evidence_repo(service)).values()
     assert len(all_identities) == len(set(all_identities)) == 11
 
@@ -616,8 +629,8 @@ def test_duplicate_identities_unique_stable_across_restart_and_recapture(tmp_pat
     page_a, total = service.get_records(task.id, first.files[0].id, offset=0, limit=4)
     page_c, _ = service.get_records(task.id, first.files[0].id, offset=8, limit=3)
     assert total == 11
-    assert page_a[3].evidence.logical_identity == expected_3
-    assert page_c[2].evidence.logical_identity == expected_10
+    assert page_a[3].evidence.evidence_id == expected_3
+    assert page_c[2].evidence.evidence_id == expected_10
 
     # Restart (new repository instances on the same database): identical.
     restarted_evidence = SQLiteEvidenceRepository(repository.path)
@@ -639,21 +652,38 @@ def test_duplicate_identities_unique_stable_across_restart_and_recapture(tmp_pat
 
 
 def test_three_duplicates_are_all_unique(tmp_path):
-    registry: dict[str, set[str]] = {}
-    first, _ = unique_logical_identity(registry, "xhs", "contents", "dup", "t", 1)
-    second, _ = unique_logical_identity(registry, "xhs", "contents", "dup", "t", 3)
-    third, _ = unique_logical_identity(registry, "xhs", "contents", "dup", "t", 9)
-    assert first == "xhs:contents:dup"
-    assert second == "xhs:contents:dup~dup:3"
-    assert third == "xhs:contents:dup~dup:9"
+    seen: set[str] = set()
+    first_base, first, _ = occurrence_identity("xhs", "contents", "dup", "t", 1, seen)
+    second_base, second, _ = occurrence_identity("xhs", "contents", "dup", "t", 3, seen)
+    third_base, third, _ = occurrence_identity("xhs", "contents", "dup", "t", 9, seen)
+    digest = source_identity_key("xhs", "contents", "dup")
+    assert first == f"source:{digest}"
+    assert second == f"source:{digest}#occ:3"
+    assert third == f"source:{digest}#occ:9"
     assert len({first, second, third}) == 3
+    # The base logical identity is shared by duplicates; the evidence ID is
+    # what makes every occurrence addressable.
+    assert first_base == second_base == third_base == f"xhs:contents:{digest}"
     # Missing IDs keep the ordinal-unique internal namespace.
-    internal, candidate = unique_logical_identity(registry, "xhs", "contents", None, "t", 4)
+    internal_base, internal, candidate = occurrence_identity("xhs", "contents", None, "t", 4, seen)
     assert internal == "internal:t:contents:4" and candidate is None
+    assert internal_base == "internal:t:contents:4"
+    # A crafted real ID that looks like a synthetic duplicate marker cannot
+    # collide: it lives behind its own digest.
+    crafted_base, crafted, crafted_candidate = occurrence_identity(
+        "xhs", "contents", "dup~dup:3", "t", 3, seen
+    )
+    crafted_digest = source_identity_key("xhs", "contents", "dup~dup:3")
+    assert crafted == f"source:{crafted_digest}"
+    assert crafted_candidate == "dup~dup:3"
+    assert len({first, second, third, crafted, internal}) == 5
 
 
 def test_analysis_cites_unique_evidence_identities_for_all_duplicates(tmp_path):
     from backend.analysis_service import AnalysisService, AnalysisRequest
+
+    dup_base = evidence_id_of("xhs", "contents", "dup")
+    dup_second = f"{dup_base}#occ:1"
 
     class FakeModel:
         async def complete(self, request):
@@ -662,7 +692,7 @@ def test_analysis_cites_unique_evidence_identities_for_all_duplicates(tmp_path):
                 provider=ModelProvider.OPENAI, model="fake", text=json.dumps({
                     "summary": "ok", "findings": [{
                         "observation": "seen", "inference": None,
-                        "sourceRecordIds": ["xhs:contents:dup", "xhs:contents:dup~dup:1"],
+                        "sourceRecordIds": [dup_base, dup_second],
                     }], "warnings": [],
                 }), finish_reason="stop", usage=ModelUsage(),
             )
@@ -679,17 +709,17 @@ def test_analysis_cites_unique_evidence_identities_for_all_duplicates(tmp_path):
                         analysisGoal="check duplicates"),
     ))
     ids = [source.record_id for source in result.sources]
-    assert ids == ["xhs:contents:dup", "xhs:contents:dup~dup:1"]
+    assert ids == [dup_base, dup_second]
     assert result.sources[0].evidence_id != result.sources[1].evidence_id
 
 
 # ------------------------------------------------------- migration / schema
 
-def test_fresh_database_is_schema_v12(tmp_path):
+def test_fresh_database_is_schema_v13(tmp_path):
     repository = SQLiteTaskRepository(tmp_path / "app.db")
     connection = sqlite3.connect(repository.path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 12
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
         tables = {
             row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -698,11 +728,15 @@ def test_fresh_database_is_schema_v12(tmp_path):
         assert "evidence_versions" in tables
         assert "evidence_datasets" in tables
         assert "evidence_verifications" in tables
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(evidence_datasets)")
+        }
+        assert "source_size" in columns and "source_mtime_ns" in columns
     finally:
         connection.close()
 
 
-def test_schema_v10_migrates_to_v12_preserving_tables(tmp_path):
+def test_schema_v10_migrates_to_v13_preserving_tables(tmp_path):
     repository = SQLiteTaskRepository(tmp_path / "app.db")
     connection = sqlite3.connect(repository.path)
     try:
@@ -711,10 +745,10 @@ def test_schema_v10_migrates_to_v12_preserving_tables(tmp_path):
     finally:
         connection.close()
     migrated = SQLiteTaskRepository(repository.path)
-    assert migrated.SCHEMA_VERSION == 12
+    assert migrated.SCHEMA_VERSION == 13
     connection = sqlite3.connect(repository.path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 12
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
         tables = {
             row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -725,11 +759,15 @@ def test_schema_v10_migrates_to_v12_preserving_tables(tmp_path):
                       "research_runs", "research_attempts", "task_engine_provenance",
                       "evidence_versions", "evidence_datasets", "evidence_verifications"):
             assert table in tables
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(evidence_datasets)")
+        }
+        assert "source_size" in columns and "source_mtime_ns" in columns
     finally:
         connection.close()
 
 
-def test_schema_v11_migrates_to_v12_with_verification_backfill(tmp_path):
+def test_schema_v11_migrates_to_v13_with_verification_backfill(tmp_path):
     repository = SQLiteTaskRepository(tmp_path / "app.db")
     connection = sqlite3.connect(repository.path)
     try:
@@ -755,6 +793,35 @@ def test_schema_v11_migrates_to_v12_with_verification_backfill(tmp_path):
     assert verification is not None
     assert verification.integrity_status == "verified"
     assert verification.current_dataset_locator == "dataset-v11"
+
+
+def test_schema_v12_migrates_to_v13_adding_source_metadata(tmp_path):
+    """A v12 database (evidence marker without source metadata) upgrades
+    in place: the marker row survives and the new columns arrive as NULL."""
+    repository = SQLiteTaskRepository(tmp_path / "app.db")
+    connection = sqlite3.connect(repository.path)
+    try:
+        # Downgrade the fresh database to the v12-era shape: drop the new
+        # columns so the v13 migration has to re-add them.
+        connection.execute("ALTER TABLE evidence_datasets DROP COLUMN source_size")
+        connection.execute("ALTER TABLE evidence_datasets DROP COLUMN source_mtime_ns")
+        connection.execute(
+            """INSERT INTO evidence_datasets
+               (task_id, dataset_type, dataset_id, status, captured_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            ("task-v12", "contents", "dataset-v12", "verified",
+             "2026-10-05T00:00:00+00:00", "2026-10-05T00:00:00+00:00"),
+        )
+        connection.execute("PRAGMA user_version = 12")
+        connection.commit()
+    finally:
+        connection.close()
+    migrated = SQLiteTaskRepository(repository.path)
+    assert migrated.SCHEMA_VERSION == 13
+    evidence = SQLiteEvidenceRepository(repository.path)
+    marker = evidence.get_dataset_marker("task-v12", "contents")
+    assert marker is not None and marker["status"] == "verified"
+    assert marker["source_size"] is None and marker["source_mtime_ns"] is None
 
 
 # ------------------------------------------------------------- concurrency
@@ -832,7 +899,7 @@ def test_snapshot_projection_matches_legacy_normalize_shape(tmp_path):
         adapter, "contents", raw, task_id="t", dataset_id="d", ordinal=0,
         engine_id=None, engine_version=None, operation="search",
         captured_at=__import__("datetime").datetime(2026, 10, 5),
-        content_hash="c" * 64, identity_registry={},
+        content_hash="c" * 64, identity_seen=set(),
     )
     normalized, projected_raw = snapshot_projection(adapter, "contents", snapshot)
     assert normalized == adapter.normalize_result("contents", raw)

@@ -18,7 +18,9 @@ from backend.evidence import (
     EvidenceIntegrityStatus,
     build_evidence_snapshot,
     logical_identity,
+    occurrence_identity,
     parse_published_time,
+    source_identity_key,
 )
 from backend.evidence_repository import SQLiteEvidenceRepository
 from backend.result_service import ResultService
@@ -54,6 +56,19 @@ def row_snapshot(repository, task, dataset_type, ordinal):
     return match[0]
 
 
+def evidence_id_of(platform, dataset_type, record_id, task_id="t", ordinal=0, seen=None):
+    """Expected occurrence evidence identity under the digest-based scheme."""
+    _, evidence_id, _ = occurrence_identity(
+        platform, dataset_type, record_id, task_id, ordinal, seen if seen is not None else set()
+    )
+    return evidence_id
+
+
+def logical_identity_of(platform, dataset_type, record_id, task_id="t", ordinal=0):
+    base, _ = logical_identity(platform, dataset_type, record_id, task_id, ordinal)
+    return base
+
+
 # ---------------------------------------------------------------- R04 cases
 
 def test_r04_replacement_detects_changed_and_keeps_snapshot(tmp_path):
@@ -67,7 +82,7 @@ def test_r04_replacement_detects_changed_and_keeps_snapshot(tmp_path):
     evidence = rows[0].evidence
     assert total == 1
     assert evidence.integrity_status == EvidenceIntegrityStatus.CHANGED.value
-    assert evidence.evidence_id == "xhs:contents:A"
+    assert evidence.evidence_id == evidence_id_of("xhs", "contents", "A")
     # Historical read contract: the projection shows snapshot A, never the
     # mutated source B; the mutation only surfaces through the status.
     assert rows[0].normalized["content"] == "Body A"
@@ -201,15 +216,21 @@ def test_r04_legacy_rows_are_legacy_unverifiable_not_verified(tmp_path):
 
 def test_identity_real_id_and_fallback_use_separate_namespaces(tmp_path):
     task_id = "task-identity"
-    assert logical_identity("bili", "contents", "8903802", task_id, 3) == ("bili:contents:8903802", "8903802")
+    digest = source_identity_key("bili", "contents", "8903802")
+    assert logical_identity("bili", "contents", "8903802", task_id, 3) == (
+        f"bili:contents:{digest}", "8903802",
+    )
     assert logical_identity("xhs", "contents", None, task_id, 7) == ("internal:task-identity:contents:7", None)
     assert logical_identity("xhs", "contents", "", task_id, 7) == ("internal:task-identity:contents:7", None)
-    # A real ID crafted to look like the fallback still lives in the platform
-    # namespace and cannot collide with the internal one.
+    # A real ID crafted to look like the fallback or like a duplicate suffix
+    # lives behind its own digest and can never collide with either: the
+    # platform-ID namespace is structurally separated from internal ids and
+    # from synthetic #occ: markers.
     crafted = f"internal:{task_id}:contents:7"
-    assert logical_identity("xhs", "contents", crafted, task_id, 7) == (
-        f"xhs:contents:{crafted}", crafted,
-    )
+    identity, candidate = logical_identity("xhs", "contents", crafted, task_id, 7)
+    assert identity == f"xhs:contents:{source_identity_key('xhs', 'contents', crafted)}"
+    assert candidate == crafted
+    assert identity != f"internal:{task_id}:contents:7"
 
 
 def test_identity_missing_duplicate_and_pagination_are_distinct(tmp_path):
@@ -227,17 +248,22 @@ def test_identity_missing_duplicate_and_pagination_are_distinct(tmp_path):
     identities = [row.evidence.logical_identity for row in rows]
     assert total == 3
     assert identities[0] == f"internal:{task.id}:contents:0"
-    # Duplicate platform IDs get deterministic absolute-ordinal suffixes at
-    # capture: the first keeps the base identity, later ones are unique.
-    assert identities[1] == "xhs:contents:dup"
-    assert identities[2] == f"xhs:contents:dup~dup:2"
-    assert len(set(identities)) == 3
+    # Duplicate platform IDs get deterministic #occ:<absolute ordinal> segments
+    # at capture: the first keeps the base identity, later ones are unique.
+    dup_digest = source_identity_key("xhs", "contents", "dup")
+    assert identities[1] == f"xhs:contents:{dup_digest}"
+    assert identities[2] == f"xhs:contents:{dup_digest}"
+    assert len(set(identities)) == 2  # base logical identity is shared by duplicates
+    evidence_ids = [row.evidence.evidence_id for row in rows]
+    assert len(set(evidence_ids)) == 3  # evidence ids stay occurrence-unique
     # Every capture row stays individually addressable despite the duplicate ID.
     versions = evidence_repo(service).list_for_dataset(task.id, "contents")
     assert len({row.evidence_version_id for row in versions}) == 3
     assert len({row.evidence_id for row in versions}) == 3
     assert versions[0].snapshot()["platformRecordId"] is None
     assert versions[1].snapshot()["platformRecordId"] == "dup"
+    assert versions[1].evidence_id == f"source:{dup_digest}"
+    assert versions[2].evidence_id == f"source:{dup_digest}#occ:2"
 
 
 def test_identity_same_platform_id_across_tasks_and_engines_is_preserved(tmp_path):
@@ -253,8 +279,11 @@ def test_identity_same_platform_id_across_tasks_and_engines_is_preserved(tmp_pat
     versions = evidence_repo(service).list_for_dataset(task_a.id, "contents")
     other = evidence_repo(service).list_for_dataset(task_b.id, "contents")
     assert len(versions) == 1 and len(other) == 1
-    # Same logical identity, distinct immutable capture rows: nothing merged away.
-    assert versions[0].evidence_id == other[0].evidence_id == "bili:contents:BV-shared"
+    # Same logical source identity across engines (digest has no engine or
+    # task component), distinct immutable capture rows: nothing merged away.
+    expected = evidence_id_of("bili", "contents", "BV-shared")
+    assert versions[0].evidence_id == other[0].evidence_id == expected
+    assert versions[0].logical_identity == other[0].logical_identity
     assert versions[0].evidence_version_id != other[0].evidence_version_id
     assert versions[0].task_id != other[0].task_id
 
@@ -270,8 +299,8 @@ def test_identity_different_platform_and_dataset_same_raw_id_do_not_merge(tmp_pa
 
     xhs = evidence_repo(service).list_for_dataset(task.id, "contents")
     dy = evidence_repo(service).list_for_dataset(task_dy.id, "contents")
-    assert xhs[0].evidence_id == "xhs:contents:same-id"
-    assert dy[0].evidence_id == "dy:contents:same-id"
+    assert xhs[0].evidence_id == evidence_id_of("xhs", "contents", "same-id")
+    assert dy[0].evidence_id == evidence_id_of("dy", "contents", "same-id")
 
 
 def test_identity_comment_dataset_shares_platform_record_id_space(tmp_path):
@@ -281,7 +310,7 @@ def test_identity_comment_dataset_shares_platform_record_id_space(tmp_path):
     capture_records(service, task, [{"comment_id": "same-id", "content": "comment"}], path)
 
     rows = evidence_repo(service).list_for_dataset(task.id, "comments")
-    assert rows[0].evidence_id == "xhs:comments:same-id"
+    assert rows[0].evidence_id == evidence_id_of("xhs", "comments", "same-id")
 
 
 # --------------------------------------------------- time / metrics / relations
@@ -487,7 +516,7 @@ def test_evidence_api_projection_through_authenticated_endpoints(tmp_path):
             f"/api/tasks/{task.id}/results/{result.files[0].id}/records", headers=AUTH
         ).json()
         item = page["items"][0]
-        assert item["evidence"]["evidenceId"] == "xhs:contents:A"
+        assert item["evidence"]["evidenceId"] == evidence_id_of("xhs", "contents", "A")
         assert item["evidence"]["integrityStatus"] == EvidenceIntegrityStatus.VERIFIED.value
         assert item["evidence"]["provenance"]["taskId"] == task.id
         assert item["evidence"]["provenance"]["recordOrdinal"] == 0
@@ -497,6 +526,10 @@ def test_evidence_api_projection_through_authenticated_endpoints(tmp_path):
 
 def test_analysis_sources_anchor_evidence_and_fix_identity_collisions(tmp_path):
     from backend.analysis_service import AnalysisService, AnalysisRequest
+
+    record_one = evidence_id_of("xhs", "contents", "record-1")
+    dup_base = evidence_id_of("xhs", "contents", "dup")
+    dup_second = f"{dup_base}#occ:2"
 
     class FakeModel:
         def __init__(self):
@@ -509,10 +542,7 @@ def test_analysis_sources_anchor_evidence_and_fix_identity_collisions(tmp_path):
                 provider=ModelProvider.OPENAI, model="fake", text=json.dumps({
                     "summary": "ok", "findings": [{
                         "observation": "seen", "inference": None,
-                        "sourceRecordIds": [
-                            "xhs:contents:record-1", "xhs:contents:dup",
-                            "xhs:contents:dup~dup:2",
-                        ],
+                        "sourceRecordIds": [record_one, dup_base, dup_second],
                     }], "warnings": [],
                 }), finish_reason="stop", usage=ModelUsage(),
             )
@@ -533,10 +563,10 @@ def test_analysis_sources_anchor_evidence_and_fix_identity_collisions(tmp_path):
     ))
     sources = {source.record_id: source for source in result.sources}
     assert len(sources) == 3
-    # Analysis cites the Evidence logical identity directly; duplicates are
+    # Analysis cites the Evidence evidence ID directly; duplicates are
     # already unique at capture, so no temporary collision repair is needed.
-    assert sources["xhs:contents:record-1"].evidence_version_id is not None
-    assert "xhs:contents:dup" in sources and "xhs:contents:dup~dup:2" in sources
+    assert sources[record_one].evidence_version_id is not None
+    assert dup_base in sources and dup_second in sources
     for source in result.sources:
         assert source.integrity_status == EvidenceIntegrityStatus.VERIFIED.value
         assert source.evidence_id is not None
@@ -615,7 +645,8 @@ def test_build_evidence_snapshot_field_contract():
         content_hash="abc",
     )
     assert snapshot["schemaVersion"] == 1
-    assert snapshot["logicalIdentity"] == "xhs:contents:n1"
+    assert snapshot["logicalIdentity"] == logical_identity_of("xhs", "contents", "n1")
+    assert snapshot["evidenceId"] == evidence_id_of("xhs", "contents", "n1", "task-x", 4)
     assert snapshot["recordOrdinal"] == 4
     assert snapshot["taskId"] == "task-x" and snapshot["datasetId"] == "dataset-x"
     assert snapshot["metrics"][0]["value"] == 25000

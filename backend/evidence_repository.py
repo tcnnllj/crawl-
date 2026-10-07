@@ -67,8 +67,18 @@ EVIDENCE_TABLE_DDL = (
         status TEXT NOT NULL,
         captured_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        source_size INTEGER,
+        source_mtime_ns INTEGER,
         PRIMARY KEY (task_id, dataset_type)
     )""",
+)
+
+# v13 additive columns for cheap verification invalidation: the source file's
+# size and mtime at the LAST capture/verification.  They never prove the
+# source is verified - they only decide whether a re-verification is needed.
+DATASET_METADATA_DDL = (
+    "ALTER TABLE evidence_datasets ADD COLUMN source_size INTEGER",
+    "ALTER TABLE evidence_datasets ADD COLUMN source_mtime_ns INTEGER",
 )
 
 EVIDENCE_VERIFICATION_DDL = (
@@ -114,6 +124,17 @@ class SQLiteEvidenceRepository:
         with self._connect() as connection:
             for statement in (*EVIDENCE_TABLE_DDL, *EVIDENCE_VERIFICATION_DDL):
                 connection.execute(statement)
+            # Idempotent v13 backfill: the dataset marker may predate the
+            # source-metadata columns (the main migration chain in
+            # task_repository does the same; this keeps the repository
+            # self-sufficient for databases opened outside that chain).
+            columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(evidence_datasets)")
+            }
+            if "source_size" not in columns:
+                connection.execute(DATASET_METADATA_DDL[0])
+            if "source_mtime_ns" not in columns:
+                connection.execute(DATASET_METADATA_DDL[1])
             backfill_verifications(connection)
 
     def _connect(self):
@@ -164,6 +185,10 @@ class SQLiteEvidenceRepository:
         status: str,
         captured_at: datetime,
         versions: Iterable[EvidenceVersion],
+        *,
+        source_locator: str | None = None,
+        source_size: int | None = None,
+        source_mtime_ns: int | None = None,
     ) -> str:
         """One authoritative transaction for a whole dataset capture.
 
@@ -171,6 +196,8 @@ class SQLiteEvidenceRepository:
         ordinals) and the dataset marker commit together; any error rolls the
         entire capture back so partial verified EvidenceVersion rows cannot
         exist.  Returns "created", "unchanged" or "changed" for diagnostics.
+        The marker also records the source file's cheap metadata
+        (locator/size/mtime) for later verification invalidation.
 
         Idempotency: same fingerprint again -> no new row (the immutable
         version stays and its verification is refreshed); a different
@@ -214,10 +241,10 @@ class SQLiteEvidenceRepository:
                         connection.execute(
                             """INSERT INTO evidence_verifications (
                                 evidence_version_id, integrity_status, last_verified_at,
-                                current_dataset_locator
-                            ) VALUES (?, ?, ?, ?)""",
+                                current_source_locator, current_dataset_locator
+                            ) VALUES (?, ?, ?, ?, ?)""",
                             (version.evidence_version_id, version.integrity_status,
-                             captured_iso, version.dataset_id),
+                             captured_iso, source_locator, version.dataset_id),
                         )
                         created = True
                         continue
@@ -239,19 +266,24 @@ class SQLiteEvidenceRepository:
                     connection.execute(
                         """UPDATE evidence_verifications SET
                              integrity_status=?, last_verified_at=?,
-                             current_dataset_locator=?, verification_error=NULL
+                             current_source_locator=?, current_dataset_locator=?,
+                             verification_error=NULL
                            WHERE evidence_version_id=?""",
-                        (observation, captured_iso, version.dataset_id,
+                        (observation, captured_iso, source_locator, version.dataset_id,
                          previous.evidence_version_id),
                     )
                 connection.execute(
                     """INSERT INTO evidence_datasets
-                       (task_id, dataset_type, dataset_id, status, captured_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?)
+                       (task_id, dataset_type, dataset_id, status, captured_at, updated_at,
+                        source_size, source_mtime_ns)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT(task_id, dataset_type) DO UPDATE SET
                          dataset_id=excluded.dataset_id, status=excluded.status,
-                         captured_at=excluded.captured_at, updated_at=excluded.updated_at""",
-                    (task_id, dataset_type, dataset_id, status, captured_iso, _now()),
+                         captured_at=excluded.captured_at, updated_at=excluded.updated_at,
+                         source_size=excluded.source_size,
+                         source_mtime_ns=excluded.source_mtime_ns""",
+                    (task_id, dataset_type, dataset_id, status, captured_iso, _now(),
+                     source_size, source_mtime_ns),
                 )
                 connection.commit()
             except Exception:
@@ -263,40 +295,88 @@ class SQLiteEvidenceRepository:
             return "changed"
         return "created" if created else "unchanged"
 
-    def update_verifications(
-        self, updates: Iterable[tuple[str, str, str | None]]
+    def observe_dataset(
+        self,
+        task_id: str,
+        dataset_type: str,
+        dataset_id: str,
+        status: str,
+        *,
+        source_locator: str | None = None,
+        source_size: int | None = None,
+        source_mtime_ns: int | None = None,
+        updates: Iterable[tuple[str, str, str | None]] = (),
+        truncate_after: tuple[str, int] | None = None,
     ) -> None:
-        """Batch-refresh current verification observations.
+        """One authoritative transaction for a dataset observation.
 
-        Each update is (evidence_version_id, new status, error or None);
-        integrity verification must never mutate the captured version row.
+        A capture OR a targeted verification persists exactly one dataset
+        observation: the authoritative dataset marker (status, current
+        dataset locator, source metadata) plus the per-version current
+        observations.  ``updates`` is a batch of
+        (evidence_version_id, new status, error or None).  ``truncate_after``
+        scopes truncation detection to ONE result file: only versions whose
+        immutable dataset_id equals the given file id AND whose ordinal lies
+        beyond the source's current last ordinal move to missing, so rows of
+        other files of the same dataset type are never falsely truncated.
         """
         values = list(updates)
-        if not values:
-            return
         verified_at = _now()
-        with self._lock, self._connect() as connection:
-            connection.executemany(
-                """UPDATE evidence_verifications SET
-                     integrity_status=?, last_verified_at=?, verification_error=?
-                   WHERE evidence_version_id=?""",
-                [(status, verified_at, error, evidence_version_id)
-                 for evidence_version_id, status, error in values],
-            )
-
-    def mark_status_above(
-        self, task_id: str, dataset_type: str, last_ordinal: int, status: str
-    ) -> None:
-        """Mark versions beyond the source's current last ordinal (truncation)."""
-        with self._lock, self._connect() as connection:
-            connection.execute(
-                """UPDATE evidence_verifications SET integrity_status=?, last_verified_at=?
-                   WHERE evidence_version_id IN (
-                       SELECT evidence_version_id FROM evidence_versions
-                       WHERE task_id=? AND dataset_type=? AND record_ordinal>?
-                   ) AND integrity_status != ?""",
-                (status, _now(), task_id, dataset_type, last_ordinal, status),
-            )
+        with self._lock:
+            connection = self._connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                if values:
+                    connection.executemany(
+                        """UPDATE evidence_verifications SET
+                             integrity_status=?, last_verified_at=?,
+                             current_source_locator=?, verification_error=NULL
+                           WHERE evidence_version_id=?""",
+                        [(status, verified_at, source_locator, evidence_version_id)
+                         for evidence_version_id, status, _error in values],
+                    )
+                if truncate_after is not None:
+                    file_id, last_ordinal = truncate_after
+                    connection.execute(
+                        """UPDATE evidence_verifications SET
+                             integrity_status=?, last_verified_at=?,
+                             current_source_locator=?, verification_error=NULL
+                           WHERE evidence_version_id IN (
+                               SELECT evidence_version_id FROM evidence_versions
+                               WHERE task_id=? AND dataset_type=? AND dataset_id=?
+                                 AND record_ordinal>?
+                           ) AND integrity_status != ?""",
+                        (EvidenceIntegrityStatus.MISSING.value, verified_at,
+                         source_locator, task_id, dataset_type, file_id,
+                         last_ordinal, EvidenceIntegrityStatus.MISSING.value),
+                    )
+                # The marker only follows the dataset it is observing: a stale
+                # read of an older result file must not rewind the marker
+                # away from the latest capture's dataset id.
+                marker = connection.execute(
+                    "SELECT dataset_id FROM evidence_datasets WHERE task_id=? AND dataset_type=?",
+                    (task_id, dataset_type),
+                ).fetchone()
+                if marker is None or marker["dataset_id"] == dataset_id:
+                    connection.execute(
+                        """INSERT INTO evidence_datasets
+                           (task_id, dataset_type, dataset_id, status, captured_at, updated_at,
+                            source_size, source_mtime_ns)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                           ON CONFLICT(task_id, dataset_type) DO UPDATE SET
+                             dataset_id=excluded.dataset_id, status=excluded.status,
+                             updated_at=excluded.updated_at,
+                             source_size=excluded.source_size,
+                             source_mtime_ns=excluded.source_mtime_ns""",
+                        (task_id, dataset_type, dataset_id, status, verified_at, verified_at,
+                         source_size, source_mtime_ns),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                connection.close()
 
     def get(self, evidence_version_id: str) -> EvidenceVersion | None:
         with self._connect() as connection:
@@ -343,54 +423,66 @@ class SQLiteEvidenceRepository:
             ).fetchone()[0]
 
     def dataset_status(self, task_id: str, dataset_type: str) -> tuple[str, int]:
-        """Worst CURRENT verification status across a dataset's versions plus count.
+        """Authoritative dataset-level state plus immutable version count.
 
-        Falls back to a capture-time integrity status for a version whose
-        verification row is missing (defensive; capture writes both in one
-        transaction).  No rows and no capture marker means the dataset
-        predates N09 and is honestly reported as legacy_unverifiable, never
-        verified.
+        The dataset MARKER is the authority: EvidenceVersion rows are
+        immutable historical facts, and "how many verified rows exist" can
+        never override the latest capture/verification outcome (a failed
+        re-capture writes a parse_error marker while the old verified rows
+        stay - the dataset is parse_error, not verified).  Only when no
+        marker exists at all (a defensive anomaly, since capture writes
+        marker and rows in one transaction) does the worst per-version
+        observation answer; no marker and no rows means the dataset predates
+        N09 and is honestly reported as legacy_unverifiable, never verified.
         """
         with self._connect() as connection:
+            marker = connection.execute(
+                "SELECT status FROM evidence_datasets WHERE task_id=? AND dataset_type=?",
+                (task_id, dataset_type),
+            ).fetchone()
+            count = connection.execute(
+                "SELECT COUNT(*) FROM evidence_versions WHERE task_id=? AND dataset_type=?",
+                (task_id, dataset_type),
+            ).fetchone()[0]
+            if marker is not None:
+                return marker["status"], count
             rows = connection.execute(
-                """SELECT COALESCE(r.integrity_status, v.integrity_status) AS status,
-                          COUNT(*) AS count
+                """SELECT COALESCE(r.integrity_status, v.integrity_status) AS status
                    FROM evidence_versions v
                    LEFT JOIN evidence_verifications r
                      ON r.evidence_version_id = v.evidence_version_id
-                   WHERE v.task_id=? AND v.dataset_type=?
-                   GROUP BY COALESCE(r.integrity_status, v.integrity_status)""",
+                   WHERE v.task_id=? AND v.dataset_type=?""",
                 (task_id, dataset_type),
             ).fetchall()
         if rows:
-            statuses = [row["status"] for row in rows]
-            count = sum(row["count"] for row in rows)
-            worst = max(statuses, key=lambda status: _STATUS_RANK[status])
+            worst = max((row["status"] for row in rows), key=lambda status: _STATUS_RANK[status])
             return worst, count
-        marker = self.get_dataset_marker(task_id, dataset_type)
-        if marker is not None:
-            return marker["status"], 0
         return EvidenceIntegrityStatus.LEGACY_UNVERIFIABLE.value, 0
 
     def upsert_dataset_marker(
-        self, task_id: str, dataset_type: str, dataset_id: str, status: str, captured_at: str
+        self,
+        task_id: str,
+        dataset_type: str,
+        dataset_id: str,
+        status: str,
+        captured_at: str,
+        *,
+        source_size: int | None = None,
+        source_mtime_ns: int | None = None,
     ) -> None:
         with self._lock, self._connect() as connection:
             connection.execute(
                 """INSERT INTO evidence_datasets
-                   (task_id, dataset_type, dataset_id, status, captured_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?)
+                   (task_id, dataset_type, dataset_id, status, captured_at, updated_at,
+                    source_size, source_mtime_ns)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(task_id, dataset_type) DO UPDATE SET
                      dataset_id=excluded.dataset_id, status=excluded.status,
-                     captured_at=excluded.captured_at, updated_at=excluded.updated_at""",
-                (task_id, dataset_type, dataset_id, status, captured_at, _now()),
-            )
-
-    def update_dataset_status(self, task_id: str, dataset_type: str, status: str) -> None:
-        with self._lock, self._connect() as connection:
-            connection.execute(
-                "UPDATE evidence_datasets SET status=?, updated_at=? WHERE task_id=? AND dataset_type=?",
-                (status, _now(), task_id, dataset_type),
+                     captured_at=excluded.captured_at, updated_at=excluded.updated_at,
+                     source_size=excluded.source_size,
+                     source_mtime_ns=excluded.source_mtime_ns""",
+                (task_id, dataset_type, dataset_id, status, captured_at, _now(),
+                 source_size, source_mtime_ns),
             )
 
     def get_dataset_marker(self, task_id: str, dataset_type: str) -> dict | None:
@@ -429,6 +521,14 @@ _STATUS_RANK = {
     EvidenceIntegrityStatus.PARSE_ERROR.value: 3,
     EvidenceIntegrityStatus.MISSING.value: 4,
 }
+
+
+def worst_integrity_status(statuses: Iterable[str]) -> str | None:
+    """Worst (most severe) status among the given observations."""
+    values = list(statuses)
+    if not values:
+        return None
+    return max(values, key=lambda status: _STATUS_RANK[status])
 
 
 def snapshot_to_json(snapshot: dict) -> str:

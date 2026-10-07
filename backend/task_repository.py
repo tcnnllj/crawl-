@@ -29,7 +29,7 @@ class TaskRepository(Protocol):
 class SQLiteTaskRepository:
     # Keep the public schema marker stable; the additive N06 columns are
     # backfilled idempotently below so existing clients seeing version 10 keep working.
-    SCHEMA_VERSION = 12
+    SCHEMA_VERSION = 13
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path or Path(__file__).resolve().parents[1] / "data" / "app.db")
@@ -308,6 +308,22 @@ class SQLiteTaskRepository:
                     connection.execute(statement)
                 backfill_verifications(connection)
                 connection.execute("PRAGMA user_version = 12")
+            if version < 13:
+                # N09 second remediation: the authoritative dataset marker
+                # records the source file's cheap metadata (size, mtime_ns)
+                # at the last capture/verification so result summaries can
+                # detect "the source may have changed" with a stat() instead
+                # of re-scanning the file. Metadata never proves the source
+                # is verified - it only decides whether re-verification is
+                # needed.
+                from .evidence_repository import DATASET_METADATA_DDL
+                columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(evidence_datasets)")
+                }
+                for index, name in enumerate(("source_size", "source_mtime_ns")):
+                    if name not in columns:
+                        connection.execute(DATASET_METADATA_DDL[index])
+                connection.execute("PRAGMA user_version = 13")
             # N06 provenance is additive and isolated so legacy positional
             # inserts against crawler_tasks remain valid.
             if version <= self.SCHEMA_VERSION:

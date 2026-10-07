@@ -219,57 +219,83 @@ def clean_record_id(value: Any) -> str | None:
     return redact_text(text)[:MAX_EVIDENCE_PLATFORM_RECORD_ID_BYTES] or None
 
 
+def source_identity_key(platform: str, dataset_type: str, record_id: str) -> str:
+    """Unambiguous digest of the base logical source identity.
+
+    The canonical JSON tuple ``["platform-record", platform, datasetType,
+    platformRecordId]`` is length-delimited by construction, so distinct
+    tuples can never collide through string ambiguity, and SHA-256 makes the
+    key fixed-length and opaque.  A crafted platform record ID can therefore
+    never collide with a synthetic duplicate marker: duplicates live in the
+    separate ``#occ:<ordinal>`` segment of the evidence ID, not in the
+    platform-ID namespace.  Engine, task and dataset UUID are deliberately
+    NOT part of the key - the same real platform record captured by a
+    different engine or task keeps the same logical source identity, while
+    each capture keeps its own immutable EvidenceVersion provenance row.
+    """
+    canonical = json.dumps(
+        ["platform-record", platform, dataset_type, record_id],
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    )
+    return sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def logical_identity(
     platform: str, dataset_type: str, record_id_value: Any, task_id: str, ordinal: int
 ) -> tuple[str, str | None]:
-    """Logical identity: platform + dataset type + platform record ID.
+    """Base logical SOURCE identity (shared by duplicate occurrences).
 
-    A missing ID falls back to a dedicated internal namespace
+    ``platform:datasetType:<sha256 digest>`` for records with a platform
+    record ID - unambiguous, fixed-length, and immune to crafted-ID
+    collisions.  A missing ID falls back to a dedicated internal namespace
     ``internal:<taskId>:<datasetType>:<absoluteRecordOrdinal>`` that cannot
-    collide with a bare platform record ID (the platform prefix separates the
-    two spaces).  The dataset type is used instead of the Result Center
-    dataset ID because dataset IDs are regenerated UUIDs on re-capture and
-    must not destabilize identity.
+    collide with the platform space (the prefix separates them); there is no
+    platform record to identify, so the ordinal is the identity and it is
+    already occurrence-unique.  The dataset type is used instead of the
+    Result Center dataset ID because dataset IDs are regenerated UUIDs on
+    re-capture and must not destabilize identity.
     """
     candidate = clean_record_id(record_id_value)
     if candidate:
-        return f"{platform}:{dataset_type}:{candidate}", candidate
+        return (
+            f"{platform}:{dataset_type}:{source_identity_key(platform, dataset_type, candidate)}",
+            candidate,
+        )
     return f"internal:{task_id}:{dataset_type}:{ordinal}", None
 
 
-def unique_logical_identity(
-    registry: dict[str, set[str]],
+def occurrence_identity(
     platform: str,
     dataset_type: str,
     record_id_value: Any,
     task_id: str,
     ordinal: int,
-) -> tuple[str, str | None]:
-    """Logical identity that is unique per capture.
+    seen: set[str],
+) -> tuple[str, str, str | None]:
+    """Occurrence-unique evidence identity.
 
-    The first occurrence of a platform record ID keeps the base identity
-    (``xhs:contents:dup``); later duplicates inside the same capture get the
-    deterministic absolute-ordinal suffix ``xhs:contents:dup~dup:<ordinal>``.
-    Because capture walks ordinals in ascending order, the assignment is
-    identical across pagination, restart and re-capture of the same source,
-    and every identity within a capture is guaranteed unique by the registry
-    (a crafted platform ID that happens to equal a suffixed identity is
-    disambiguated with a deterministic ``~n`` counter, which cannot occur in
-    practice because both sides are derived from the same walk).
+    The first occurrence of a platform record in one dataset keeps
+    ``source:<digest>``; later duplicates get ``source:<digest>#occ:<absolute
+    ordinal>`` - structurally separated from the digest namespace, so a real
+    platform record ID can never collide with a synthetic duplicate marker
+    (the pre-remediation ``~dup:<ordinal>`` suffix shared the platform-ID
+    namespace and could collide with a crafted real ID).  ``seen`` holds the
+    digests already consumed by this dataset walk - built from the current
+    logical traversal AND seeded from persistent capture rows, never from
+    another function call's in-memory state - so re-capture of the same
+    source maps every ordinal to the same identity.  Returns
+    (logical_identity, evidence_id, platform_record_id).
     """
     base, candidate = logical_identity(platform, dataset_type, record_id_value, task_id, ordinal)
     if candidate is None:
-        return base, None
-    identities = registry.setdefault(base, set())
-    identity = base
-    if identity in identities:
-        identity = f"{base}~dup:{ordinal}"
-        counter = 2
-        while identity in identities:
-            identity = f"{base}~dup:{ordinal}~{counter}"
-            counter += 1
-    identities.add(identity)
-    return identity, candidate
+        return base, base, None
+    digest = source_identity_key(platform, dataset_type, candidate)
+    if digest in seen:
+        evidence_id = f"source:{digest}#occ:{ordinal}"
+    else:
+        evidence_id = f"source:{digest}"
+        seen.add(digest)
+    return base, evidence_id, candidate
 
 
 def canonical_serialize(value: Any) -> str:
@@ -432,10 +458,19 @@ def build_evidence_snapshot(
     operation: str | None,
     captured_at: datetime,
     content_hash: str | None,
-    identity_registry: dict[str, set[str]] | None = None,
+    identity_seen: set[str] | None = None,
+    existing_identity: tuple[str, str, str | None] | None = None,
     raw_truncated: bool = False,
 ) -> dict[str, Any]:
     """Product-owned bounded normalized snapshot for one captured record.
+
+    Identity: the caller may pass ``existing_identity``
+    (logical_identity, evidence_id, platform_record_id) to REUSE the stored
+    identity of an already-captured ordinal - identities are capture-time
+    immutable facts, so a re-capture must never renumber them.  Otherwise the
+    identity is derived with ``occurrence_identity`` from the walk itself,
+    consuming the ``identity_seen`` digest set the caller seeded from
+    persistent capture rows plus earlier ordinals of the current traversal.
 
     The caller must already have bounded `raw_sanitized` through the bounded
     sanitizer; `raw_truncated` reports whether that walk hit a budget (such a
@@ -444,11 +479,14 @@ def build_evidence_snapshot(
     raw/relations/sourceUrl) are UTF-8 byte limits, and the final serialized
     snapshot is hard-verified against MAX_EVIDENCE_SNAPSHOT_BYTES.
     """
-    registry = identity_registry if identity_registry is not None else {}
     legacy = adapter.normalize_result(dataset_type, raw_sanitized)
-    record_identity, platform_record_id = unique_logical_identity(
-        registry, adapter.definition.id, dataset_type, legacy.get("id"), task_id, ordinal
-    )
+    if existing_identity is not None:
+        record_identity, evidence_id, platform_record_id = existing_identity
+    else:
+        record_identity, evidence_id, platform_record_id = occurrence_identity(
+            adapter.definition.id, dataset_type, legacy.get("id"), task_id, ordinal,
+            seen=identity_seen if identity_seen is not None else set(),
+        )
     captured_iso = captured_at.isoformat()
     time_info = parse_published_time(legacy.get("timestamp"))
     content = legacy.get("content")
@@ -475,6 +513,7 @@ def build_evidence_snapshot(
     snapshot: dict[str, Any] = {
         "schemaVersion": SCHEMA_VERSION,
         "logicalIdentity": record_identity,
+        "evidenceId": evidence_id,
         "platform": adapter.definition.id,
         "datasetType": dataset_type,
         "platformRecordId": platform_record_id,
