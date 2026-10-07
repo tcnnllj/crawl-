@@ -254,10 +254,10 @@ def test_clear_data_removes_tasks_logs_exports_and_results_but_keeps_settings(tm
                 ("result-clean", task["id"], "ks", "search", "pending", "available", task["createdAt"], None),
             )
             connection.execute(
-                "INSERT INTO result_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO result_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     "dataset-clean", "result-clean", task["id"], "contents", "jsonl",
-                    str(old_raw), old_raw.stat().st_size, task["createdAt"], 0, 1, 0,
+                    str(old_raw), old_raw.stat().st_size, task["createdAt"], 0, 1, 0, "legacy",
                 ),
             )
             connection.execute(
@@ -670,10 +670,10 @@ def test_clear_data_remembers_historical_roots_after_restart(tmp_path):
                 ),
             )
             connection.execute(
-                "INSERT INTO result_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO result_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     "dataset-restart", "result-restart", task["id"], "contents", "jsonl",
-                    str(raw), raw.stat().st_size, task["createdAt"], 0, 1, 0,
+                    str(raw), raw.stat().st_size, task["createdAt"], 0, 1, 0, "legacy",
                 ),
             )
         assert client.put(
@@ -907,10 +907,10 @@ def test_migrated_drive_root_is_untrusted_and_never_deleted(tmp_path):
             ("drive-result", task["id"], "xhs", "search", "pending", "available", task["createdAt"], None),
         )
         connection.execute(
-            "INSERT INTO result_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO result_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 "drive-file", "drive-result", task["id"], "contents", "jsonl",
-                fake_result, 1, task["createdAt"], 0, 1, 0,
+                fake_result, 1, task["createdAt"], 0, 1, 0, "legacy",
             ),
         )
         connection.execute("DROP TABLE storage_roots")
@@ -996,10 +996,10 @@ def test_clear_data_rejects_busy_unsafe_and_failed_deletions(tmp_path, monkeypat
                 ("unsafe-result", task["id"], "ks", "search", "pending", "available", task["createdAt"], None),
             )
             connection.execute(
-                "INSERT INTO result_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO result_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     "unsafe-file", "unsafe-result", task["id"], "contents", "jsonl",
-                    str(sentinel), sentinel.stat().st_size, task["createdAt"], 0, 1, 0,
+                    str(sentinel), sentinel.stat().st_size, task["createdAt"], 0, 1, 0, "legacy",
                 ),
             )
         unsafe_result = client.post("/api/data/clear", headers=AUTH)

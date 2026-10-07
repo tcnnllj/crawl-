@@ -6,7 +6,8 @@ from typing import Any, Awaitable, Callable
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .contract import CrawlerRequest, sanitize_recursive
+from .contract import CrawlerRequest
+from .safe_serializer import SafePolicy, project
 from .model_capabilities import DEFAULT_MODEL_RESOURCE_LIMITS
 from .platforms import list_platforms
 from .result import ResultError, ResultNotFoundError
@@ -495,8 +496,17 @@ def _task_status(task, result=None) -> dict:
 
 
 def _bounded(value: Any, max_chars: int) -> Any:
-    safe = sanitize_recursive(value)
+    """Sanitize through the single SafeSerializer boundary, then enforce the
+    tool-result char budget (a truncated walk degrades to the honest marker)."""
+    projection = project(
+        value,
+        policy=SafePolicy(
+            max_string_bytes=max_chars,
+            max_total_bytes=max_chars,
+        ),
+    )
+    safe = projection.value
     text = str(safe)
-    if len(text) <= max_chars:
-        return safe
-    return {"truncated": True, "maxChars": max_chars}
+    if projection.truncated or len(text) > max_chars:
+        return {"truncated": True, "maxChars": max_chars}
+    return safe

@@ -74,6 +74,17 @@ class ResultFile:
     start_record: int = 0
     record_count: int = 0
     parse_errors: int = 0
+    # N09-RF irreversible classification authority: "managed" means the
+    # historical read must ALWAYS go through Evidence; "legacy" means the
+    # ResultFile predates N09.  New (N09+) ResultFiles default to managed -
+    # even capture failure / unsupported formats stay managed with an
+    # appropriate integrity state, never legacy.  Classification is NEVER
+    # inferred from evidence_datasets markers or runtime repository state.
+    evidence_mode: str = "managed"
+
+
+EVIDENCE_MODE_LEGACY = "legacy"
+EVIDENCE_MODE_MANAGED = "managed"
 
 
 @dataclass(frozen=True)

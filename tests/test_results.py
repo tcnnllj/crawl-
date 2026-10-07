@@ -303,43 +303,41 @@ def test_export_rejects_configured_data_root_reparse(tmp_path, link_at_root):
 
 def test_export_revalidates_directory_immediately_before_write(tmp_path, monkeypatch):
     service, repository, engine_root = make_result_service(tmp_path)
-    # Legacy dataset (no evidence rows): export iterates the source through
-    # _task_records, which is the boundary this test revalidates.  The
-    # Evidence-backed export path has its own snapshot-content regression
-    # tests in tests/test_evidence.py / tests/test_evidence_remediation.py.
-    service.evidence_repository = None
+    # Legacy dataset: export iterates the source through the
+    # LegacyResultReader (raws), which is the boundary this test revalidates.
+    # The managed Evidence export path has its own snapshot-content
+    # regression tests in tests/test_evidence.py / tests/test_evidence_remediation.py.
     task = make_task(repository, tmp_path)
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-14.jsonl"
-    service.begin_capture(task)
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"note_id": "safe", "title": "Safe"}) + "\n", encoding="utf-8")
-    result = service.finish_capture(task)
+    from tests.test_evidence import save_legacy_result_file
+
+    file = save_legacy_result_file(service, task, path, [{"note_id": "safe", "title": "Safe"}])
     exports = task.output_directory / "exports"
     outside = tmp_path / "outside-replacement"
     outside.mkdir()
-    original_records = service._task_records
+    original_records = service.legacy_reader.raws
     original_write = ResultService._write_export
     replaced = False
     outside_writes = []
 
-    def replace_before_write(file):
+    def replace_before_write(target, result_file):
         nonlocal replaced
         if not replaced:
             replaced = True
             shutil.rmtree(exports)
             make_directory_link(exports, outside)
-        yield from original_records(file)
+        yield from original_records(target, result_file)
 
     def observe_write(target, values, output_format, fieldnames=None):
         count = original_write(target, values, output_format, fieldnames)
         outside_writes.extend(outside.iterdir())
         return count
 
-    monkeypatch.setattr(service, "_task_records", replace_before_write)
+    monkeypatch.setattr(service.legacy_reader, "raws", replace_before_write)
     monkeypatch.setattr(ResultService, "_write_export", staticmethod(observe_write))
 
     with pytest.raises(ResultExportError):
-        service.export(task.id, result.files[0].id, "csv")
+        service.export(task.id, file.id, "csv")
 
     assert outside_writes == []
     assert list(outside.iterdir()) == []

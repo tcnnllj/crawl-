@@ -106,9 +106,10 @@ def write_jsonl(path, lines):
     path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
 
 
-def evidence_id_of(platform, dataset_type, record_id, ordinal=0):
+def evidence_id_of(platform, dataset_type, record_id, ordinal=0, capture_id="dataset-x"):
+    """Expected occurrence evidence ID (opaque occ:<digest> form)."""
     _, evidence_id, _ = occurrence_identity(
-        platform, dataset_type, record_id, "task-result", ordinal, set()
+        platform, dataset_type, record_id, "task-result", ordinal, capture_id
     )
     return evidence_id
 
@@ -264,9 +265,14 @@ def main():
             capture(service, task_d, [shared], path_d)
             row_c = evidence_repository.list_for_dataset(task_c.id, "contents")[0]
             row_d = evidence_repository.list_for_dataset(task_d.id, "contents")[0]
+            # N09-RF identity contract: the logical SOURCE identity is shared
+            # across engines; the occurrence identity is capture-local.
             check("cross_engine_logical_identity_equal", (
-                row_c.evidence_id == row_d.evidence_id == evidence_id_of("xhs", "contents", "shared-1")
-                and row_c.logical_identity == row_d.logical_identity
+                row_c.logical_identity == row_d.logical_identity
+                and row_c.evidence_id != row_d.evidence_id
+                and row_c.evidence_id == evidence_id_of(
+                    "xhs", "contents", "shared-1", capture_id=row_c.dataset_id
+                )
             ))
             check("cross_engine_versions_both_retained", (
                 row_c.evidence_version_id != row_d.evidence_version_id
@@ -282,9 +288,14 @@ def main():
             capture(service, task_dup, dup_records, path_dup)
             dup_rows = evidence_repository.list_for_dataset(task_dup.id, "contents")
             dup_digest = source_identity_key("xhs", "contents", "dup")
+            dup_capture_id = dup_rows[3].dataset_id
             check("duplicate_identities_unique_and_ordinal_stable", (
-                dup_rows[3].evidence_id == f"source:{dup_digest}"
-                and dup_rows[10].evidence_id == f"source:{dup_digest}#occ:10"
+                dup_rows[3].evidence_id == evidence_id_of(
+                    "xhs", "contents", "dup", 3, capture_id=dup_capture_id
+                )
+                and dup_rows[10].evidence_id == evidence_id_of(
+                    "xhs", "contents", "dup", 10, capture_id=dup_capture_id
+                )
                 and len({row.evidence_id for row in dup_rows}) == 11
             ))
 
@@ -300,12 +311,18 @@ def main():
             capture(service, task_crafted, crafted_records, path_crafted)
             crafted_rows = evidence_repository.list_for_dataset(task_crafted.id, "contents")
             crafted_ids = [row.evidence_id for row in crafted_rows]
-            crafted_digest = source_identity_key("xhs", "contents", "dup~dup:3")
+            crafted_capture_id = crafted_rows[0].dataset_id
             check("crafted_duplicate_ids_never_collide", (
                 len(crafted_ids) == len(set(crafted_ids)) == 3
-                and crafted_rows[0].evidence_id == f"source:{dup_digest}"
-                and crafted_rows[1].evidence_id == f"source:{crafted_digest}"
-                and crafted_rows[2].evidence_id == f"source:{dup_digest}#occ:2"
+                and crafted_rows[0].evidence_id == evidence_id_of(
+                    "xhs", "contents", "dup", 0, capture_id=crafted_capture_id
+                )
+                and crafted_rows[1].evidence_id == evidence_id_of(
+                    "xhs", "contents", "dup~dup:3", 1, capture_id=crafted_capture_id
+                )
+                and crafted_rows[2].evidence_id == evidence_id_of(
+                    "xhs", "contents", "dup", 2, capture_id=crafted_capture_id
+                )
             ))
 
             # blank JSONL lines: logical ordinals stay contiguous, both records
@@ -401,8 +418,12 @@ def main():
             bounded = sanitize_recursive_bounded(
                 {"note_id": "wide", "big": wide}, bounds=EVIDENCE_SANITIZE_BOUNDS
             )
+            # The walk visits max_dict_items entries plus ONE truncation
+            # probe poll (never len() on an arbitrary Mapping).
             check("wide_dict_iteration_bounded", (
-                wide.accessed == EVIDENCE_SANITIZE_BOUNDS.max_dict_items
+                EVIDENCE_SANITIZE_BOUNDS.max_dict_items
+                <= wide.accessed
+                <= EVIDENCE_SANITIZE_BOUNDS.max_dict_items + 1
                 and bounded.truncated is True
                 and len(bounded.value["big"]) == EVIDENCE_SANITIZE_BOUNDS.max_dict_items
             ))
@@ -451,21 +472,33 @@ def main():
             database_bytes = repository.path.read_bytes().decode("utf-8", errors="replace")
             check("sentinel_scan_sqlite_bytes_zero_hits", scan_text(database_bytes) == [])
 
-            # legacy dataset (pre-N09): unverifiable, never verified
+            # legacy dataset (pre-N09): classification comes from the DATABASE
+            # row (as the v14 migration backfilled it), never from runtime.
             legacy_repo = SQLiteTaskRepository(root / "legacy.db")
             legacy_service = ResultService(
                 SQLiteResultRepository(legacy_repo.path), legacy_repo, engine_root, root / "data",
             )
-            legacy_service.evidence_repository = None
             legacy_task = make_task(legacy_repo, root, "task-n09-legacy")
             legacy_path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-04.jsonl"
-            legacy_result = capture(legacy_service, legacy_task, [record("L")], legacy_path)
+            legacy_path.parent.mkdir(parents=True, exist_ok=True)
+            legacy_path.write_text(json.dumps(record("L")) + "\n", encoding="utf-8")
+            from backend.result import ResultFile, ResultStatus, TaskResult
+            legacy_now = utc_now()
+            legacy_file = ResultFile(
+                "dataset-legacy", "result-legacy", legacy_task.id, "contents", "jsonl",
+                legacy_path, legacy_path.stat().st_size, legacy_now,
+                record_count=1, evidence_mode="legacy",
+            )
+            legacy_service.repository.save(TaskResult(
+                "result-legacy", legacy_task.id, legacy_task.platform, legacy_task.crawler_type,
+                legacy_task.status.value, ResultStatus.AVAILABLE, legacy_now, files=[legacy_file],
+            ))
             legacy_evidence = SQLiteEvidenceRepository(legacy_repo.path)
             check("legacy_is_unverifiable", (
                 legacy_evidence.dataset_status(legacy_task.id, "contents")
                 == (EvidenceIntegrityStatus.LEGACY_UNVERIFIABLE.value, 0)
             ))
-            page_legacy, _ = legacy_service.get_records(legacy_task.id, legacy_result.files[0].id)
+            page_legacy, _ = legacy_service.get_records(legacy_task.id, legacy_file.id)
             check("legacy_records_carry_no_evidence_claim", page_legacy[0].evidence is None)
 
             # restart backend/repository: EvidenceVersion rows stay stable
@@ -488,7 +521,7 @@ def main():
             check("restart_reads_reports_changed_honestly", all(
                 item.evidence.integrity_status == EvidenceIntegrityStatus.CHANGED.value for item in page_r
             ))
-            check("schema_version_is_current", restarted_repository.SCHEMA_VERSION == 13)
+            check("schema_version_is_current", restarted_repository.SCHEMA_VERSION == 14)
 
             evidence["automatedPass"] = True
         temporary_removed = True

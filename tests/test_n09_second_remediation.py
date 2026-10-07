@@ -56,9 +56,10 @@ def scan_text(text):
     return [sentinel for sentinel in SENTINELS if sentinel in text]
 
 
-def evidence_id_of(platform, dataset_type, record_id, ordinal=0):
+def evidence_id_of(platform, dataset_type, record_id, ordinal=0, capture_id="dataset-x"):
+    """Expected occurrence evidence ID (opaque occ:<digest> form)."""
     _, evidence_id, _ = occurrence_identity(
-        platform, dataset_type, record_id, "task-result", ordinal, set()
+        platform, dataset_type, record_id, "task-result", ordinal, capture_id
     )
     return evidence_id
 
@@ -262,10 +263,17 @@ def test_corrupt_source_verification_marks_dataset_parse_error(tmp_path):
 
     page, total = service.get_records(task.id, result.files[0].id)
     assert total == 2
-    assert all(item.evidence.integrity_status == EvidenceIntegrityStatus.UNVERIFIABLE.value for item in page)
+    # Byte-span verification is per-record precise: A's captured span no
+    # longer parses (parse_error), B's span is truncated by the shorter
+    # rewritten file (missing).  Snapshots stay the historical content.
+    statuses = [item.evidence.integrity_status for item in page]
+    assert statuses == [
+        EvidenceIntegrityStatus.PARSE_ERROR.value,
+        EvidenceIntegrityStatus.MISSING.value,
+    ]
     assert [item.normalized["content"] for item in page] == ["Body A", "Body B"]
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
-        EvidenceIntegrityStatus.PARSE_ERROR.value, 2,
+    assert evidence_repo(service).dataset_status(task.id, "contents")[0] == (
+        EvidenceIntegrityStatus.MISSING.value
     )
 
 
@@ -276,8 +284,10 @@ def test_source_restored_to_original_can_reverify_to_verified(tmp_path):
     result = capture_records(service, task, [record("A")], path)
     write_jsonl(path, ["{corrupt"])
     service.get_records(task.id, result.files[0].id)
+    # The rewritten file is shorter than the captured span: the span read
+    # is truncated -> missing (byte-span semantics; never a stale verified).
     assert evidence_repo(service).dataset_status(task.id, "contents")[0] == (
-        EvidenceIntegrityStatus.PARSE_ERROR.value
+        EvidenceIntegrityStatus.MISSING.value
     )
     # Source restored to the original content: the snapshot never changes
     # and the CURRENT state can return to verified.
@@ -340,15 +350,16 @@ def test_summary_reuses_state_when_metadata_unchanged(tmp_path, monkeypatch):
     path.write_text(json.dumps(record("B")) + "\n", encoding="utf-8")
     assert summary_via_api(service, repository, task, tmp_path / "data") == "changed"
     calls = []
-    real_walk = service._task_records_with_ordinals
+    from backend import record_readers as readers_module
+    real_span = readers_module.read_span_record
 
-    def counting_walk(file):
-        calls.append(file.id)
-        yield from real_walk(file)
+    def counting_span(path, byte_start, byte_end):
+        calls.append((str(path), byte_start))
+        return real_span(path, byte_start, byte_end)
 
-    monkeypatch.setattr(service, "_task_records_with_ordinals", counting_walk)
+    monkeypatch.setattr(readers_module, "read_span_record", counting_span)
     assert summary_via_api(service, repository, task, tmp_path / "data") == "changed"
-    assert calls == []  # metadata matched: stat only, no source walk
+    assert calls == []  # metadata matched: stat only, no span reads
 
 
 def test_summary_targeted_verification_never_parses_appended_tail(tmp_path):
@@ -523,8 +534,9 @@ def test_wide_dict_iteration_is_truly_bounded():
 
     # Only max_dict_items entries were ever VISITED - materializing all
     # 250k entries first would have counted 250k accesses.
-    assert counting.accessed <= EVIDENCE_SANITIZE_BOUNDS.max_dict_items
-    assert counting.accessed == EVIDENCE_SANITIZE_BOUNDS.max_dict_items
+    # The walk visits max_dict_items entries plus ONE truncation-probe poll
+    # (never len() on an arbitrary Mapping); 250k would have counted 250k.
+    assert EVIDENCE_SANITIZE_BOUNDS.max_dict_items <= counting.accessed <= EVIDENCE_SANITIZE_BOUNDS.max_dict_items + 1
     assert result.truncated is True
     bounded = result.value["big"]
     assert len(bounded) == EVIDENCE_SANITIZE_BOUNDS.max_dict_items
@@ -570,19 +582,18 @@ def test_crafted_duplicate_suffix_collision_is_impossible(tmp_path):
         record("dup~dup:3", desc="real id that looks like a synthetic suffix"),
         record("dup", desc="second dup"),
     ]
-    capture_records(service, task, records, path)
+    result = capture_records(service, task, records, path)
 
     rows = evidence_repo(service).list_for_dataset(task.id, "contents")
     ids = [row.evidence_id for row in rows]
     assert len(ids) == len(set(ids)) == 3
-    dup_digest = source_identity_key("xhs", "contents", "dup")
-    crafted_digest = source_identity_key("xhs", "contents", "dup~dup:3")
-    assert ids[0] == f"source:{dup_digest}"
-    assert ids[1] == f"source:{crafted_digest}"  # real ID keeps its own identity
-    assert ids[2] == f"source:{dup_digest}#occ:2"
-    # The synthetic duplicate marker lives in a structurally separated
-    # segment that a real platform ID can never occupy.
-    assert "#occ:" in ids[2]
+    capture_id = result.files[0].id
+    assert ids[0] == evidence_id_of("xhs", "contents", "dup", 0, capture_id=capture_id)
+    # A crafted real ID keeps its own identity; every synthetic identity is
+    # an opaque digest, so a real platform ID can never occupy a synthetic
+    # marker segment (there is no string-suffix namespace left to collide).
+    assert ids[1] == evidence_id_of("xhs", "contents", "dup~dup:3", 1, capture_id=capture_id)
+    assert ids[2] == evidence_id_of("xhs", "contents", "dup", 2, capture_id=capture_id)
     assert ids[1] != ids[2]
 
 
@@ -601,9 +612,9 @@ def test_duplicate_identity_stable_across_restart_and_recapture(tmp_path):
             for row in repo.list_for_dataset(task.id, "contents")
         }
 
-    dup_digest = source_identity_key("xhs", "contents", "dup")
-    expected_3 = f"source:{dup_digest}"
-    expected_10 = f"source:{dup_digest}#occ:10"
+    capture_id = first.files[0].id
+    expected_3 = evidence_id_of("xhs", "contents", "dup", 3, capture_id=capture_id)
+    expected_10 = evidence_id_of("xhs", "contents", "dup", 10, capture_id=capture_id)
     assert identities(evidence_repo(service))[3] == expected_3
     assert identities(evidence_repo(service))[10] == expected_10
 
@@ -639,8 +650,8 @@ def test_recapture_seeds_duplicate_detection_from_persistent_rows(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-dup-seed")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-60.jsonl"
-    capture_records(service, task, [record("dup"), record("other")], path)
-    dup_digest = source_identity_key("xhs", "contents", "dup")
+    first = capture_records(service, task, [record("dup"), record("other")], path)
+    capture_id = first.files[0].id
 
     # Source mutates: ordinal 0 is now a different record, and a NEW dup
     # appears at the appended ordinal 2.
@@ -652,8 +663,15 @@ def test_recapture_seeds_duplicate_detection_from_persistent_rows(tmp_path):
     service.finish_capture(task)
 
     rows = {row.record_ordinal: row for row in evidence_repo(service).list_for_dataset(task.id, "contents")}
-    assert rows[0].evidence_id == f"source:{dup_digest}"  # immutable
-    assert rows[2].evidence_id == f"source:{dup_digest}#occ:2"
+    # The stored identity of ordinal 0 is immutable; the new dup occurrence
+    # derives its own occurrence digest deterministically from (source,
+    # captureId, absolute ordinal) - no registry to reset.  The appended
+    # ordinal was indexed as a NEW result file (new captureId), so its
+    # identity uses that file's id.
+    assert rows[0].evidence_id == evidence_id_of("xhs", "contents", "dup", 0, capture_id=capture_id)
+    assert rows[2].evidence_id == evidence_id_of(
+        "xhs", "contents", "dup", 2, capture_id=rows[2].dataset_id
+    )
     ids = [row.evidence_id for row in rows.values()]
     assert len(ids) == len(set(ids)) == 3
 
@@ -670,8 +688,13 @@ def test_cross_engine_same_source_identity_unchanged(tmp_path):
 
     row_a = evidence_repo(service).list_for_dataset(task_a.id, "contents")[0]
     row_b = evidence_repo(service).list_for_dataset(task_b.id, "contents")[0]
-    expected = evidence_id_of("bili", "contents", "BV-shared-second")
-    assert row_a.evidence_id == row_b.evidence_id == expected
+    # Same logical SOURCE identity across engines; OccurrenceIdentity is
+    # capture-local (captureId is part of the digest), so the evidence IDs
+    # differ across captures while the source identity is shared.
+    assert row_a.evidence_id == evidence_id_of(
+        "bili", "contents", "BV-shared-second", 0, capture_id=row_a.dataset_id
+    )
+    assert row_a.evidence_id != row_b.evidence_id
     assert row_a.logical_identity == row_b.logical_identity
     assert row_a.evidence_version_id != row_b.evidence_version_id
     assert row_a.task_id != row_b.task_id

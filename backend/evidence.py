@@ -1,23 +1,26 @@
-"""Versioned Evidence domain (N09).
+"""Versioned Evidence domain (N09 / N09-RF).
 
 Evidence is the product-owned, versioned, referenceable evidence layer that
 sits between the Result Center and Analysis/Report.  The Result Center keeps
 its ownership/discovery/preview/export role; Evidence adds:
 
-- stable logical identity (platform + dataset type + platform record ID, or a
-  dedicated internal namespace when the platform ID is missing; duplicates of
-  a platform ID inside one capture get deterministic absolute-ordinal
-  suffixes so every identity is unique),
-- immutable EvidenceVersion snapshots with provenance and content fingerprint,
-- a separate mutable EvidenceVerification state per version (current source
-  observation), so a captured version row is never UPDATEd after insert,
-- source-integrity states that distinguish verified / changed / missing /
-  unverifiable / parse_error / legacy_unverifiable,
+- stable logical identity via EvidenceIdentityService (full platform record
+  ID hashed verbatim - never truncated first; occurrences carry an opaque
+  ``occ:<digest>`` identity derived from (SourceIdentity, captureId,
+  absolute ordinal), with no string-suffix magic),
+- immutable EvidenceVersion snapshots with provenance, content fingerprint
+  AND an immutable CapturedSourceLocator (physical line + byte span for
+  JSONL); a captured version row is never UPDATEd after insert,
+- a separate mutable CurrentSourceObservation (``evidence_verifications``)
+  per version, so verification never touches history,
+- source-integrity states: verified / changed / missing / unverifiable /
+  parse_error / verification_required / legacy_unverifiable,
 - normalized time, metrics and relations with raw values preserved.
 
 Snapshots are bounded (UTF-8 bytes, live budget consumption) and sanitized
-here; only ResultService / EvidenceRepository perform capture - no AI/model
-path ever receives a filesystem, SQLite or evidence-file capability.
+through the single SafeSerializer boundary; only the Evidence capture
+services / EvidenceRepository perform capture - no AI/model path ever
+receives a filesystem, SQLite or evidence-file capability.
 """
 from __future__ import annotations
 
@@ -29,21 +32,21 @@ from enum import Enum
 from hashlib import sha256
 from typing import Any
 
-from .contract import (
-    BoundedSanitize,
-    SanitizeBounds,
-    redact_text,
-    redact_url,
-    sanitize_recursive,
-    sanitize_recursive_bounded,
+from .evidence_identity import (
+    display_record_id,
+    logical_identity,
+    occurrence_identity,
+    source_identity_key,
 )
+from .redactor import redact_text, redact_url
+from .safe_serializer import SafePolicy, project
 
 SCHEMA_VERSION = 1
 
 # All public limits are UTF-8 byte limits, never character counts: a record
 # of 9000 emoji is 36 KiB on disk and must be treated as oversized even
 # though it is only 9000 characters.  Budgets are consumed live during the
-# bounded walk (see sanitize_recursive_bounded), never after a full
+# bounded walk (see SafeSerializer.project), never after a full
 # serialization.
 MAX_EVIDENCE_RECORD_BYTES = 32 * 1024
 MAX_EVIDENCE_SNAPSHOT_BYTES = 16 * 1024
@@ -55,14 +58,18 @@ MAX_EVIDENCE_URL_BYTES = 2 * 1024
 MAX_EVIDENCE_METRIC_RAW_BYTES = 256
 MAX_EVIDENCE_RELATION_ID_BYTES = 256
 
-EVIDENCE_SANITIZE_BOUNDS = SanitizeBounds(
+EVIDENCE_POLICY = SafePolicy(
     max_depth=16,
     max_nodes=4096,
-    max_list_items=1024,
-    max_dict_items=512,
+    max_mapping_items=512,
+    max_sequence_items=1024,
     max_string_bytes=MAX_EVIDENCE_RECORD_BYTES,
     max_total_bytes=MAX_EVIDENCE_RECORD_BYTES,
 )
+
+# Budget constants (compat alias for the single SafeSerializer policy; new
+# code uses SafePolicy/EVIDENCE_POLICY directly).
+EVIDENCE_SANITIZE_BOUNDS = EVIDENCE_POLICY
 
 _METRIC_FIELDS = ("likes", "comments", "collects", "shares")
 _CREATOR_ID_KEYS = ("user_id", "author_id", "creator_id", "userid", "authorId", "creatorId")
@@ -84,11 +91,31 @@ class EvidenceIntegrityStatus(str, Enum):
     MISSING = "missing"
     UNVERIFIABLE = "unverifiable"
     PARSE_ERROR = "parse_error"
+    # The stored observation cannot be trusted as current (e.g. the source
+    # changed but no bounded verification is possible); the caller must
+    # re-verify before the state may be presented as current.
+    VERIFICATION_REQUIRED = "verification_required"
     LEGACY_UNVERIFIABLE = "legacy_unverifiable"
 
 
 class EvidenceError(RuntimeError):
     code = "EVIDENCE_ERROR"
+
+
+class EvidenceUnavailable(EvidenceError):
+    """The Evidence repository could not serve a managed dataset.
+
+    Fail-closed: a managed dataset must NEVER degrade to the legacy raw read
+    when its metadata/repository fails - the safe error is surfaced instead.
+    """
+
+    code = "EVIDENCE_UNAVAILABLE"
+
+
+class EvidenceMetadataMissing(EvidenceError):
+    """The ResultFile classification metadata is missing or corrupt."""
+
+    code = "EVIDENCE_METADATA_MISSING"
 
 
 @dataclass(frozen=True)
@@ -118,6 +145,37 @@ class EvidenceProvenance:
 
 
 @dataclass(frozen=True)
+class CapturedSourceLocator:
+    """Immutable capture-time physical source locator (N09-RF).
+
+    Recorded during capture and frozen with the EvidenceVersion row; a
+    verification uses it to re-read the EXACT captured span (``seek(byte_start)``,
+    read ``byte_end - byte_start`` bytes) so a legal append never requires a
+    tail scan and verification cost scales with owned evidence, not with the
+    whole shared daily file.  Non-JSONL formats may leave byte fields None
+    (their verification stays conservative - capability difference is
+    explicit, never silent).
+    """
+
+    format: str
+    source_locator: str
+    physical_line: int | None = None
+    byte_start: int | None = None
+    byte_end: int | None = None
+    logical_ordinal: int | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "format": self.format,
+            "sourceLocator": self.source_locator,
+            "physicalLine": self.physical_line,
+            "byteStart": self.byte_start,
+            "byteEnd": self.byte_end,
+            "logicalOrdinal": self.logical_ordinal,
+        }
+
+
+@dataclass(frozen=True)
 class EvidenceReference:
     """Read-only per-record evidence projection exposed to preview/analysis."""
 
@@ -138,15 +196,16 @@ class EvidenceReference:
 
 
 @dataclass(frozen=True)
-class EvidenceVerification:
+class CurrentSourceObservation:
     """Mutable per-version observation of the CURRENT source.
 
     Kept deliberately separate from EvidenceVersion: a captured version is an
-    immutable historical fact (snapshot, hash, capture provenance), while a
-    verification is the product's latest observation about the source behind
-    it (verified / changed / missing / unverifiable / parse_error) and the
-    locators used for that observation.  Updating a verification must never
-    mutate any captured-version field.
+    immutable historical fact (snapshot, hash, capture provenance, captured
+    source locator), while an observation is the product's latest state about
+    the source behind it (verified / changed / missing / unverifiable /
+    parse_error / verification_required) and the locators used for that
+    observation.  Updating an observation must never mutate any
+    captured-version field.
     """
 
     evidence_version_id: str
@@ -157,14 +216,20 @@ class EvidenceVerification:
     verification_error: str | None = None
 
 
+# Backward-compatible name for the pre-refactor mutable observation type.
+EvidenceVerification = CurrentSourceObservation
+
+
 @dataclass(frozen=True)
 class EvidenceVersion:
     """One immutable captured observation of one record of one task.
 
     Every field here is a capture-time fact and is never UPDATEd after the
-    row is inserted.  `integrity_status` is the integrity AT CAPTURE
+    row is inserted.  ``integrity_status`` is the integrity AT CAPTURE
     (verified / unverifiable); the current source observation lives in a
-    separate EvidenceVerification row and must be read from there.
+    separate ``evidence_verifications`` row and must be read from there.
+    ``physical_line`` / ``source_byte_start`` / ``source_byte_end`` are the
+    immutable CapturedSourceLocator columns (JSONL byte-span provenance).
     """
 
     evidence_version_id: str
@@ -185,6 +250,9 @@ class EvidenceVersion:
     integrity_status: str
     snapshot_json: str | None
     created_at: datetime
+    physical_line: int | None = None
+    source_byte_start: int | None = None
+    source_byte_end: int | None = None
 
     def snapshot(self) -> dict[str, Any] | None:
         if not self.snapshot_json:
@@ -200,6 +268,16 @@ class EvidenceVersion:
             self.engine_id, self.engine_version, self.operation, self.captured_at,
         )
 
+    def source_locator(self) -> CapturedSourceLocator:
+        return CapturedSourceLocator(
+            format="jsonl" if self.source_byte_start is not None else "",
+            source_locator="",
+            physical_line=self.physical_line,
+            byte_start=self.source_byte_start,
+            byte_end=self.source_byte_end,
+            logical_ordinal=self.record_ordinal,
+        )
+
 
 def _truncate_utf8(text: str, max_bytes: int) -> str:
     if len(text.encode("utf-8")) <= max_bytes:
@@ -208,94 +286,8 @@ def _truncate_utf8(text: str, max_bytes: int) -> str:
 
 
 def clean_record_id(value: Any) -> str | None:
-    """Bound a platform record ID to its identity representation; None if unusable."""
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return None
-    text = str(value).strip()
-    if not text:
-        return None
-    return redact_text(text)[:MAX_EVIDENCE_PLATFORM_RECORD_ID_BYTES] or None
-
-
-def source_identity_key(platform: str, dataset_type: str, record_id: str) -> str:
-    """Unambiguous digest of the base logical source identity.
-
-    The canonical JSON tuple ``["platform-record", platform, datasetType,
-    platformRecordId]`` is length-delimited by construction, so distinct
-    tuples can never collide through string ambiguity, and SHA-256 makes the
-    key fixed-length and opaque.  A crafted platform record ID can therefore
-    never collide with a synthetic duplicate marker: duplicates live in the
-    separate ``#occ:<ordinal>`` segment of the evidence ID, not in the
-    platform-ID namespace.  Engine, task and dataset UUID are deliberately
-    NOT part of the key - the same real platform record captured by a
-    different engine or task keeps the same logical source identity, while
-    each capture keeps its own immutable EvidenceVersion provenance row.
-    """
-    canonical = json.dumps(
-        ["platform-record", platform, dataset_type, record_id],
-        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-    )
-    return sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def logical_identity(
-    platform: str, dataset_type: str, record_id_value: Any, task_id: str, ordinal: int
-) -> tuple[str, str | None]:
-    """Base logical SOURCE identity (shared by duplicate occurrences).
-
-    ``platform:datasetType:<sha256 digest>`` for records with a platform
-    record ID - unambiguous, fixed-length, and immune to crafted-ID
-    collisions.  A missing ID falls back to a dedicated internal namespace
-    ``internal:<taskId>:<datasetType>:<absoluteRecordOrdinal>`` that cannot
-    collide with the platform space (the prefix separates them); there is no
-    platform record to identify, so the ordinal is the identity and it is
-    already occurrence-unique.  The dataset type is used instead of the
-    Result Center dataset ID because dataset IDs are regenerated UUIDs on
-    re-capture and must not destabilize identity.
-    """
-    candidate = clean_record_id(record_id_value)
-    if candidate:
-        return (
-            f"{platform}:{dataset_type}:{source_identity_key(platform, dataset_type, candidate)}",
-            candidate,
-        )
-    return f"internal:{task_id}:{dataset_type}:{ordinal}", None
-
-
-def occurrence_identity(
-    platform: str,
-    dataset_type: str,
-    record_id_value: Any,
-    task_id: str,
-    ordinal: int,
-    seen: set[str],
-) -> tuple[str, str, str | None]:
-    """Occurrence-unique evidence identity.
-
-    The first occurrence of a platform record in one dataset keeps
-    ``source:<digest>``; later duplicates get ``source:<digest>#occ:<absolute
-    ordinal>`` - structurally separated from the digest namespace, so a real
-    platform record ID can never collide with a synthetic duplicate marker
-    (the pre-remediation ``~dup:<ordinal>`` suffix shared the platform-ID
-    namespace and could collide with a crafted real ID).  ``seen`` holds the
-    digests already consumed by this dataset walk - built from the current
-    logical traversal AND seeded from persistent capture rows, never from
-    another function call's in-memory state - so re-capture of the same
-    source maps every ordinal to the same identity.  Returns
-    (logical_identity, evidence_id, platform_record_id).
-    """
-    base, candidate = logical_identity(platform, dataset_type, record_id_value, task_id, ordinal)
-    if candidate is None:
-        return base, base, None
-    digest = source_identity_key(platform, dataset_type, candidate)
-    if digest in seen:
-        evidence_id = f"source:{digest}#occ:{ordinal}"
-    else:
-        evidence_id = f"source:{digest}"
-        seen.add(digest)
-    return base, evidence_id, candidate
+    """Display form of a platform record ID; the identity input never truncates."""
+    return display_record_id(value)
 
 
 def canonical_serialize(value: Any) -> str:
@@ -308,7 +300,7 @@ def content_fingerprint(sanitized: dict[str, Any]) -> str | None:
     None when the record exceeds MAX_EVIDENCE_RECORD_BYTES of UTF-8 bytes:
     oversized records are captured as unverifiable instead of being
     fingerprinted.  Callers must already have bounded the record (see
-    sanitize_recursive_bounded) so this serialization is bounded.
+    SafeSerializer.project) so this serialization is bounded.
     """
     canonical = canonical_serialize(sanitized)
     if len(canonical.encode("utf-8")) > MAX_EVIDENCE_RECORD_BYTES:
@@ -458,9 +450,9 @@ def build_evidence_snapshot(
     operation: str | None,
     captured_at: datetime,
     content_hash: str | None,
-    identity_seen: set[str] | None = None,
     existing_identity: tuple[str, str, str | None] | None = None,
     raw_truncated: bool = False,
+    capture_id: str | None = None,
 ) -> dict[str, Any]:
     """Product-owned bounded normalized snapshot for one captured record.
 
@@ -468,16 +460,18 @@ def build_evidence_snapshot(
     (logical_identity, evidence_id, platform_record_id) to REUSE the stored
     identity of an already-captured ordinal - identities are capture-time
     immutable facts, so a re-capture must never renumber them.  Otherwise the
-    identity is derived with ``occurrence_identity`` from the walk itself,
-    consuming the ``identity_seen`` digest set the caller seeded from
-    persistent capture rows plus earlier ordinals of the current traversal.
+    identity is derived with EvidenceIdentityService: the FULL platform
+    record ID enters the SourceIdentity hash verbatim (never truncated
+    first), and the OccurrenceIdentity derives deterministically from
+    (source digest, captureId, absolute ordinal) - no in-memory registry.
 
-    The caller must already have bounded `raw_sanitized` through the bounded
-    sanitizer; `raw_truncated` reports whether that walk hit a budget (such a
-    record must be captured unverifiable and its rawSanitized must not be
-    stored as if complete).  Field-level limits (content/title/author/metric
-    raw/relations/sourceUrl) are UTF-8 byte limits, and the final serialized
-    snapshot is hard-verified against MAX_EVIDENCE_SNAPSHOT_BYTES.
+    The caller must already have bounded `raw_sanitized` through the single
+    SafeSerializer boundary; `raw_truncated` reports whether that walk hit a
+    budget (such a record must be captured unverifiable and its rawSanitized
+    must not be stored as if complete).  Field-level limits
+    (content/title/author/metric raw/relations/sourceUrl) are UTF-8 byte
+    limits, and the final serialized snapshot is hard-verified against
+    MAX_EVIDENCE_SNAPSHOT_BYTES.
     """
     legacy = adapter.normalize_result(dataset_type, raw_sanitized)
     if existing_identity is not None:
@@ -485,7 +479,7 @@ def build_evidence_snapshot(
     else:
         record_identity, evidence_id, platform_record_id = occurrence_identity(
             adapter.definition.id, dataset_type, legacy.get("id"), task_id, ordinal,
-            seen=identity_seen if identity_seen is not None else set(),
+            capture_id=capture_id or dataset_id,
         )
     captured_iso = captured_at.isoformat()
     time_info = parse_published_time(legacy.get("timestamp"))
@@ -553,7 +547,7 @@ def build_evidence_snapshot(
     snapshot["snapshotTruncated"] = True
     # Hard guarantee: even the reduced snapshot must fit the byte budget.
     # Metrics raw values, relations and every string field above are already
-    # bounded, so the reduced form fits by construction; this assert turns a
+    # bounded, so the reduced form fits by construction; this raise turns a
     # future budget regression into a loud capture failure (unverifiable)
     # instead of an oversized persisted row.
     core = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -614,18 +608,18 @@ def snapshot_projection(
     return normalized, {}
 
 
-def sanitize_record(raw: dict[str, Any]) -> BoundedSanitize:
-    """Bounded sanitizer boundary every captured record passes through.
+def sanitize_record(raw: dict[str, Any]) -> Any:
+    """The single SafeSerializer boundary every captured record passes through.
 
     Depth/node/item/byte budgets are consumed live while walking; a result
     marked truncated must be captured unverifiable (no fingerprint) and its
     rawSanitized must not be persisted as a complete sanitization.
     """
-    return sanitize_recursive_bounded(raw, bounds=EVIDENCE_SANITIZE_BOUNDS)
+    return project(raw, policy=EVIDENCE_POLICY)
 
 
 def _first(raw: dict[str, Any], keys: tuple[str, ...]) -> Any:
     for key in keys:
         if key in raw and raw[key] is not None:
-            return sanitize_recursive(raw[key], key)
+            return project(raw[key], key, policy=EVIDENCE_POLICY).value
     return None

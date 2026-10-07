@@ -42,8 +42,10 @@ from .platforms import get_platform_adapter, list_platforms
 from .runtime import ProcessManager, RuntimeResolver
 from .result import ResultError
 from .result_repository import SQLiteResultRepository
+from .evidence import EvidenceMetadataMissing, EvidenceUnavailable
 from .evidence_repository import SQLiteEvidenceRepository
 from .result_service import ResultService
+from .schema_manager import migrate
 from .model_adapter import ModelAdapter, ModelConfig
 from .model_settings import (
     ConnectionCreateInput,
@@ -157,6 +159,11 @@ class ResultDatasetResponse(BaseModel):
     parse_errors: int = Field(alias="parseErrors")
     evidence_status: str | None = Field(default=None, alias="evidenceStatus")
     evidence_versions: int = Field(default=0, alias="evidenceVersions")
+    # N09-RF: the irreversible classification authority (legacy/managed).
+    evidence_mode: str | None = Field(default=None, alias="evidenceMode")
+    # Safe error code when the evidence metadata is corrupt/unavailable -
+    # never a silent raw fallback.
+    evidence_error_code: str | None = Field(default=None, alias="evidenceErrorCode")
 
 
 class TaskResultResponse(BaseModel):
@@ -199,6 +206,10 @@ class RecordPageResponse(BaseModel):
     limit: int
     total: int
     items: list[dict[str, Any]]
+    # N09-RF: explicit evidence state for managed corruption - the API never
+    # silently falls back to raw content.
+    evidence_status: str | None = Field(default=None, alias="evidenceStatus")
+    evidence_error_code: str | None = Field(default=None, alias="evidenceErrorCode")
 
 
 class ExportRequest(BaseModel):
@@ -436,6 +447,9 @@ def create_default_task_service() -> TaskService:
     result_root = ensure_directory(resolver.result_root, resolver.result_root, create=True)
     gateway = CrawlerGateway(manager, resolver)
     engine = MediaCrawlerCliEngine(gateway)
+    # Single schema authority runs BEFORE any repository is constructed
+    # (repositories are pure CRUD and never execute DDL).
+    migrate(data_root / "app.db")
     task_repository = SQLiteTaskRepository(data_root / "app.db")
     registry = EngineRegistry(
         (MediaCrawlerAdapter(gateway, engine),), state_path=task_repository.path
@@ -1096,11 +1110,20 @@ def create_app(
             file = next(
                 (candidate for candidate in result.files if candidate.id == dataset.id), None
             )
+            dataset.evidence_mode = file.evidence_mode if file else None
             if file is None:
                 dataset.evidence_status = "legacy_unverifiable"
                 continue
             try:
                 status, versions = result_service().evidence_dataset_summary(result.task_id, file)
+            except EvidenceUnavailable:
+                dataset.evidence_status = "unverifiable"
+                dataset.evidence_error_code = "EVIDENCE_UNAVAILABLE"
+                continue
+            except EvidenceMetadataMissing:
+                dataset.evidence_status = "unverifiable"
+                dataset.evidence_error_code = "EVIDENCE_METADATA_MISSING"
+                continue
             except Exception:
                 # Evidence metadata is additive; it must never break the Result list.
                 continue
@@ -1136,7 +1159,9 @@ def create_app(
         limit: int = Query(50, ge=1, le=200),
         q: str = Query("", max_length=200),
     ):
-        records, total = result_service().get_records(task_id, dataset_id, offset, limit, q)
+        records, total, evidence_status, evidence_error_code = result_service().get_records_page(
+            task_id, dataset_id, offset, limit, q
+        )
         return RecordPageResponse(
             dataset_id=dataset_id,
             offset=offset,
@@ -1147,6 +1172,8 @@ def create_app(
                 "raw": record.raw,
                 "evidence": record.evidence.as_dict() if record.evidence else None,
             } for record in records],
+            evidence_status=evidence_status,
+            evidence_error_code=evidence_error_code,
         )
 
     @app.post(

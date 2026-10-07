@@ -8,9 +8,10 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .contract import redact_text, sanitize_recursive
+from .contract import redact_text
 from .model_adapter import ModelAdapterError, ModelMessage, ModelRequest, ModelUsage
 from .model_capabilities import ModelFinish
+from .safe_serializer import SafePolicy, project
 
 
 class AnalysisServiceError(RuntimeError):
@@ -492,25 +493,29 @@ def _source_url(normalized: dict[str, Any]) -> str | None:
     return redact_text(str(value))[:2048] if isinstance(value, str) and value else None
 
 
+# The single SafeSerializer boundary for Analysis input: records arrive from
+# the ResultService dispatch (managed = EvidenceReadService snapshots, legacy
+# = LegacyResultReader) and are projected HERE through the ONE safe
+# serializer.  AnalysisService owns no recursive compactor / sanitizer of
+# its own.
+_ANALYSIS_POLICY = SafePolicy(
+    max_depth=6,
+    max_nodes=256,
+    max_mapping_items=32,
+    max_sequence_items=32,
+    max_string_bytes=1_200,
+    max_total_bytes=16 * 1024,
+)
+
+
 def _record(normalized: dict[str, Any]) -> dict[str, Any]:
-    safe = sanitize_recursive(normalized)
+    projection = project(normalized, policy=_ANALYSIS_POLICY)
+    safe = projection.value if isinstance(projection.value, dict) else {}
     return {
-        key: _compact(safe.get(key))
+        key: safe.get(key)
         for key in ("id", "platform", "dataset", "title", "content", "author", "timestamp", "metrics", "source_url")
         if key in safe
     }
-
-
-def _compact(value: Any, depth: int = 0) -> Any:
-    if isinstance(value, str):
-        return redact_text(value[:1_200])
-    if depth >= 3:
-        return redact_text(str(value)[:300])
-    if isinstance(value, dict):
-        return {str(key)[:100]: _compact(item, depth + 1) for key, item in list(value.items())[:24]}
-    if isinstance(value, (list, tuple)):
-        return [_compact(item, depth + 1) for item in value[:24]]
-    return value if value is None or isinstance(value, (bool, int, float)) else redact_text(str(value)[:300])
 
 
 def _json_item(item: dict[str, Any]) -> dict[str, Any]:

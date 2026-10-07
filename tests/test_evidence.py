@@ -40,6 +40,35 @@ def capture_records(service, task, records, path):
     return service.finish_capture(task)
 
 
+def save_legacy_result_file(service, task, path, records):
+    """Persist a pre-N09 legacy ResultFile (evidence_mode='legacy').
+
+    Legacy classification comes from the DATABASE row (as the v14 migration
+    backfilled it), never from runtime state: N09+ ResultFiles are managed
+    from creation, and the only way a legacy row exists is having been
+    created pre-Evidence.
+    """
+    from datetime import datetime, timezone
+
+    from backend.result import EVIDENCE_MODE_LEGACY, ResultFile, ResultStatus, TaskResult
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
+        encoding="utf-8",
+    )
+    now = datetime.now(timezone.utc)
+    file = ResultFile(
+        "dataset-legacy-" + task.id, "result-legacy-" + task.id, task.id, "contents", "jsonl",
+        path, path.stat().st_size, now, record_count=len(records), evidence_mode=EVIDENCE_MODE_LEGACY,
+    )
+    service.repository.save(TaskResult(
+        "result-legacy-" + task.id, task.id, task.platform, task.crawler_type,
+        task.status.value, ResultStatus.AVAILABLE, now, files=[file],
+    ))
+    return file
+
+
 def record(value, **extra):
     return {"note_id": value, "title": f"Title {value}", "desc": f"Body {value}",
             "note_url": "https://example.test/" + str(value), **extra}
@@ -56,10 +85,14 @@ def row_snapshot(repository, task, dataset_type, ordinal):
     return match[0]
 
 
-def evidence_id_of(platform, dataset_type, record_id, task_id="t", ordinal=0, seen=None):
-    """Expected occurrence evidence identity under the digest-based scheme."""
+def evidence_id_of(platform, dataset_type, record_id, task_id="t", ordinal=0, seen=None, capture_id="dataset-x"):
+    """Expected occurrence evidence identity: the opaque ``occ:<digest>`` form.
+
+    OccurrenceIdentity derives from (SourceIdentity digest, captureId,
+    absolute ordinal) - no string-suffix markers.
+    """
     _, evidence_id, _ = occurrence_identity(
-        platform, dataset_type, record_id, task_id, ordinal, seen if seen is not None else set()
+        platform, dataset_type, record_id, task_id, ordinal, capture_id
     )
     return evidence_id
 
@@ -82,7 +115,7 @@ def test_r04_replacement_detects_changed_and_keeps_snapshot(tmp_path):
     evidence = rows[0].evidence
     assert total == 1
     assert evidence.integrity_status == EvidenceIntegrityStatus.CHANGED.value
-    assert evidence.evidence_id == evidence_id_of("xhs", "contents", "A")
+    assert evidence.evidence_id == evidence_id_of("xhs", "contents", "A", capture_id=result.files[0].id)
     # Historical read contract: the projection shows snapshot A, never the
     # mutated source B; the mutation only surfaces through the status.
     assert rows[0].normalized["content"] == "Body A"
@@ -190,16 +223,17 @@ def test_r04_same_path_rewrite_is_never_taken_as_original(tmp_path):
 def test_r04_legacy_rows_are_legacy_unverifiable_not_verified(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path)
-    # Simulate a pre-N09 deployment: no evidence repository at capture time.
-    service.evidence_repository = None
+    # A pre-N09 deployment row: evidence_mode='legacy' in the DATABASE (as
+    # the v14 migration backfilled it).  Legacy classification comes from
+    # the row, never from runtime state.
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-19.jsonl"
-    result = capture_records(service, task, [record("A")], path)
+    file = save_legacy_result_file(service, task, path, [record("A")])
     assert evidence_repo(service).list_for_dataset(task.id, "contents") == []
     assert evidence_repo(service).dataset_status(task.id, "contents") == (
         EvidenceIntegrityStatus.LEGACY_UNVERIFIABLE.value, 0,
     )
 
-    rows, total = service.get_records(task.id, result.files[0].id)
+    rows, total = service.get_records(task.id, file.id)
     assert total == 1 and rows[0].evidence is None
 
     task_service = TaskService(repository, FakeEngine(), tmp_path / "data", result_service=service)
@@ -207,7 +241,7 @@ def test_r04_legacy_rows_are_legacy_unverifiable_not_verified(tmp_path):
         summary = client.get("/api/tasks/" + task.id + "/results", headers=AUTH).json()
         assert summary["datasets"][0]["evidenceStatus"] == EvidenceIntegrityStatus.LEGACY_UNVERIFIABLE.value
         page = client.get(
-            f"/api/tasks/{task.id}/results/{result.files[0].id}/records", headers=AUTH
+            f"/api/tasks/{task.id}/results/{file.id}/records", headers=AUTH
         ).json()
         assert page["items"][0]["evidence"] is None
 
@@ -256,14 +290,18 @@ def test_identity_missing_duplicate_and_pagination_are_distinct(tmp_path):
     assert len(set(identities)) == 2  # base logical identity is shared by duplicates
     evidence_ids = [row.evidence.evidence_id for row in rows]
     assert len(set(evidence_ids)) == 3  # evidence ids stay occurrence-unique
-    # Every capture row stays individually addressable despite the duplicate ID.
+    # Every capture row stays individually addressable despite the duplicate ID:
+    # the occurrence digest is derived from (source digest, captureId, absolute
+    # ordinal) - no string-suffix markers, structurally collision-free.
     versions = evidence_repo(service).list_for_dataset(task.id, "contents")
+    file_id = result.files[0].id
     assert len({row.evidence_version_id for row in versions}) == 3
     assert len({row.evidence_id for row in versions}) == 3
     assert versions[0].snapshot()["platformRecordId"] is None
     assert versions[1].snapshot()["platformRecordId"] == "dup"
-    assert versions[1].evidence_id == f"source:{dup_digest}"
-    assert versions[2].evidence_id == f"source:{dup_digest}#occ:2"
+    assert versions[1].evidence_id == evidence_id_of("xhs", "contents", "dup", task.id, 1, capture_id=file_id)
+    assert versions[2].evidence_id == evidence_id_of("xhs", "contents", "dup", task.id, 2, capture_id=file_id)
+    assert versions[1].evidence_id != versions[2].evidence_id
 
 
 def test_identity_same_platform_id_across_tasks_and_engines_is_preserved(tmp_path):
@@ -279,11 +317,16 @@ def test_identity_same_platform_id_across_tasks_and_engines_is_preserved(tmp_pat
     versions = evidence_repo(service).list_for_dataset(task_a.id, "contents")
     other = evidence_repo(service).list_for_dataset(task_b.id, "contents")
     assert len(versions) == 1 and len(other) == 1
-    # Same logical source identity across engines (digest has no engine or
-    # task component), distinct immutable capture rows: nothing merged away.
-    expected = evidence_id_of("bili", "contents", "BV-shared")
-    assert versions[0].evidence_id == other[0].evidence_id == expected
+    # Same logical SOURCE identity across engines (digest has no engine or
+    # task component); the OccurrenceIdentity stays capture-local (captureId
+    # is part of it), so the evidence IDs differ across captures while the
+    # source identity is shared.  Distinct immutable capture rows: nothing
+    # merged away.
     assert versions[0].logical_identity == other[0].logical_identity
+    assert versions[0].evidence_id != other[0].evidence_id
+    assert versions[0].evidence_id == evidence_id_of(
+        "bili", "contents", "BV-shared", task_a.id, 0, capture_id=versions[0].dataset_id
+    )
     assert versions[0].evidence_version_id != other[0].evidence_version_id
     assert versions[0].task_id != other[0].task_id
 
@@ -299,8 +342,8 @@ def test_identity_different_platform_and_dataset_same_raw_id_do_not_merge(tmp_pa
 
     xhs = evidence_repo(service).list_for_dataset(task.id, "contents")
     dy = evidence_repo(service).list_for_dataset(task_dy.id, "contents")
-    assert xhs[0].evidence_id == evidence_id_of("xhs", "contents", "same-id")
-    assert dy[0].evidence_id == evidence_id_of("dy", "contents", "same-id")
+    assert xhs[0].evidence_id == evidence_id_of("xhs", "contents", "same-id", task.id, 0, capture_id=xhs[0].dataset_id)
+    assert dy[0].evidence_id == evidence_id_of("dy", "contents", "same-id", task_dy.id, 0, capture_id=dy[0].dataset_id)
 
 
 def test_identity_comment_dataset_shares_platform_record_id_space(tmp_path):
@@ -310,7 +353,7 @@ def test_identity_comment_dataset_shares_platform_record_id_space(tmp_path):
     capture_records(service, task, [{"comment_id": "same-id", "content": "comment"}], path)
 
     rows = evidence_repo(service).list_for_dataset(task.id, "comments")
-    assert rows[0].evidence_id == evidence_id_of("xhs", "comments", "same-id")
+    assert rows[0].evidence_id == evidence_id_of("xhs", "comments", "same-id", task.id, 0, capture_id=rows[0].dataset_id)
 
 
 # --------------------------------------------------- time / metrics / relations
@@ -516,7 +559,7 @@ def test_evidence_api_projection_through_authenticated_endpoints(tmp_path):
             f"/api/tasks/{task.id}/results/{result.files[0].id}/records", headers=AUTH
         ).json()
         item = page["items"][0]
-        assert item["evidence"]["evidenceId"] == evidence_id_of("xhs", "contents", "A")
+        assert item["evidence"]["evidenceId"] == evidence_id_of("xhs", "contents", "A", capture_id=result.files[0].id)
         assert item["evidence"]["integrityStatus"] == EvidenceIntegrityStatus.VERIFIED.value
         assert item["evidence"]["provenance"]["taskId"] == task.id
         assert item["evidence"]["provenance"]["recordOrdinal"] == 0
@@ -527,9 +570,21 @@ def test_evidence_api_projection_through_authenticated_endpoints(tmp_path):
 def test_analysis_sources_anchor_evidence_and_fix_identity_collisions(tmp_path):
     from backend.analysis_service import AnalysisService, AnalysisRequest
 
-    record_one = evidence_id_of("xhs", "contents", "record-1")
-    dup_base = evidence_id_of("xhs", "contents", "dup")
-    dup_second = f"{dup_base}#occ:2"
+    service, repository, engine_root = make_result_service(tmp_path)
+    task = make_task(repository, tmp_path, task_id="task-analysis")
+    path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-04.jsonl"
+    records = [
+        {"note_id": "record-1", "title": "Real record-1", "desc": "first"},
+        {"note_id": "dup", "title": "Dup one", "desc": "second"},
+        {"note_id": "dup", "title": "Dup two", "desc": "third"},
+    ]
+    result = capture_records(service, task, records, path)
+    # Capture happens before the FakeModel is built: the occurrence
+    # identities depend on the actual capture id (result file id).
+    file_id = result.files[0].id
+    record_one = evidence_id_of("xhs", "contents", "record-1", task.id, 0, capture_id=file_id)
+    dup_base = evidence_id_of("xhs", "contents", "dup", task.id, 1, capture_id=file_id)
+    dup_second = evidence_id_of("xhs", "contents", "dup", task.id, 2, capture_id=file_id)
 
     class FakeModel:
         def __init__(self):
@@ -547,19 +602,8 @@ def test_analysis_sources_anchor_evidence_and_fix_identity_collisions(tmp_path):
                 }), finish_reason="stop", usage=ModelUsage(),
             )
 
-    service, repository, engine_root = make_result_service(tmp_path)
-    task = make_task(repository, tmp_path, task_id="task-analysis")
-    path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-04.jsonl"
-    records = [
-        {"note_id": "record-1", "title": "Real record-1", "desc": "first"},
-        {"note_id": "dup", "title": "Dup one", "desc": "second"},
-        {"note_id": "dup", "title": "Dup two", "desc": "third"},
-    ]
-    capture_records(service, task, records, path)
-
     result = asyncio.run(AnalysisService(FakeModel(), service).analyze(
-        AnalysisRequest(taskId=task.id, datasetId=service.repository.get_for_task(task.id).files[0].id,
-                        analysisGoal="check identity"),
+        AnalysisRequest(taskId=task.id, datasetId=file_id, analysisGoal="check identity"),
     ))
     sources = {source.record_id: source for source in result.sources}
     assert len(sources) == 3
@@ -592,19 +636,20 @@ def test_analysis_legacy_records_get_internal_fallback_ids(tmp_path):
 
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-legacy-analysis")
-    service.evidence_repository = None
+    # A pre-N09 legacy row (evidence_mode='legacy' in the database); the
+    # legacy reader serves source records with NO evidence anchoring.
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-05.jsonl"
-    result = capture_records(service, task, [
+    file = save_legacy_result_file(service, task, path, [
         {"title": "missing id", "desc": "first"},
         {"note_id": "record-0", "title": "collides with fallback style", "desc": "second"},
-    ], path)
+    ])
     expected = [
-        f"internal:{task.id}:{result.files[0].id}:0",
+        f"internal:{task.id}:{file.id}:0",
         "record-0",
     ]
 
     analyzed = asyncio.run(AnalysisService(FakeModel(expected), service).analyze(
-        AnalysisRequest(taskId=task.id, datasetId=result.files[0].id,
+        AnalysisRequest(taskId=task.id, datasetId=file.id,
                         analysisGoal="check legacy ids"),
     ))
     ids = [source.record_id for source in analyzed.sources]
@@ -614,7 +659,7 @@ def test_analysis_legacy_records_get_internal_fallback_ids(tmp_path):
 
 
 def test_evidence_failures_never_break_result_center(tmp_path):
-    from backend.result import ResultStatus
+    from backend.result import EVIDENCE_MODE_LEGACY, ResultStatus
 
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-resilient")
@@ -624,11 +669,17 @@ def test_evidence_failures_never_break_result_center(tmp_path):
         def list_for_dataset(self, *arguments):
             raise RuntimeError("evidence read failed")
 
-    service.evidence_repository = BrokenEvidenceRepository()
-    result = capture_records(service, task, [record("A")], path)
+        def get_managed_dataset(self, *arguments):
+            raise RuntimeError("evidence read failed")
 
-    assert result.status == ResultStatus.AVAILABLE
-    rows, total = service.get_records(task.id, result.files[0].id)
+    # LEGACY datasets never touch the Evidence layer at all: a broken
+    # evidence repository must not break their Result Center reads.
+    # (A MANAGED dataset with a broken repository fails closed with
+    # EvidenceUnavailable - covered by the N09-RF invariant suite.)
+    file = save_legacy_result_file(service, task, path, [record("A")])
+    service.evidence_repository = BrokenEvidenceRepository()
+
+    rows, total = service.get_records(task.id, file.id)
     assert total == 1 and rows[0].evidence is None
     assert service.get_task_result(task.id).status == ResultStatus.AVAILABLE
 

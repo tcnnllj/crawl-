@@ -1,24 +1,34 @@
-"""SQLite persistence for versioned Evidence (N09).
+"""SQLite persistence for versioned Evidence (N09 / N09-RF).
 
 Lives on the same authoritative application database as tasks/results.
+Schema/DDL authority lives in ``backend/schema_manager.py``; THIS repository
+is pure CRUD and never executes DDL.
 
-Two deliberately separated row kinds:
+Deliberately separated row kinds:
 
 - ``evidence_versions`` is the IMMUTABLE captured fact: one row per
   (task, dataset type, record ordinal), inserted once and never UPDATEd.
-  snapshot_json, content_hash, dataset_id and all provenance columns keep
-  their capture-time values forever.
+  snapshot_json, content_hash, dataset_id, provenance columns AND the
+  immutable byte-span locator columns (physical_line / source_byte_start /
+  source_byte_end) keep their capture-time values forever.
 - ``evidence_verifications`` is the MUTABLE current observation about the
-  source behind each version: current integrity status, last verified time,
-  current source/dataset locators and the last verification error.  Updating
-  a verification never touches the version row.
+  source behind each version (CurrentSourceObservation).
+- ``evidence_captures`` is the Capture Manifest: proves a ResultFile entered
+  the managed Evidence contract and records what the capture completed.  It
+  is NOT the historical payload and NOT the managed/legacy classification
+  authority (``result_files.evidence_mode`` is).
+- ``evidence_datasets`` is the current authoritative dataset-level state
+  (marker), including the cheap source metadata used for verification
+  invalidation.
 
 Capture is idempotent per (task, dataset type, record ordinal) and
-DATASET-ATOMIC: one unit of work (single BEGIN IMMEDIATE transaction) inserts
-or updates all version rows plus the dataset marker; any failure rolls the
-whole capture back, so partially captured "verified" datasets cannot exist.
-On a rolled-back capture the caller may persist a failure marker in its own
-separate transaction.
+DATASET-ATOMIC: one unit of work (single BEGIN IMMEDIATE transaction)
+commits all version rows + the dataset marker + the capture manifest + the
+``result_files.evidence_mode = 'managed'`` flip; any failure rolls the whole
+capture back.  The mode flip only ever moves legacy -> managed
+(LEGACY_CLASSIFICATION_IS_IRREVERSIBLE); a failed capture commits a
+``capture_status = 'failed'`` manifest in its own transaction - the
+ResultFile stays managed, never legacy.
 
 Cross-task / cross-engine captures of the same logical platform record each
 keep their own row and provenance; nothing is merged by record ID here.
@@ -28,92 +38,34 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
-from .evidence import EvidenceIntegrityStatus, EvidenceVerification, EvidenceVersion
+from .evidence import CurrentSourceObservation, EvidenceIntegrityStatus, EvidenceVersion
+from .schema_manager import migrate
 
-EVIDENCE_TABLE_DDL = (
-    """CREATE TABLE IF NOT EXISTS evidence_versions (
-        evidence_version_id TEXT PRIMARY KEY,
-        evidence_id TEXT NOT NULL,
-        schema_version INTEGER NOT NULL,
-        platform TEXT NOT NULL,
-        dataset_type TEXT NOT NULL,
-        platform_record_id TEXT,
-        logical_identity TEXT NOT NULL,
-        task_id TEXT NOT NULL REFERENCES crawler_tasks(id) ON DELETE CASCADE,
-        dataset_id TEXT NOT NULL,
-        record_ordinal INTEGER NOT NULL,
-        engine_id TEXT,
-        engine_version TEXT,
-        operation TEXT,
-        captured_at TEXT NOT NULL,
-        content_hash TEXT,
-        integrity_status TEXT NOT NULL,
-        snapshot_json TEXT,
-        created_at TEXT NOT NULL,
-        UNIQUE(task_id, dataset_type, record_ordinal)
-    )""",
-    "CREATE INDEX IF NOT EXISTS idx_evidence_versions_identity ON evidence_versions(logical_identity)",
-    """CREATE INDEX IF NOT EXISTS idx_evidence_versions_task_dataset
-       ON evidence_versions(task_id, dataset_type, record_ordinal)""",
-    "CREATE INDEX IF NOT EXISTS idx_evidence_versions_dataset_id ON evidence_versions(dataset_id)",
-    """CREATE TABLE IF NOT EXISTS evidence_datasets (
-        task_id TEXT NOT NULL REFERENCES crawler_tasks(id) ON DELETE CASCADE,
-        dataset_type TEXT NOT NULL,
-        dataset_id TEXT NOT NULL,
-        status TEXT NOT NULL,
-        captured_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        source_size INTEGER,
-        source_mtime_ns INTEGER,
-        PRIMARY KEY (task_id, dataset_type)
-    )""",
-)
-
-# v13 additive columns for cheap verification invalidation: the source file's
-# size and mtime at the LAST capture/verification.  They never prove the
-# source is verified - they only decide whether a re-verification is needed.
-DATASET_METADATA_DDL = (
-    "ALTER TABLE evidence_datasets ADD COLUMN source_size INTEGER",
-    "ALTER TABLE evidence_datasets ADD COLUMN source_mtime_ns INTEGER",
-)
-
-EVIDENCE_VERIFICATION_DDL = (
-    """CREATE TABLE IF NOT EXISTS evidence_verifications (
-        evidence_version_id TEXT PRIMARY KEY
-            REFERENCES evidence_versions(evidence_version_id) ON DELETE CASCADE,
-        integrity_status TEXT NOT NULL,
-        last_verified_at TEXT NOT NULL,
-        current_source_locator TEXT,
-        current_dataset_locator TEXT,
-        verification_error TEXT
-    )""",
-    """CREATE INDEX IF NOT EXISTS idx_evidence_verifications_status
-       ON evidence_verifications(integrity_status)""",
-)
-
-
-def backfill_verifications(connection: sqlite3.Connection) -> None:
-    """Idempotent v11 -> v12 backfill: one verification per existing version.
-
-    The v11 row's integrity_status was the latest known observation and its
-    dataset_id the latest locator; both become the initial verification state
-    while the version row itself stays frozen from here on.
-    """
-    connection.execute(
-        """INSERT OR IGNORE INTO evidence_verifications (
-            evidence_version_id, integrity_status, last_verified_at,
-            current_dataset_locator
-        ) SELECT evidence_version_id, integrity_status, created_at, dataset_id
-           FROM evidence_versions"""
-    )
+CAPTURE_CREATED = "created"
+CAPTURE_FAILED = "failed"
 
 
 def _now() -> str:
     return datetime.now().astimezone().isoformat()
+
+
+@dataclass(frozen=True)
+class ManagedDataset:
+    """One managed dataset's full state: manifest + marker + versions + observations.
+
+    The manifest may be missing on legacy rows migrated before v14; the
+    historical authority is still the version rows.
+    """
+
+    manifest: dict | None
+    marker: dict | None
+    versions: dict[int, EvidenceVersion]  # by record_ordinal
+    verifications: dict[str, CurrentSourceObservation]  # by evidence_version_id
 
 
 class SQLiteEvidenceRepository:
@@ -121,21 +73,8 @@ class SQLiteEvidenceRepository:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        with self._connect() as connection:
-            for statement in (*EVIDENCE_TABLE_DDL, *EVIDENCE_VERIFICATION_DDL):
-                connection.execute(statement)
-            # Idempotent v13 backfill: the dataset marker may predate the
-            # source-metadata columns (the main migration chain in
-            # task_repository does the same; this keeps the repository
-            # self-sufficient for databases opened outside that chain).
-            columns = {
-                row[1] for row in connection.execute("PRAGMA table_info(evidence_datasets)")
-            }
-            if "source_size" not in columns:
-                connection.execute(DATASET_METADATA_DDL[0])
-            if "source_mtime_ns" not in columns:
-                connection.execute(DATASET_METADATA_DDL[1])
-            backfill_verifications(connection)
+        # Single schema authority (idempotent; no DDL lives in this class).
+        migrate(self.path)
 
     def _connect(self):
         connection = sqlite3.connect(self.path, timeout=10)
@@ -164,11 +103,14 @@ class SQLiteEvidenceRepository:
             integrity_status=row["integrity_status"],
             snapshot_json=row["snapshot_json"],
             created_at=datetime.fromisoformat(row["created_at"]),
+            physical_line=row["physical_line"] if "physical_line" in row.keys() else None,
+            source_byte_start=row["source_byte_start"] if "source_byte_start" in row.keys() else None,
+            source_byte_end=row["source_byte_end"] if "source_byte_end" in row.keys() else None,
         )
 
     @staticmethod
-    def _row_to_verification(row: sqlite3.Row) -> EvidenceVerification:
-        return EvidenceVerification(
+    def _row_to_verification(row: sqlite3.Row) -> CurrentSourceObservation:
+        return CurrentSourceObservation(
             evidence_version_id=row["evidence_version_id"],
             integrity_status=row["integrity_status"],
             last_verified_at=datetime.fromisoformat(row["last_verified_at"]),
@@ -177,7 +119,9 @@ class SQLiteEvidenceRepository:
             verification_error=row["verification_error"],
         )
 
-    def capture_dataset(
+    # ------------------------------------------------------------ capture
+
+    def commit_capture(
         self,
         task_id: str,
         dataset_type: str,
@@ -187,17 +131,19 @@ class SQLiteEvidenceRepository:
         versions: Iterable[EvidenceVersion],
         *,
         source_locator: str | None = None,
+        source_format: str | None = None,
         source_size: int | None = None,
         source_mtime_ns: int | None = None,
+        capture_id: str | None = None,
     ) -> str:
         """One authoritative transaction for a whole dataset capture.
 
         All version inserts (or verification updates for already-captured
-        ordinals) and the dataset marker commit together; any error rolls the
-        entire capture back so partial verified EvidenceVersion rows cannot
-        exist.  Returns "created", "unchanged" or "changed" for diagnostics.
-        The marker also records the source file's cheap metadata
-        (locator/size/mtime) for later verification invalidation.
+        ordinals), the dataset marker, the Capture Manifest AND the
+        ``result_files.evidence_mode = 'managed'`` flip commit together; any
+        error rolls the entire capture back so partial verified
+        EvidenceVersion rows cannot exist.  Returns "created", "unchanged"
+        or "changed" for diagnostics.
 
         Idempotency: same fingerprint again -> no new row (the immutable
         version stays and its verification is refreshed); a different
@@ -227,8 +173,9 @@ class SQLiteEvidenceRepository:
                                 evidence_version_id, evidence_id, schema_version, platform,
                                 dataset_type, platform_record_id, logical_identity, task_id,
                                 dataset_id, record_ordinal, engine_id, engine_version, operation,
-                                captured_at, content_hash, integrity_status, snapshot_json, created_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                captured_at, content_hash, integrity_status, snapshot_json, created_at,
+                                physical_line, source_byte_start, source_byte_end
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                             (
                                 version.evidence_version_id, version.evidence_id, version.schema_version,
                                 version.platform, version.dataset_type, version.platform_record_id,
@@ -236,6 +183,7 @@ class SQLiteEvidenceRepository:
                                 version.record_ordinal, version.engine_id, version.engine_version,
                                 version.operation, version.captured_at.isoformat(), version.content_hash,
                                 version.integrity_status, version.snapshot_json, version.created_at.isoformat(),
+                                version.physical_line, version.source_byte_start, version.source_byte_end,
                             ),
                         )
                         connection.execute(
@@ -272,18 +220,21 @@ class SQLiteEvidenceRepository:
                         (observation, captured_iso, source_locator, version.dataset_id,
                          previous.evidence_version_id),
                     )
+                self._upsert_marker(
+                    connection, task_id, dataset_type, dataset_id, status,
+                    captured_iso, captured_iso, source_size, source_mtime_ns,
+                )
+                self._upsert_manifest(
+                    connection, task_id, dataset_type, dataset_id, CAPTURE_CREATED,
+                    len(values), captured_iso, source_locator, source_format,
+                    source_size, source_mtime_ns, capture_id,
+                )
+                # Irreversible classification flip: capture proves the
+                # dataset entered the managed contract.  The UPDATE is
+                # scoped to the exact result file being captured.
                 connection.execute(
-                    """INSERT INTO evidence_datasets
-                       (task_id, dataset_type, dataset_id, status, captured_at, updated_at,
-                        source_size, source_mtime_ns)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                       ON CONFLICT(task_id, dataset_type) DO UPDATE SET
-                         dataset_id=excluded.dataset_id, status=excluded.status,
-                         captured_at=excluded.captured_at, updated_at=excluded.updated_at,
-                         source_size=excluded.source_size,
-                         source_mtime_ns=excluded.source_mtime_ns""",
-                    (task_id, dataset_type, dataset_id, status, captured_iso, _now(),
-                     source_size, source_mtime_ns),
+                    "UPDATE result_files SET evidence_mode='managed' WHERE id=?",
+                    (dataset_id,),
                 )
                 connection.commit()
             except Exception:
@@ -294,6 +245,97 @@ class SQLiteEvidenceRepository:
         if changed:
             return "changed"
         return "created" if created else "unchanged"
+
+    def commit_failed_capture(
+        self,
+        task_id: str,
+        dataset_type: str,
+        dataset_id: str,
+        status: str,
+        captured_at: datetime,
+        *,
+        source_locator: str | None = None,
+        source_format: str | None = None,
+        source_size: int | None = None,
+        source_mtime_ns: int | None = None,
+        capture_id: str | None = None,
+    ) -> None:
+        """Persist a failed capture in ONE transaction.
+
+        The ResultFile STAYS managed (capture failure can never demote it to
+        legacy): the marker carries the failure state and the manifest
+        records ``capture_status='failed'``.  Old immutable snapshots (if
+        any) remain readable history - the dataset state just never pretends
+        to be verified.
+        """
+        captured_iso = captured_at.isoformat()
+        with self._lock:
+            connection = self._connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                self._upsert_marker(
+                    connection, task_id, dataset_type, dataset_id, status,
+                    captured_iso, captured_iso, source_size, source_mtime_ns,
+                )
+                self._upsert_manifest(
+                    connection, task_id, dataset_type, dataset_id, CAPTURE_FAILED,
+                    0, captured_iso, source_locator, source_format,
+                    source_size, source_mtime_ns, capture_id,
+                )
+                connection.execute(
+                    "UPDATE result_files SET evidence_mode='managed' WHERE id=?",
+                    (dataset_id,),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                connection.close()
+
+    @staticmethod
+    def _upsert_marker(
+        connection, task_id, dataset_type, dataset_id, status,
+        captured_at, updated_at, source_size, source_mtime_ns,
+    ) -> None:
+        connection.execute(
+            """INSERT INTO evidence_datasets
+               (task_id, dataset_type, dataset_id, status, captured_at, updated_at,
+                source_size, source_mtime_ns)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(task_id, dataset_type) DO UPDATE SET
+                 dataset_id=excluded.dataset_id, status=excluded.status,
+                 captured_at=excluded.captured_at, updated_at=excluded.updated_at,
+                 source_size=excluded.source_size,
+                 source_mtime_ns=excluded.source_mtime_ns""",
+            (task_id, dataset_type, dataset_id, status, captured_at, updated_at,
+             source_size, source_mtime_ns),
+        )
+
+    @staticmethod
+    def _upsert_manifest(
+        connection, task_id, dataset_type, dataset_id, capture_status,
+        record_count, captured_at, source_locator, source_format,
+        source_size, source_mtime_ns, capture_id,
+    ) -> None:
+        connection.execute(
+            """INSERT INTO evidence_captures
+               (capture_id, task_id, dataset_id, dataset_type, capture_status,
+                record_count, captured_at, source_locator, source_format,
+                source_size, source_mtime_ns, schema_version)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(task_id, dataset_type) DO UPDATE SET
+                 dataset_id=excluded.dataset_id, capture_status=excluded.capture_status,
+                 record_count=excluded.record_count, captured_at=excluded.captured_at,
+                 source_locator=excluded.source_locator, source_format=excluded.source_format,
+                 source_size=excluded.source_size,
+                 source_mtime_ns=excluded.source_mtime_ns""",
+            (capture_id or f"capture_{task_id}_{dataset_type}", task_id, dataset_id,
+             dataset_type, capture_status, record_count, captured_at, source_locator,
+             source_format, source_size, source_mtime_ns, 1),
+        )
+
+    # -------------------------------------------------------- observations
 
     def observe_dataset(
         self,
@@ -378,6 +420,8 @@ class SQLiteEvidenceRepository:
             finally:
                 connection.close()
 
+    # -------------------------------------------------------------- reads
+
     def get(self, evidence_version_id: str) -> EvidenceVersion | None:
         with self._connect() as connection:
             row = connection.execute(
@@ -386,7 +430,7 @@ class SQLiteEvidenceRepository:
             ).fetchone()
             return self._row_to_version(row) if row else None
 
-    def get_verification(self, evidence_version_id: str) -> EvidenceVerification | None:
+    def get_verification(self, evidence_version_id: str) -> CurrentSourceObservation | None:
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT * FROM evidence_verifications WHERE evidence_version_id=?",
@@ -405,7 +449,7 @@ class SQLiteEvidenceRepository:
 
     def verifications_for_dataset(
         self, task_id: str, dataset_type: str
-    ) -> dict[str, EvidenceVerification]:
+    ) -> dict[str, CurrentSourceObservation]:
         with self._connect() as connection:
             rows = connection.execute(
                 """SELECT r.* FROM evidence_verifications r
@@ -421,6 +465,30 @@ class SQLiteEvidenceRepository:
                 "SELECT COUNT(*) FROM evidence_versions WHERE task_id=? AND dataset_type=?",
                 (task_id, dataset_type),
             ).fetchone()[0]
+
+    def get_capture_manifest(self, task_id: str, dataset_type: str) -> dict | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM evidence_captures WHERE task_id=? AND dataset_type=?",
+                (task_id, dataset_type),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_managed_dataset(self, task_id: str, dataset_type: str) -> ManagedDataset:
+        """Full managed dataset state in one consistent read.
+
+        The managed/legacy POLICY is decided by ``result_files.evidence_mode``
+        (the classification authority) - this method serves state for a
+        dataset already classified managed.  Repository failures propagate to
+        the caller, which fails closed (never raw fallback).
+        """
+        versions = {
+            row.record_ordinal: row for row in self.list_for_dataset(task_id, dataset_type)
+        }
+        verifications = self.verifications_for_dataset(task_id, dataset_type)
+        marker = self.get_dataset_marker(task_id, dataset_type)
+        manifest = self.get_capture_manifest(task_id, dataset_type)
+        return ManagedDataset(manifest, marker, versions, verifications)
 
     def dataset_status(self, task_id: str, dataset_type: str) -> tuple[str, int]:
         """Authoritative dataset-level state plus immutable version count.
@@ -459,6 +527,14 @@ class SQLiteEvidenceRepository:
             return worst, count
         return EvidenceIntegrityStatus.LEGACY_UNVERIFIABLE.value, 0
 
+    def get_dataset_marker(self, task_id: str, dataset_type: str) -> dict | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM evidence_datasets WHERE task_id=? AND dataset_type=?",
+                (task_id, dataset_type),
+            ).fetchone()
+            return dict(row) if row else None
+
     def upsert_dataset_marker(
         self,
         task_id: str,
@@ -470,28 +546,12 @@ class SQLiteEvidenceRepository:
         source_size: int | None = None,
         source_mtime_ns: int | None = None,
     ) -> None:
+        """Direct dataset-marker write (state, not classification)."""
         with self._lock, self._connect() as connection:
-            connection.execute(
-                """INSERT INTO evidence_datasets
-                   (task_id, dataset_type, dataset_id, status, captured_at, updated_at,
-                    source_size, source_mtime_ns)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(task_id, dataset_type) DO UPDATE SET
-                     dataset_id=excluded.dataset_id, status=excluded.status,
-                     captured_at=excluded.captured_at, updated_at=excluded.updated_at,
-                     source_size=excluded.source_size,
-                     source_mtime_ns=excluded.source_mtime_ns""",
-                (task_id, dataset_type, dataset_id, status, captured_at, _now(),
-                 source_size, source_mtime_ns),
+            self._upsert_marker(
+                connection, task_id, dataset_type, dataset_id, status,
+                captured_at, _now(), source_size, source_mtime_ns,
             )
-
-    def get_dataset_marker(self, task_id: str, dataset_type: str) -> dict | None:
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT * FROM evidence_datasets WHERE task_id=? AND dataset_type=?",
-                (task_id, dataset_type),
-            ).fetchone()
-            return dict(row) if row else None
 
     def delete_for_tasks(self, task_ids: Iterable[str]) -> None:
         values = list(task_ids)
@@ -505,21 +565,26 @@ class SQLiteEvidenceRepository:
             connection.execute(
                 f"DELETE FROM evidence_datasets WHERE task_id IN ({placeholders})", values
             )
+            connection.execute(
+                f"DELETE FROM evidence_captures WHERE task_id IN ({placeholders})", values
+            )
 
     def delete_all(self) -> None:
         """Only product-owned metadata rows; never any source result file."""
         with self._lock, self._connect() as connection:
             connection.execute("DELETE FROM evidence_versions")
             connection.execute("DELETE FROM evidence_datasets")
+            connection.execute("DELETE FROM evidence_captures")
 
 
 _STATUS_RANK = {
     EvidenceIntegrityStatus.VERIFIED.value: 0,
     EvidenceIntegrityStatus.UNVERIFIABLE.value: 1,
     EvidenceIntegrityStatus.LEGACY_UNVERIFIABLE.value: 1,
-    EvidenceIntegrityStatus.CHANGED.value: 2,
-    EvidenceIntegrityStatus.PARSE_ERROR.value: 3,
-    EvidenceIntegrityStatus.MISSING.value: 4,
+    EvidenceIntegrityStatus.VERIFICATION_REQUIRED.value: 2,
+    EvidenceIntegrityStatus.CHANGED.value: 3,
+    EvidenceIntegrityStatus.PARSE_ERROR.value: 4,
+    EvidenceIntegrityStatus.MISSING.value: 5,
 }
 
 

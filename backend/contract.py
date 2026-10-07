@@ -7,6 +7,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .platforms import get_platform_adapter
+from .redactor import is_sensitive_key, redact_text, redact_url
+from .safe_serializer import SafePolicy, project
 
 
 class CrawlerRequest(BaseModel):
@@ -128,31 +130,6 @@ _HEADER_PATTERN = re.compile(
     r"(?i)\b(cookie|cookies|authorization|set-cookie|x-api-key|api-key|"
     r"x-auth-token|x-access-token|access-token|auth-token)(?:\[\])?(\s*:\s*)[^\r\n]+"
 )
-_QUOTED_PAIR_PATTERN = re.compile(
-    r"(?P<key_quote>[\"'])(?P<key>[A-Za-z][\w-]*(?:\[\])?)(?P=key_quote)"
-    r"(?P<separator>\s*[:=]\s*)(?P<value_quote>[\"']).*?(?P=value_quote)"
-)
-# Plain ``key=value`` / ``key: value`` text: a single-token value, used for
-# non-sensitive pairs and as the fallback pass after the sensitive pass.
-_PLAIN_PAIR_PATTERN = re.compile(
-    r"(?i)(?<![\w-])(?P<key>[a-z][\w-]*(?:\[\])?)(?P<separator>\s*[:=]\s*)[^\s,&{}\[\]]+"
-)
-# Sensitive plain pairs may carry a STRUCTURED value with spaces
-# (``auth=Bearer SECRET``): the whole value must be replaced, never just the
-# first token.  The value runs to the next structural delimiter (``, & { [``,
-# quote, end of line or end of string); the next whitespace-separated token
-# is part of the value unless a delimiter stops it, so ``auth=Bearer SECRET``
-# redacts to ``auth=***`` while ``monkey=1 keyboard=2`` stays untouched
-# (``monkey`` is not sensitive and this pass returns non-sensitive matches
-# unchanged).  Fail closed: when the value really is followed by more
-# key=value text on the same line, the sensitive value wins and the tail is
-# redacted with it - leaking a secret is never acceptable, over-redaction
-# is.
-_SENSITIVE_PLAIN_PAIR_PATTERN = re.compile(
-    r"(?i)(?<![\w-])(?P<key>[a-z][\w-]*(?:\[\])?)(?P<separator>\s*[:=]\s*)"
-    r"(?P<value>(?:[^\s,&{}\[\]\"'\r\n]+(?:[ \t]+[^\s,&\{}\[\]\"'\r\n]+)*)?)"
-    r"[ \t]*(?=,|&|\{|\[|\r|\n|$)"
-)
 
 
 def _normalize_key(key: str) -> str:
@@ -160,94 +137,26 @@ def _normalize_key(key: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", value).strip("_")
 
 
-def is_sensitive_key(key: str) -> bool:
-    normalized = _normalize_key(str(key) if key is not None else "")
-    parts = normalized.split("_")
-    return (
-        normalized in _SENSITIVE_KEYS
-        or bool(set(parts).intersection(_SENSITIVE_PARTS))
-        or (normalized and parts[-1] in _SENSITIVE_SUFFIX_PARTS)
-    )
-
-
-def _redact_fragment(fragment: str) -> str:
-    """Fragment credentials are as dangerous as query credentials.
-
-    A fragment that parses as query-string style (`a=1&access_token=x`) is
-    redacted key by key; anything else (plain anchor, unparseable text) is
-    dropped entirely so no secret can survive verbatim.
-    """
-    if not fragment or "=" not in fragment:
-        return ""
-    pairs = parse_qsl(fragment, keep_blank_values=True)
-    if not pairs or not all(
-        re.fullmatch(r"[A-Za-z0-9_.\-\[\]]*", key) for key, _ in pairs
-    ):
-        return ""
-    return urlencode(
-        [(key, "***" if is_sensitive_key(key) else value) for key, value in pairs],
-        doseq=True,
-        safe="*",
-    )
-
-
-def redact_url(url: str) -> str:
-    try:
-        parsed = urlsplit(url)
-        if parsed.scheme.casefold() not in {"http", "https"}:
-            return url
-        netloc = parsed.netloc
-        if "@" in netloc:
-            netloc = "***:***@" + netloc.rsplit("@", 1)[1]
-        query = urlencode(
-            [(key, "***" if is_sensitive_key(key) else value) for key, value in parse_qsl(
-                parsed.query, keep_blank_values=True
-            )],
-            doseq=True,
-            safe="*",
-        )
-        return urlunsplit((parsed.scheme, netloc, parsed.path, query, _redact_fragment(parsed.fragment)))
-    except ValueError:
-        return url
-
-
-def redact_text(text: str) -> str:
-    text = _URL_PATTERN.sub(lambda match: redact_url(match.group(0)), text)
-    text = _HEADER_PATTERN.sub(r"\1\2***", text)
-
-    def quoted(match: re.Match[str]) -> str:
-        if not is_sensitive_key(match.group("key")):
-            return match.group(0)
-        quote = match.group("key_quote")
-        value_quote = match.group("value_quote")
-        return f"{quote}{match.group('key')}{quote}{match.group('separator')}{value_quote}***{value_quote}"
-
-    def sensitive_plain(match: re.Match[str]) -> str:
-        # A sensitive key's WHOLE structured value (e.g. ``Bearer SECRET``)
-        # is replaced; only the first token is not enough.
-        if not is_sensitive_key(match.group("key")):
-            return match.group(0)
-        return f"{match.group('key')}{match.group('separator')}***"
-
-    def plain(match: re.Match[str]) -> str:
-        if not is_sensitive_key(match.group("key")):
-            return match.group(0)
-        return f"{match.group('key')}{match.group('separator')}***"
-
-    text = _SENSITIVE_PLAIN_PAIR_PATTERN.sub(sensitive_plain, text)
-    return _PLAIN_PAIR_PATTERN.sub(plain, _QUOTED_PAIR_PATTERN.sub(quoted, text))
-
-
 def sanitize_recursive(value: Any, key: str = "") -> Any:
-    if is_sensitive_key(key):
-        return "***"
-    if isinstance(value, dict):
-        return {item_key: sanitize_recursive(item, item_key) for item_key, item in value.items()}
-    if isinstance(value, list):
-        return [sanitize_recursive(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(sanitize_recursive(item) for item in value)
-    return redact_text(value) if isinstance(value, str) else value
+    """Legacy UNBOUNDED recursive sanitize (compat wrapper).
+
+    Sanitizes without truncating (the pre-refactor contract); size bounding
+    belongs to explicit budgets (sanitize_recursive_bounded / SafeSerializer
+    policies).  The single authoritative implementation is still
+    SafeSerializer.project.
+    """
+    return project(
+        value,
+        key,
+        policy=SafePolicy(
+            max_depth=64,
+            max_nodes=1 << 30,
+            max_mapping_items=1 << 30,
+            max_sequence_items=1 << 30,
+            max_string_bytes=None,
+            max_total_bytes=None,
+        ),
+    ).value
 
 
 @dataclass(frozen=True)
@@ -279,99 +188,28 @@ class BoundedSanitize:
     truncated: bool
 
 
-_TRUNCATION_MARKER = "…"
-
-
-def _truncate_utf8(text: str, max_bytes: int) -> str:
-    """UTF-8 byte bound with a SINGLE full encode.
-
-    A huge input string must not be fully encoded multiple times: encode
-    once, keep the bounded slice, decode once.  The byte boundary stays
-    exact (the slice is cut at a byte offset; a split code point is dropped
-    by errors="ignore" on decode, never exceeded).
-    """
-    encoded = text.encode("utf-8")
-    if len(encoded) <= max_bytes:
-        return text
-    return encoded[:max_bytes].decode("utf-8", errors="ignore")
-
-
 def sanitize_recursive_bounded(
     value: Any, key: str = "", *, bounds: SanitizeBounds | None = None
 ) -> BoundedSanitize:
-    """Budget-consuming variant of sanitize_recursive (same redaction rules).
+    """Budget-consuming sanitize (compat wrapper over the single authority).
 
-    Iterative so a 1000-level nested input cannot exhaust the interpreter
-    stack; depth, node count, container item counts and accumulated UTF-8
-    bytes are consumed live while the walk proceeds.  Hard budget exhaustion
-    (nodes, total bytes) stops the walk entirely; local limits (depth, item
-    counts, string size) truncate in place.  Either way the result is marked
-    truncated and must never be fingerprinted or presented as verified.
+    The implementation is SafeSerializer.project (see
+    backend/safe_serializer.py): iterative, live budget consumption,
+    collections.abc Mapping/Sequence recognition with bounded live
+    iteration.  Either way the result is marked truncated and must never be
+    fingerprinted or presented as verified.
     """
     limits = bounds or SanitizeBounds()
-    truncated = False
-    nodes = 0
-    total_bytes = 0
-    # Entries: (depth, key, value, parent slot or None for the root).
-    stack: list[tuple[int, str, Any, Any]] = [(0, key, value, None)]
-    root: Any = None
-
-    def charge(size: int) -> None:
-        nonlocal truncated, total_bytes
-        total_bytes += size
-        if total_bytes > limits.max_total_bytes:
-            truncated = True
-
-    while stack:
-        depth, item_key, item, slot = stack.pop()
-        nodes += 1
-        if nodes > limits.max_nodes or total_bytes > limits.max_total_bytes:
-            truncated = True
-            break
-        if is_sensitive_key(item_key):
-            result: Any = "***"
-            charge(len('"***"'))
-        elif depth > limits.max_depth:
-            truncated = True
-            result = _TRUNCATION_MARKER
-            charge(len('"…"'))
-        elif isinstance(item, dict):
-            if len(item) > limits.max_dict_items:
-                truncated = True
-            # Bounded traversal: read AT MOST max_dict_items entries live
-            # from the original container (source insertion order).  Never
-            # materialize the whole mapping first - a 250k-key dict must
-            # cost max_dict_items item visits, not 250k.
-            entries = list(itertools.islice(item.items(), limits.max_dict_items))
-            result = {}
-            charge(2)  # braces
-            for child_key, child in reversed(entries):
-                stack.append((depth + 1, child_key, child, result))
-        elif isinstance(item, (list, tuple)):
-            if len(item) > limits.max_list_items:
-                truncated = True
-                item = item[: limits.max_list_items]
-            result = []
-            charge(2)  # brackets
-            for child in reversed(item):
-                stack.append((depth + 1, "", child, result))
-        elif isinstance(item, str):
-            text = _truncate_utf8(item, limits.max_string_bytes)
-            if text != item:
-                truncated = True
-            text = redact_text(text)
-            result = text
-            charge(len(text.encode("utf-8")) + 2)  # quotes
-        else:
-            result = item
-            charge(len(repr(item)) + 2)
-
-        if isinstance(slot, dict):
-            slot[item_key] = result
-            charge(len(item_key.encode("utf-8")) + 3)  # key + quotes + colon
-        elif isinstance(slot, list):
-            slot.append(result)
-            charge(1)  # comma
-        else:
-            root = result
-    return BoundedSanitize(value=root, truncated=truncated)
+    projection = project(
+        value,
+        key,
+        policy=SafePolicy(
+            max_depth=limits.max_depth,
+            max_nodes=limits.max_nodes,
+            max_mapping_items=limits.max_dict_items,
+            max_sequence_items=limits.max_list_items,
+            max_string_bytes=limits.max_string_bytes,
+            max_total_bytes=limits.max_total_bytes,
+        ),
+    )
+    return BoundedSanitize(value=projection.value, truncated=projection.truncated)

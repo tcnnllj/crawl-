@@ -21,6 +21,17 @@ class SQLiteResultRepository:
 
     def save(self, result: TaskResult) -> None:
         with self._lock, self._connect() as connection:
+            # Preserve the irreversible evidence_mode of rows that already
+            # exist (LEGACY_CLASSIFICATION_IS_IRREVERSIBLE): a re-save must
+            # never flip a managed row back to legacy just because the
+            # in-memory object defaulted differently.
+            existing_modes = {
+                row["id"]: row["evidence_mode"]
+                for row in connection.execute(
+                    "SELECT id, evidence_mode FROM result_files WHERE task_id=?",
+                    (result.task_id,),
+                ).fetchall()
+            }
             connection.execute("DELETE FROM result_files WHERE task_id=?", (result.task_id,))
             connection.execute(
                 """INSERT INTO task_results
@@ -44,8 +55,8 @@ class SQLiteResultRepository:
             connection.executemany(
                 """INSERT INTO result_files
                    (id, result_id, task_id, dataset_type, format, path, size, modified_at,
-                    start_record, record_count, parse_errors)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    start_record, record_count, parse_errors, evidence_mode)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 [
                     (
                         file.id,
@@ -59,9 +70,24 @@ class SQLiteResultRepository:
                         file.start_record,
                         file.record_count,
                         file.parse_errors,
+                        existing_modes.get(file.id, file.evidence_mode),
                     )
                     for file in result.files
                 ],
+            )
+
+    def set_evidence_mode(self, dataset_id: str, mode: str) -> None:
+        """Only legacy -> managed flips are legal (never the reverse)."""
+        with self._lock, self._connect() as connection:
+            row = connection.execute(
+                "SELECT evidence_mode FROM result_files WHERE id=?", (dataset_id,)
+            ).fetchone()
+            if row is None:
+                return
+            if row["evidence_mode"] == "managed" and mode != "managed":
+                raise RuntimeError("evidence_mode is irreversible: managed cannot become legacy")
+            connection.execute(
+                "UPDATE result_files SET evidence_mode=? WHERE id=?", (mode, dataset_id)
             )
 
     def _files(self, connection, task_id: str) -> list[ResultFile]:
@@ -70,6 +96,7 @@ class SQLiteResultRepository:
                 row["id"], row["result_id"], row["task_id"], row["dataset_type"], row["format"],
                 Path(row["path"]), row["size"], datetime.fromisoformat(row["modified_at"]),
                 row["start_record"], row["record_count"], row["parse_errors"],
+                row["evidence_mode"] if "evidence_mode" in row.keys() else "legacy",
             )
             for row in connection.execute(
                 "SELECT * FROM result_files WHERE task_id=? ORDER BY dataset_type, path", (task_id,)
