@@ -117,6 +117,21 @@ N09 已实现版本化 Evidence（SQLite schema v13：`evidence_versions` 不可
 
 ## 最近验证
 
+### N09-RF architecture refactor verification（2026-10-07）
+
+| 验证 | 结果 |
+| --- | --- |
+| Python full | **611 passed / 4 skipped**（`--basetemp` 隔离跑；research 套件在无背景负载下 4/4 全绿，3 秒 wait 窗口对机器负载敏感，非本改动回归——基线 674fef8 对照 3/3 通过但本树 2 次失败均与并行 full suite 负载重合） |
+| Focused evidence/identity/serializer/security | test_evidence + test_evidence_remediation + test_n09_second_remediation + test_evidence_invariants（54 项）+ test_contract + test_analysis_service + test_results 全绿 |
+| N09-RF architecture E2E | `scripts/n09_refactor_e2e.py` automatedPass=true，21 checks + architectureInvariants 全 true，sentinel 0 hits，schema v14 |
+| N09 legacy regression E2E | `scripts/n09_e2e.py` 38/38 checks、automatedPass=true、sentinel 0 hits（更新至新身份/byte-span 契约） |
+| compileall / locks / diff check | backend+tests+scripts 全绿；根与 packaging `uv.lock --check` 绿；`git diff --check` 绿（仅 LF/CRLF warning） |
+| Frontend | `npm test` 86/86；`npm run build` 绿（首次全量并行负载下 2 个 5s 超时 flake，单独与无负载重跑全绿） |
+| Rust | `cargo check` 绿；`cargo test` 5/5 |
+| 对抗性探针 | Probe A managed+marker 删除→snapshot A；B repo 故障→EvidenceUnavailable；C `auth=Bearer SECRET}`→SQLite/export 0 hits；D 250k custom Mapping→513 polls（budget+probe）；E 10k 前缀 A/B→不同 SourceIdentity；F 100k malformed tail→2 span reads、verified |
+
+Commits：`ecb8237`（backend 重构 + 回归套件）、`3d23f85`（不变量测试 + 架构 E2E）、`98a8e6e`（文档）。已推送 origin/main。reviewer temp 目录（.codex-n08-* / .codex-n09-*）保留未动。
+
 以下是旧 executable N07 closeout 的历史验证记录（2026-09-27）；它们不覆盖本次 wheel/runtime remediation。
 
 | 验证 | 结果 |
