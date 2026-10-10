@@ -17,20 +17,24 @@ Schema history:
 - v11: N09 versioned Evidence tables (``evidence_versions``,
   ``evidence_datasets``).
 - v12: split mutable ``evidence_verifications`` from immutable versions.
-- v13: cheap verification-invalidation metadata on the dataset marker
-  (``source_size`` / ``source_mtime_ns``).
+- v13: source-observation metadata on the dataset marker
+  (``source_size`` / ``source_mtime_ns``); it is a freshness hint, never
+  verification proof.
 - v14: N09-RF managed/legacy classification authority
   (``result_files.evidence_mode``), the Capture Manifest
   (``evidence_captures``) and immutable JSONL byte-span provenance columns
   on ``evidence_versions``.
+- v15: ResultFile-scoped Evidence namespace (versions, capture manifests and
+  dataset state), with conservative quarantine of ambiguous v11--v14 rows.
 """
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import threading
 from pathlib import Path
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 EVIDENCE_TABLE_DDL = (
     """CREATE TABLE IF NOT EXISTS evidence_versions (
@@ -85,9 +89,9 @@ EVIDENCE_VERIFICATION_DDL = (
        ON evidence_verifications(integrity_status)""",
 )
 
-# v13 additive columns for cheap verification invalidation: the source file's
-# size and mtime at the LAST capture/verification.  They never prove the
-# source is verified - they only decide whether a re-verification is needed.
+# v13 additive source-observation columns: the source file's size and mtime
+# at the LAST capture/verification.  They never prove the source is verified
+# and managed paths must still perform bounded content verification.
 DATASET_METADATA_DDL = (
     "ALTER TABLE evidence_datasets ADD COLUMN source_size INTEGER",
     "ALTER TABLE evidence_datasets ADD COLUMN source_mtime_ns INTEGER",
@@ -115,6 +119,76 @@ CAPTURE_MANIFEST_DDL = (
     )""",
     "CREATE INDEX IF NOT EXISTS idx_evidence_captures_task ON evidence_captures(task_id)",
 )
+
+# v15 rebuild targets.  v11--v14 used (task_id, dataset_type) as a
+# singleton namespace despite ResultFile.id already being the immutable
+# dataset-instance identity.  These definitions deliberately live separately
+# from the historical v11/v14 DDL above: an older database must be rebuilt,
+# not merely given another index.
+V15_EVIDENCE_VERSIONS_DDL = """CREATE TABLE evidence_versions_v15 (
+    evidence_version_id TEXT PRIMARY KEY,
+    evidence_id TEXT NOT NULL,
+    schema_version INTEGER NOT NULL,
+    platform TEXT NOT NULL,
+    dataset_type TEXT NOT NULL,
+    platform_record_id TEXT,
+    logical_identity TEXT NOT NULL,
+    task_id TEXT NOT NULL REFERENCES crawler_tasks(id) ON DELETE CASCADE,
+    dataset_id TEXT NOT NULL,
+    legacy_dataset_id TEXT,
+    record_ordinal INTEGER NOT NULL,
+    engine_id TEXT,
+    engine_version TEXT,
+    operation TEXT,
+    captured_at TEXT NOT NULL,
+    content_hash TEXT,
+    integrity_status TEXT NOT NULL,
+    snapshot_json TEXT,
+    created_at TEXT NOT NULL,
+    physical_line INTEGER,
+    source_byte_start INTEGER,
+    source_byte_end INTEGER,
+    UNIQUE(dataset_id, record_ordinal)
+)"""
+
+V15_EVIDENCE_DATASETS_DDL = """CREATE TABLE evidence_datasets_v15 (
+    dataset_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES crawler_tasks(id) ON DELETE CASCADE,
+    dataset_type TEXT NOT NULL,
+    legacy_dataset_id TEXT,
+    status TEXT NOT NULL,
+    error_code TEXT,
+    captured_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source_size INTEGER,
+    source_mtime_ns INTEGER
+)"""
+
+V15_EVIDENCE_CAPTURES_DDL = """CREATE TABLE evidence_captures_v15 (
+    capture_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES crawler_tasks(id) ON DELETE CASCADE,
+    dataset_id TEXT NOT NULL UNIQUE,
+    dataset_type TEXT NOT NULL,
+    legacy_dataset_id TEXT,
+    capture_status TEXT NOT NULL,
+    record_count INTEGER NOT NULL DEFAULT 0,
+    captured_at TEXT NOT NULL,
+    source_locator TEXT,
+    source_format TEXT,
+    source_size INTEGER,
+    source_mtime_ns INTEGER,
+    schema_version INTEGER NOT NULL
+)"""
+
+V15_EVIDENCE_VERIFICATIONS_DDL = """CREATE TABLE evidence_verifications_v15 (
+    evidence_version_id TEXT PRIMARY KEY
+        REFERENCES evidence_versions_v15(evidence_version_id) ON DELETE CASCADE,
+    integrity_status TEXT NOT NULL,
+    last_verified_at TEXT NOT NULL,
+    current_source_locator TEXT,
+    current_dataset_locator TEXT,
+    verification_error TEXT
+)"""
 
 # v14: immutable capture provenance on EvidenceVersion rows (byte-span
 # source locator for JSONL).  Capture-time facts only; never UPDATEd.
@@ -153,6 +227,260 @@ def _backfill_verifications(connection: sqlite3.Connection) -> None:
         ) SELECT evidence_version_id, integrity_status, created_at, dataset_id
            FROM evidence_versions"""
     )
+
+
+def _has_table(connection: sqlite3.Connection, name: str) -> bool:
+    return connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    ).fetchone() is not None
+
+
+def _table_rows(connection: sqlite3.Connection, name: str) -> list[dict]:
+    if not _has_table(connection, name):
+        return []
+    return [dict(row) for row in connection.execute(f"SELECT * FROM {name}").fetchall()]
+
+
+def _legacy_value(row: dict, name: str, default=None):
+    return row[name] if name in row else default
+
+
+def _quarantine_dataset_id(kind: str, task_id: str, dataset_type: str, legacy_dataset_id: str) -> str:
+    """A stable, non-ResultFile scope for unassignable historical Evidence.
+
+    The old dataset id is retained separately in ``legacy_dataset_id``.  The
+    hash prevents an untrusted historical identifier from becoming a live
+    ResultFile id or making an unbounded primary key while keeping retries
+    deterministic.
+    """
+    digest = hashlib.sha256(
+        "\x1f".join((kind, task_id, dataset_type, legacy_dataset_id)).encode("utf-8")
+    ).hexdigest()
+    return f"migration_ambiguous:{kind}:{digest}"
+
+
+def _rebuild_evidence_namespace_v15(connection: sqlite3.Connection) -> None:
+    """Rebuild v11--v14 Evidence tables with ResultFile-scoped ownership.
+
+    A legacy row is assigned only when its stored dataset id names a current
+    ResultFile of the same task/type, or when there is exactly one candidate
+    ResultFile.  Every unassignable row (including one whose old task/type no
+    longer has a live ResultFile) stays in an unreachable quarantine
+    namespace; the original id is retained and every affected live ResultFile
+    becomes managed + fail-closed instead of falling back to raw legacy reads.
+    """
+    versions = _table_rows(connection, "evidence_versions")
+    markers = _table_rows(connection, "evidence_datasets")
+    captures = _table_rows(connection, "evidence_captures")
+    verifications = _table_rows(connection, "evidence_verifications")
+
+    candidates: dict[tuple[str, str], list[str]] = {}
+    if _has_table(connection, "result_files"):
+        for row in connection.execute(
+            "SELECT id, task_id, dataset_type FROM result_files"
+        ).fetchall():
+            candidates.setdefault((row["task_id"], row["dataset_type"]), []).append(row["id"])
+
+    def group_of(row: dict) -> tuple[str, str]:
+        return str(row["task_id"]), str(row["dataset_type"])
+
+    def resolved_scope(row: dict) -> str | None:
+        group = group_of(row)
+        possible = candidates.get(group, [])
+        legacy_id = str(row["dataset_id"])
+        if legacy_id in possible:
+            return legacy_id
+        return possible[0] if len(possible) == 1 else None
+
+    # A group with one or more unassignable historical artifacts cannot safely
+    # expose a current managed state for any same-type candidate ResultFile.
+    ambiguous_groups = {
+        group_of(row)
+        for row in [*versions, *markers, *captures]
+        if len(candidates.get(group_of(row), [])) > 1 and resolved_scope(row) is None
+    }
+
+    def scoped_id(kind: str, row: dict) -> str:
+        group = group_of(row)
+        legacy_id = str(row["dataset_id"])
+        resolved = resolved_scope(row)
+        if resolved is not None:
+            return resolved
+        if not candidates.get(group):
+            # Even a currently orphaned legacy id must not remain live: it
+            # can equal a ResultFile.id from another task/type (or one added
+            # later).  Keep the historical id separately, but make every
+            # unassignable artifact unreachable from ResultFile-scoped reads.
+            return _quarantine_dataset_id(kind, *group, legacy_id)
+        return _quarantine_dataset_id(kind, *group, legacy_id)
+
+    # Temp names are migration-private.  A failed BEGIN IMMEDIATE rolls these
+    # back; the defensive drops only clear a stale private temp table.
+    for name in (
+        "evidence_verifications_v15", "evidence_captures_v15",
+        "evidence_datasets_v15", "evidence_versions_v15",
+    ):
+        connection.execute(f"DROP TABLE IF EXISTS {name}")
+    connection.execute(V15_EVIDENCE_VERSIONS_DDL)
+    connection.execute(V15_EVIDENCE_DATASETS_DDL)
+    connection.execute(V15_EVIDENCE_CAPTURES_DDL)
+    connection.execute(V15_EVIDENCE_VERIFICATIONS_DDL)
+
+    copied_version_ids: set[str] = set()
+    used_version_keys: set[tuple[str, int]] = set()
+    for row in versions:
+        legacy_id = str(row["dataset_id"])
+        dataset_id = scoped_id("version", row)
+        key = (dataset_id, row["record_ordinal"])
+        if key in used_version_keys:
+            # A malformed historical DB may have reused a non-ResultFile
+            # legacy id across groups.  Quarantine rather than losing either
+            # immutable snapshot or choosing an arbitrary ResultFile.
+            dataset_id = _quarantine_dataset_id(
+                "version", str(row["task_id"]), str(row["dataset_type"]),
+                f"{legacy_id}:{row['evidence_version_id']}",
+            )
+            key = (dataset_id, row["record_ordinal"])
+        used_version_keys.add(key)
+        copied_version_ids.add(row["evidence_version_id"])
+        connection.execute(
+            """INSERT INTO evidence_versions_v15 (
+                evidence_version_id, evidence_id, schema_version, platform,
+                dataset_type, platform_record_id, logical_identity, task_id,
+                dataset_id, legacy_dataset_id, record_ordinal, engine_id,
+                engine_version, operation, captured_at, content_hash,
+                integrity_status, snapshot_json, created_at, physical_line,
+                source_byte_start, source_byte_end
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                row["evidence_version_id"], row["evidence_id"], row["schema_version"],
+                row["platform"], row["dataset_type"], row["platform_record_id"],
+                row["logical_identity"], row["task_id"], dataset_id, legacy_id,
+                row["record_ordinal"], row["engine_id"], row["engine_version"],
+                row["operation"], row["captured_at"], row["content_hash"],
+                row["integrity_status"], row["snapshot_json"], row["created_at"],
+                _legacy_value(row, "physical_line"),
+                _legacy_value(row, "source_byte_start"),
+                _legacy_value(row, "source_byte_end"),
+            ),
+        )
+
+    for row in verifications:
+        # A valid legacy schema has one observation per captured version.  An
+        # orphan cannot satisfy the new FK; snapshots remain preserved above.
+        if row["evidence_version_id"] not in copied_version_ids:
+            continue
+        connection.execute(
+            """INSERT INTO evidence_verifications_v15 (
+                evidence_version_id, integrity_status, last_verified_at,
+                current_source_locator, current_dataset_locator, verification_error
+            ) VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                row["evidence_version_id"], row["integrity_status"], row["last_verified_at"],
+                row["current_source_locator"], row["current_dataset_locator"],
+                row["verification_error"],
+            ),
+        )
+
+    used_marker_ids: set[str] = set()
+    for row in markers:
+        legacy_id = str(row["dataset_id"])
+        dataset_id = scoped_id("marker", row)
+        if dataset_id in used_marker_ids:
+            dataset_id = _quarantine_dataset_id(
+                "marker", str(row["task_id"]), str(row["dataset_type"]), legacy_id,
+            )
+        used_marker_ids.add(dataset_id)
+        connection.execute(
+            """INSERT INTO evidence_datasets_v15 (
+                dataset_id, task_id, dataset_type, legacy_dataset_id, status,
+                error_code, captured_at, updated_at, source_size, source_mtime_ns
+            ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)""",
+            (
+                dataset_id, row["task_id"], row["dataset_type"], legacy_id,
+                row["status"], row["captured_at"], row["updated_at"],
+                _legacy_value(row, "source_size"), _legacy_value(row, "source_mtime_ns"),
+            ),
+        )
+
+    used_capture_ids: set[str] = set()
+    for row in captures:
+        legacy_id = str(row["dataset_id"])
+        dataset_id = scoped_id("capture", row)
+        if dataset_id in used_capture_ids:
+            dataset_id = _quarantine_dataset_id(
+                "capture", str(row["task_id"]), str(row["dataset_type"]), legacy_id,
+            )
+        used_capture_ids.add(dataset_id)
+        connection.execute(
+            """INSERT INTO evidence_captures_v15 (
+                capture_id, task_id, dataset_id, dataset_type, legacy_dataset_id,
+                capture_status, record_count, captured_at, source_locator,
+                source_format, source_size, source_mtime_ns, schema_version
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                row["capture_id"], row["task_id"], dataset_id, row["dataset_type"],
+                legacy_id, row["capture_status"], row["record_count"],
+                row["captured_at"], row["source_locator"], row["source_format"],
+                row["source_size"], row["source_mtime_ns"], row["schema_version"],
+            ),
+        )
+
+    timestamps: dict[tuple[str, str], str] = {}
+    for row in [*markers, *captures, *versions]:
+        group = group_of(row)
+        timestamps.setdefault(
+            group,
+            str(_legacy_value(row, "updated_at") or _legacy_value(row, "captured_at")
+                or _legacy_value(row, "created_at") or "1970-01-01T00:00:00+00:00"),
+        )
+    for group in ambiguous_groups:
+        task_id, dataset_type = group
+        timestamp = timestamps.get(group, "1970-01-01T00:00:00+00:00")
+        for dataset_id in candidates[group]:
+            connection.execute(
+                """INSERT INTO evidence_datasets_v15 (
+                    dataset_id, task_id, dataset_type, legacy_dataset_id, status,
+                    error_code, captured_at, updated_at, source_size, source_mtime_ns
+                ) VALUES (?, ?, ?, NULL, 'unverifiable',
+                          'EVIDENCE_MIGRATION_AMBIGUOUS', ?, ?, NULL, NULL)
+                ON CONFLICT(dataset_id) DO UPDATE SET
+                    status=excluded.status, error_code=excluded.error_code,
+                    captured_at=excluded.captured_at, updated_at=excluded.updated_at,
+                    source_size=NULL, source_mtime_ns=NULL""",
+                (dataset_id, task_id, dataset_type, timestamp, timestamp),
+            )
+
+    # Every candidate touched by historical Evidence remains managed.  In an
+    # ambiguous group that means an honest error state, never a legacy/raw
+    # downgrade.
+    affected_groups = {
+        group_of(row) for row in [*versions, *markers, *captures]
+        if candidates.get(group_of(row))
+    }
+    if _has_table(connection, "result_files"):
+        for task_id, dataset_type in affected_groups:
+            connection.execute(
+                "UPDATE result_files SET evidence_mode='managed' WHERE task_id=? AND dataset_type=?",
+                (task_id, dataset_type),
+            )
+
+    for name in ("evidence_verifications", "evidence_captures", "evidence_datasets", "evidence_versions"):
+        if _has_table(connection, name):
+            connection.execute(f"DROP TABLE {name}")
+    connection.execute("ALTER TABLE evidence_versions_v15 RENAME TO evidence_versions")
+    connection.execute("ALTER TABLE evidence_datasets_v15 RENAME TO evidence_datasets")
+    connection.execute("ALTER TABLE evidence_captures_v15 RENAME TO evidence_captures")
+    connection.execute("ALTER TABLE evidence_verifications_v15 RENAME TO evidence_verifications")
+    connection.execute("CREATE INDEX idx_evidence_versions_identity ON evidence_versions(logical_identity)")
+    connection.execute("CREATE INDEX idx_evidence_versions_dataset_ordinal ON evidence_versions(dataset_id, record_ordinal)")
+    connection.execute("CREATE INDEX idx_evidence_versions_task ON evidence_versions(task_id)")
+    connection.execute("CREATE INDEX idx_evidence_versions_dataset_type ON evidence_versions(dataset_type)")
+    connection.execute("CREATE INDEX idx_evidence_datasets_task ON evidence_datasets(task_id)")
+    connection.execute("CREATE INDEX idx_evidence_datasets_dataset_type ON evidence_datasets(dataset_type)")
+    connection.execute("CREATE INDEX idx_evidence_captures_task ON evidence_captures(task_id)")
+    connection.execute("CREATE INDEX idx_evidence_captures_dataset_type ON evidence_captures(dataset_type)")
+    connection.execute("CREATE INDEX idx_evidence_verifications_status ON evidence_verifications(integrity_status)")
 
 
 def migrate(path: Path | str) -> None:
@@ -446,9 +774,9 @@ def _migrate(connection: sqlite3.Connection) -> None:
         connection.execute("PRAGMA user_version = 12")
     if version < 13:
         # N09 second remediation: the authoritative dataset marker records
-        # the source file's cheap metadata (size, mtime_ns) at the last
-        # capture/verification so result summaries can detect "the source
-        # may have changed" with a stat() instead of re-scanning the file.
+        # source observation metadata (size, mtime_ns) at the last
+        # capture/verification.  It is retained as a diagnostic freshness
+        # hint; it must never replace bounded content verification.
         columns = {
             row[1] for row in connection.execute("PRAGMA table_info(evidence_datasets)")
         }
@@ -486,6 +814,12 @@ def _migrate(connection: sqlite3.Connection) -> None:
         if result_tables:
             connection.execute(BACKFILL_EVIDENCE_MODE)
         connection.execute("PRAGMA user_version = 14")
+    if version < 15:
+        # R-N09-15: the old (task_id, dataset_type) uniqueness assumptions
+        # cannot be repaired with an index.  Rebuild the Evidence namespace so
+        # every concrete operation is scoped by immutable ResultFile.id.
+        _rebuild_evidence_namespace_v15(connection)
+        connection.execute("PRAGMA user_version = 15")
     # N06 provenance is additive and isolated so legacy positional
     # inserts against crawler_tasks remain valid.  The research-table
     # column checks are defensive: a synthetic legacy database without
@@ -510,7 +844,7 @@ def _migrate(connection: sqlite3.Connection) -> None:
         for name in ("engine_id", "engine_version"):
             if name not in attempt_columns:
                 connection.execute(f"ALTER TABLE research_attempts ADD COLUMN {name} TEXT")
-    connection.execute("PRAGMA user_version = 14")
+    connection.execute("PRAGMA user_version = 15")
     connection.commit()
 
 

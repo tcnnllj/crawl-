@@ -207,10 +207,10 @@ class ResultService:
                     # every version of THIS result file missing (dataset_id
                     # scoped), no source metadata to record.
                     self.evidence_repository.observe_dataset(
-                        result.task_id, file.dataset_type, file.id,
-                        EvidenceIntegrityStatus.MISSING.value,
+                        file.id, task_id=result.task_id, dataset_type=file.dataset_type,
+                        status=EvidenceIntegrityStatus.MISSING.value,
                         source_locator=str(file.path),
-                        truncate_after=(file.id, -1),
+                        truncate_after=-1,
                     )
                 except Exception:
                     pass
@@ -313,7 +313,7 @@ class ResultService:
                 raise ResultParseError("Excel preview is unavailable in this build")
         dataset = self._refresh_observations(file, path, dataset)
         read = self.read_service.read(
-            task.id, file.dataset_type, file, adapter, wanted, dataset=dataset
+            file, adapter, wanted, dataset=dataset
         )
         if read.structural_issue:
             # A managed dataset with a missing/corrupt capture row must
@@ -323,8 +323,8 @@ class ResultService:
                 state, size, mtime_ns = self.verification_service.stat_source(path) if path else ("missing", None, None)
                 if state != "missing":
                     self.evidence_repository.observe_dataset(
-                        file.task_id, file.dataset_type, file.id,
-                        EvidenceIntegrityStatus.UNVERIFIABLE.value,
+                        file.id, task_id=file.task_id, dataset_type=file.dataset_type,
+                        status=EvidenceIntegrityStatus.UNVERIFIABLE.value,
                         source_locator=str(file.path),
                         source_size=size, source_mtime_ns=mtime_ns,
                     )
@@ -335,7 +335,7 @@ class ResultService:
     def _load_managed(self, file: ResultFile) -> ManagedDataset:
         """Fail closed: repository failure surfaces EvidenceUnavailable, never raw."""
         try:
-            return self.evidence_repository.get_managed_dataset(file.task_id, file.dataset_type)
+            return self.evidence_repository.get_managed_dataset(file.id)
         except EvidenceUnavailable:
             raise
         except Exception as exc:
@@ -346,19 +346,19 @@ class ResultService:
     ) -> ManagedDataset:
         """Bounded current-source observation refresh before a managed read.
 
-        The cheap invalidation gate (marker source metadata vs stat) decides
-        whether stored observations are reusable; when they are not, a
-        BOUNDED verification runs (byte spans for JSONL - never a tail
-        scan).  All persistence here is best-effort: the read itself always
-        proceeds with snapshot content and honest in-memory statuses.
+        Source metadata is only a freshness hint, never verification proof.
+        Every managed read therefore performs BOUNDED content verification
+        (byte spans for JSONL - never a tail scan).  All persistence here is
+        best-effort: the read itself always proceeds with snapshot content
+        and honest in-memory statuses.
         """
         if path is None:
             try:
                 self.evidence_repository.observe_dataset(
-                    file.task_id, file.dataset_type, file.id,
-                    EvidenceIntegrityStatus.MISSING.value,
+                    file.id, task_id=file.task_id, dataset_type=file.dataset_type,
+                    status=EvidenceIntegrityStatus.MISSING.value,
                     source_locator=str(file.path),
-                    truncate_after=(file.id, -1),
+                    truncate_after=-1,
                 )
                 return self._load_managed(file)
             except Exception:
@@ -367,20 +367,16 @@ class ResultService:
         if state == "missing":
             try:
                 self.evidence_repository.observe_dataset(
-                    file.task_id, file.dataset_type, file.id,
-                    EvidenceIntegrityStatus.MISSING.value,
+                    file.id, task_id=file.task_id, dataset_type=file.dataset_type,
+                    status=EvidenceIntegrityStatus.MISSING.value,
                     source_locator=str(file.path),
-                    truncate_after=(file.id, -1),
+                    truncate_after=-1,
                 )
                 return self._load_managed(file)
             except Exception:
                 return self._override_statuses(dataset, file, EvidenceIntegrityStatus.MISSING.value)
         if state == "unreadable":
             return self._override_statuses(dataset, file, EvidenceIntegrityStatus.UNVERIFIABLE.value)
-        if self.verification_service.metadata_matches(dataset.marker, size, mtime_ns):
-            # Metadata unchanged since the last authoritative observation:
-            # reuse the stored current state (a stat, no file scan).
-            return dataset
         try:
             outcome = self.verification_service.verify(file, path, dataset)
         except Exception:
@@ -399,13 +395,22 @@ class ResultService:
 
     @staticmethod
     def _override_statuses(dataset: ManagedDataset, file: ResultFile, status: str) -> ManagedDataset:
-        """In-memory observation override for the task-owned rows only."""
+        """In-memory observation override for the task-owned rows only.
+
+        ``EvidenceReadService`` uses the marker as the dataset-level status
+        authority.  When the persistence path itself is unavailable, leaving
+        an old ``verified`` marker in place would make the API claim verified
+        despite these in-memory rows being downgraded.  Mirror the temporary
+        observation into a copied marker so this request remains fail-closed.
+        A migration-ambiguity marker is deliberately stronger: only a fresh
+        capture may replace its error state.
+        """
         start = file.start_record
         end = file.start_record + file.record_count
         verifications = dict(dataset.verifications)
         for ordinal in range(start, end):
             row = dataset.versions.get(ordinal)
-            if row is None:
+            if row is None or row.dataset_id != file.id:
                 continue
             existing = dataset.verifications.get(row.evidence_version_id)
             verifications[row.evidence_version_id] = CurrentSourceObservation(
@@ -413,7 +418,12 @@ class ResultService:
                 integrity_status=status,
                 last_verified_at=existing.last_verified_at if existing else utc_now(),
             )
-        return ManagedDataset(dataset.manifest, dataset.marker, dataset.versions, verifications)
+        return ManagedDataset(
+            dataset.manifest,
+            ResultService._marker_with_observation_status(dataset.marker, status),
+            dataset.versions,
+            verifications,
+        )
 
     @staticmethod
     def _apply_outcome(
@@ -425,13 +435,27 @@ class ResultService:
         end = file.start_record + file.record_count
         for ordinal in range(start, end):
             row = dataset.versions.get(ordinal)
-            if row is None:
+            if row is None or row.dataset_id != file.id:
                 continue
             if row.evidence_version_id in changes:
                 verifications[row.evidence_version_id] = _observation(
                     row.evidence_version_id, changes[row.evidence_version_id]
                 )
-        return ManagedDataset(dataset.manifest, dataset.marker, dataset.versions, verifications)
+        return ManagedDataset(
+            dataset.manifest,
+            ResultService._marker_with_observation_status(dataset.marker, outcome.status),
+            dataset.versions,
+            verifications,
+        )
+
+    @staticmethod
+    def _marker_with_observation_status(marker: dict | None, status: str) -> dict | None:
+        """Return a request-local marker that cannot overstate integrity."""
+        if marker is None:
+            return None
+        if marker.get("error_code") == "EVIDENCE_MIGRATION_AMBIGUOUS":
+            return dict(marker)
+        return {**marker, "status": status, "error_code": None}
 
     @staticmethod
     def _matches(normalized: dict[str, Any], wanted: str) -> bool:
@@ -444,15 +468,14 @@ class ResultService:
     def evidence_dataset_summary(self, task_id: str, file: ResultFile) -> tuple[str, int]:
         """Dataset-level integrity status plus version count for API projection.
 
-        Managed datasets: the summary must never be stale-verified.  The
-        cheap invalidation gate (source size + mtime_ns recorded at the last
-        capture/verification) decides whether the stored state can be
-        reused; when the metadata differs, a BOUNDED verification runs -
-        byte spans for JSONL (never a scan of the whole shared daily file),
-        conservative owned-range re-read for JSON/CSV, verification_required
-        when no bounded verification is possible.  A missing file reports
-        missing without any scan; unavailable metadata degrades
-        conservatively.  Legacy datasets are honestly legacy_unverifiable.
+        Managed datasets: a summary is never stale-verified.  Source metadata
+        is only a freshness hint, so every managed summary runs BOUNDED
+        content verification - byte spans for JSONL (never a scan of the
+        whole shared daily file), conservative owned-range re-read for
+        JSON/CSV, verification_required when no bounded verification is
+        possible.  A missing file reports missing without any scan;
+        unavailable metadata degrades conservatively.  Legacy datasets are
+        honestly legacy_unverifiable.
         """
         if file.evidence_mode == EVIDENCE_MODE_LEGACY:
             return EvidenceIntegrityStatus.LEGACY_UNVERIFIABLE.value, 0
@@ -461,10 +484,55 @@ class ResultService:
                 f"result file {file.id} has no valid evidence_mode classification"
             )
         try:
-            count = self.evidence_repository.count_for_dataset(task_id, file.dataset_type)
-            marker = self.evidence_repository.get_dataset_marker(task_id, file.dataset_type)
+            count = self.evidence_repository.count_versions(file.id)
+            dataset = self._load_managed(file)
+        except EvidenceUnavailable:
+            raise
         except Exception as exc:
             raise EvidenceUnavailable("managed evidence repository is unavailable") from exc
+        marker = dataset.marker
+        # Quarantined migration history is a specific, stronger state than a
+        # missing live manifest. It remains visible until a successful fresh
+        # capture creates a concrete ResultFile-scoped replacement.
+        if marker and marker.get("error_code") == "EVIDENCE_MIGRATION_AMBIGUOUS":
+            return marker["status"], count
+        if marker is None or dataset.manifest is None:
+            raise EvidenceMetadataMissing("managed evidence marker or capture manifest is missing")
+        start = file.start_record
+        end = file.start_record + file.record_count
+        owned = {
+            row.record_ordinal: row
+            for row in dataset.versions.values()
+            if row.dataset_id == file.id and start <= row.record_ordinal < end
+        }
+        capture_failed = dataset.manifest.get("capture_status") == "failed"
+        missing_owned_row = any(ordinal not in owned for ordinal in range(start, end))
+        corrupt_snapshot = False
+        for row in owned.values():
+            snapshot = row.snapshot()
+            if not isinstance(snapshot, dict) or not snapshot:
+                corrupt_snapshot = True
+                break
+        # An initial failed capture can legitimately have no snapshots while
+        # its failed manifest and non-verified marker describe that outcome.
+        # A failed re-capture with a partial retained set is still corruption:
+        # it must not use the newer failed manifest to excuse missing rows.
+        structural_issue = corrupt_snapshot or (
+            missing_owned_row and not (capture_failed and not owned)
+        )
+        if structural_issue:
+            # Do not let a summary verify the surviving rows and overwrite a
+            # missing/corrupt owned row with an optimistic marker. Persist a
+            # best-effort downgrade and surface explicit metadata corruption.
+            try:
+                self.evidence_repository.observe_dataset(
+                    file.id, task_id=task_id, dataset_type=file.dataset_type,
+                    status=EvidenceIntegrityStatus.UNVERIFIABLE.value,
+                    source_locator=str(file.path),
+                )
+            except Exception:
+                pass
+            raise EvidenceMetadataMissing("managed evidence capture is incomplete or corrupt")
         try:
             path = self._indexed_path(file)
         except ResultFileMissingError:
@@ -472,10 +540,10 @@ class ResultService:
         if path is None:
             try:
                 self.evidence_repository.observe_dataset(
-                    task_id, file.dataset_type, file.id,
-                    EvidenceIntegrityStatus.MISSING.value,
+                    file.id, task_id=task_id, dataset_type=file.dataset_type,
+                    status=EvidenceIntegrityStatus.MISSING.value,
                     source_locator=str(file.path),
-                    truncate_after=(file.id, -1),
+                    truncate_after=-1,
                 )
             except Exception:
                 pass
@@ -484,10 +552,10 @@ class ResultService:
         if state == "missing":
             try:
                 self.evidence_repository.observe_dataset(
-                    task_id, file.dataset_type, file.id,
-                    EvidenceIntegrityStatus.MISSING.value,
+                    file.id, task_id=task_id, dataset_type=file.dataset_type,
+                    status=EvidenceIntegrityStatus.MISSING.value,
                     source_locator=str(file.path),
-                    truncate_after=(file.id, -1),
+                    truncate_after=-1,
                 )
             except Exception:
                 pass
@@ -495,28 +563,25 @@ class ResultService:
         if state == "unreadable":
             # Metadata unavailable: conservatively unverifiable, no scan.
             return EvidenceIntegrityStatus.UNVERIFIABLE.value, count
-        if marker is not None and self.verification_service.metadata_matches(marker, size, mtime_ns):
-            # Metadata unchanged since the last authoritative observation:
-            # reuse the current verification state (a stat, no file scan).
-            return marker["status"], count
-        try:
-            dataset = self._load_managed(file)
-        except EvidenceUnavailable:
-            raise
-        start = file.start_record
-        end = file.start_record + file.record_count
-        owned = [row for row in dataset.versions.values() if start <= row.record_ordinal < end]
         if not owned:
-            # Nothing captured to verify; the marker (e.g. parse_error from a
-            # failed capture) stays the authority.
-            status = marker["status"] if marker else EvidenceIntegrityStatus.UNVERIFIABLE.value
+            # Nothing captured to verify.  A non-verified failure marker
+            # remains authoritative, but an old "verified" marker has no
+            # content proof for this summary and must degrade.
+            status = (
+                marker["status"]
+                if marker is not None and marker["status"] != EvidenceIntegrityStatus.VERIFIED.value
+                else EvidenceIntegrityStatus.VERIFICATION_REQUIRED.value
+            )
             return status, count
         try:
             outcome = self.verification_service.verify(file, path, dataset)
             self.verification_service.persist(file, path, dataset, outcome)
         except Exception:
             return EvidenceIntegrityStatus.VERIFICATION_REQUIRED.value, count
-        return outcome.status, count
+        # Read the persisted marker rather than trusting the transient
+        # outcome: an ambiguous v15 migration intentionally remains
+        # ``unverifiable`` until a successful fresh capture replaces it.
+        return self.evidence_repository.dataset_status(file.id)
 
     # ---------------------------------------------------------------- export
 

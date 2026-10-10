@@ -55,8 +55,6 @@ class EvidenceReadService:
 
     def read(
         self,
-        task_id: str,
-        dataset_type: str,
         file: ResultFile,
         adapter: Any,
         wanted: str = "",
@@ -71,7 +69,7 @@ class EvidenceReadService:
         """
         if dataset is None:
             try:
-                dataset = self.evidence_repository.get_managed_dataset(task_id, dataset_type)
+                dataset = self.evidence_repository.get_managed_dataset(file.id)
             except Exception as exc:
                 # Fail closed: a broken evidence repository must never make a
                 # managed dataset degrade to the legacy raw read.
@@ -84,7 +82,7 @@ class EvidenceReadService:
         wanted_text = wanted.casefold().strip()
         for ordinal in range(start, end):
             row = dataset.versions.get(ordinal)
-            if row is None:
+            if row is None or row.dataset_id != file.id:
                 # Fail closed: no raw-source fallback for a managed dataset
                 # with a missing capture row.
                 structural_issue = True
@@ -94,8 +92,8 @@ class EvidenceReadService:
                     continue
                 records.append((ordinal, normalized, {}, None))
                 continue
-            snapshot = row.snapshot() or {}
-            if not snapshot:
+            snapshot = row.snapshot()
+            if not isinstance(snapshot, dict) or not snapshot:
                 # Corrupt snapshot JSON: fail closed, never raw content.
                 structural_issue = True
                 observed.append(EvidenceIntegrityStatus.UNVERIFIABLE.value)
@@ -104,7 +102,19 @@ class EvidenceReadService:
                     continue
                 records.append((ordinal, normalized, {}, None))
                 continue
-            normalized, raw = snapshot_projection(adapter, dataset_type, snapshot)
+            try:
+                normalized, raw = snapshot_projection(adapter, file.dataset_type, snapshot)
+            except Exception:
+                # A syntactically valid but structurally malformed snapshot
+                # is still corrupted evidence. It must project no current
+                # raw content and must not leave a verified response behind.
+                structural_issue = True
+                observed.append(EvidenceIntegrityStatus.UNVERIFIABLE.value)
+                normalized = self._empty_projection(file, adapter)
+                if wanted_text and not self._matches(normalized, wanted_text):
+                    continue
+                records.append((ordinal, normalized, {}, None))
+                continue
             current = dataset.verifications.get(row.evidence_version_id)
             status = current.integrity_status if current else row.integrity_status
             observed.append(status)
@@ -118,24 +128,40 @@ class EvidenceReadService:
             if wanted_text and not self._matches(normalized, wanted_text):
                 continue
             records.append((ordinal, normalized, raw, evidence))
-        status, error_code = self._dataset_state(dataset, observed)
+        status, error_code = self._dataset_state(dataset, observed, structural_issue)
         return ManagedRead(
             records=records, total=len(records), status=status,
             error_code=error_code, structural_issue=structural_issue,
         )
 
     @staticmethod
-    def _dataset_state(dataset: Any, observed: list[str]) -> tuple[str, str | None]:
+    def _dataset_state(
+        dataset: Any, observed: list[str], structural_issue: bool = False
+    ) -> tuple[str, str | None]:
         """Marker-first read-only dataset state; metadata gaps surface honestly."""
         if dataset.marker is not None:
-            return dataset.marker["status"], None
+            marker_status = dataset.marker["status"]
+            marker_error = dataset.marker.get("error_code")
+            if marker_error is not None:
+                return marker_status, marker_error
+            if structural_issue or dataset.manifest is None:
+                # The marker normally answers dataset status, but cannot
+                # override a missing/corrupt owned snapshot or manifest. Keep
+                # a stronger non-verified state such as missing/parse_error;
+                # only an optimistic verified marker is downgraded here.
+                if marker_status == EvidenceIntegrityStatus.VERIFIED.value:
+                    marker_status = EvidenceIntegrityStatus.UNVERIFIABLE.value
+                return marker_status, "EVIDENCE_METADATA_MISSING"
+            return marker_status, None
         if dataset.versions:
             worst = worst_integrity_status(observed) or EvidenceIntegrityStatus.UNVERIFIABLE.value
-            return worst, "EVIDENCE_METADATA_MISSING" if dataset.manifest is None else None
+            if worst == EvidenceIntegrityStatus.VERIFIED.value:
+                worst = EvidenceIntegrityStatus.UNVERIFIABLE.value
+            return worst, "EVIDENCE_METADATA_MISSING"
         if dataset.manifest is not None:
-            # A failed capture manifest without versions: capture_failed
-            # state, honest empty read.
-            return EvidenceIntegrityStatus.UNVERIFIABLE.value, None
+            # A marker is required even for a failed capture; without it the
+            # dataset metadata is corrupt rather than a normal empty result.
+            return EvidenceIntegrityStatus.UNVERIFIABLE.value, "EVIDENCE_METADATA_MISSING"
         return EvidenceIntegrityStatus.UNVERIFIABLE.value, "EVIDENCE_METADATA_MISSING"
 
     @staticmethod

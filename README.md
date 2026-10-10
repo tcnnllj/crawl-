@@ -2,11 +2,27 @@
 
 本地优先的多平台采集与 AI 分析桌面应用。源码仓库：[tcnnllj/crawl-](https://github.com/tcnnllj/crawl-)。
 
-当前源码已完成 **V2-2 / N04 模型能力契约与多模态基础**、**V2-3 / N05 持久 Research Runtime 与异步 Research API**、**V2-4 / N06 Installable Multi-Engine Registry Foundation**、**V2-5 / N07 可信可安装多引擎运行时** 与 **V2-6 / N08 桌面引擎管理** 的本地验收，并已实现 **V2-7 / N09 版本化 Evidence**（N09-RF 架构级重构完成、等待独立复审：`N09_IMPLEMENTATION=ARCHITECTURE_REFACTORED_PENDING_REVIEW`、`N09_REVIEW=PENDING_REVIEW`、`V2_7_PASS=NO`、`N09_STATUS=N09_RF_COMPLETE_PENDING_INDEPENDENT_REVIEW`、`R04=REFACTORED_PENDING_INDEPENDENT_REVIEW`，详见 [Evidence 架构决策](docs/N09_EVIDENCE_ARCHITECTURE_REFACTOR.md)、[Evidence](docs/EVIDENCE.md) 与两轮整改记录）。N08 首次独立审核为 FAIL，后续整改已由第二次独立复审验收：`N08_IMPLEMENTATION=COMPLETE`、`N08_REVIEW=PASS`、`N08_ACCEPTED=YES`、`V2_6_PASS=YES`。N07 以受信目录中的 Windows-x64 `yt-dlp` PyPI wheel 加独立 CPython Embedded runtime 替换旧 GPL PyInstaller executable；本地 Bearer 控制面可安装、更新、卸载和显式启用，且只支持公开 Bilibili detail 元数据。2026-10-03 的新 Gate F 与实际安装 Tauri Gate L 已验证该 wheel/runtime；旧 executable 证据只保留作溯源，不能作为新运行时的验收。Engineering redistribution review 已对精确 N07 artifact set PASS，但这不是法律意见或商业发布批准；`COMMERCIAL_RELEASE_READY` 仍为 NO。版本快照仍为 `1.0.0-ai7`。支持七平台采集、任务/结果/账号管理、API 服务连接、单次 AI 工作区、可持久查询/取消/恢复的 Research 控制面，AI 工作区中的最小持久 Research 创建/引擎选择/历史快照区，以及 Settings 中的「引擎」管理页：受信目录查看、catalog-only 安装/更新/卸载（带确认）、显式启用/禁用、健康/版本/能力展示与安全错误提示；模型 API Key 仅持久化到当前用户 Windows Credential Manager，普通设置页不再要求填写模型名或 Endpoint。
+当前源码已完成 **V2-2 / N04**、**V2-3 / N05**、**V2-4 / N06**、**V2-5 / N07** 与 **V2-6 / N08** 的相应本地验收，并已完成 **V2-7 / N09 版本化 Evidence** 的 v15 架构整改；它仍待独立复审，当前状态见下文的 N09-RF v15 remediation status。N08 已由第二次独立复审验收（`N08_IMPLEMENTATION=COMPLETE`、`N08_REVIEW=PASS`、`N08_ACCEPTED=YES`、`V2_6_PASS=YES`）。N07 的 catalog-only `yt-dlp` wheel/isolated runtime 技术验收不构成商业发布批准；`COMMERCIAL_RELEASE_READY=NO`。支持七平台采集、任务/结果/账号管理、API 服务连接、单次 AI 工作区、持久 Research 控制面与 Settings「引擎」管理页；模型 API Key 仅持久化到当前用户 Windows Credential Manager。
 
 兼容的 `/api/ai/agent/run` 与 AI Workspace 中的单次 Agent 仍是一次性内存运行；持久 Research 则保存安全的用户可见结果、预算、attempt/checkpoint 和服务器创建的子任务归属，且后台重启后可重新发现。它不保存 API Key、Cookie、原始 provider 错误或隐藏推理；未知中断结果暂停并要求显式恢复，不自动重放。真实模型/平台 Agent E2E 与 clean-install AI 验收仍为 NOT_RUN。N04 区分目录声明和当前连接已验证的 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 状态，并提供受限内部图像/音频探测；这不是用户媒体上传或视频分析工作流。
 
-版本化 Evidence 已由 N09 实现并经历 N09-RF 架构重构（`evidence_mode` managed/legacy 分类权威、EvidenceCapture/Read/Verification 服务分离、JSONL byte-span 定位、full-ID 身份 hash、单一 SafeSerializer 边界、SchemaManager 统一迁移权威；snapshot、verified/changed/missing/unverifiable/parse_error/legacy_unverifiable 状态、跨引擎 provenance 保留、共享 JSONL logical-record contract、统一历史读取契约——Evidence-backed 内容一律来自 immutable snapshot、当前 source 只做完整性验证、缺 EvidenceVersion 的 ordinal fail closed 绝不回退 raw——与 dataset-atomic capture + marker-first dataset state）；近似去重/转载分组、视频/时间轴证据、持久报告产品流程、N16 的完整 Research 导航/报告 UI 与 AI-only 创建迁移，以及更多真实多引擎安装/适配仍是后续 V2 目标。未来引擎目标是多个可安装引擎，MediaCrawler 只是其中一个；用户可启用/禁用，并在最小 Research 创建区选择允许集合。N06 已交付 Registry foundation、MediaCrawlerAdapter、fake-engine 架构证明、任务/Research engine 快照和 R13 输出一致性；N07 的 wheel/runtime lifecycle/adapter 已通过新的 Gate F、Gate L、最终回归、strict upstream verification 和 engineering redistribution review；N08 已验收创建时默认 Engine IDs 冻结、显式空/未知集合拒绝、最小持久 Research UI、Engine 异步状态保护和对应回归；R09/R14 仍 OPEN。历史 null 不伪造快照，不能 resume 或发起新采集。R-N08-10 保留为 artifact provenance schema 的 P3、非阻塞债务。N09 现在可被规划，但尚未在本次任务开始，详见 [N08 acceptance record](docs/N08_REMEDIATION.md)。
+N09 的 managed 内容始终来自 immutable snapshot；当前 source 只可提供完整性验证，不能成为 raw fallback。近似去重/转载分组、视频/时间轴证据、持久报告、完整 N16 Research 导航/UI 与更多真实引擎仍是后续 V2 目标。R09/R14 仍 OPEN；R-N08-10 保留为 artifact provenance schema 的 P3、非阻塞债务。
+
+## N09-RF v15 remediation status
+
+This section supersedes the older v14/history wording above. Schema v15 scopes every Evidence instance to the exact `ResultFile.id` / API `datasetId`; task/type are provenance and filters, never a shared dataset key. An unprovable v10-v14 mapping stays quarantined, while every ambiguous live candidate fails closed as `managed + unverifiable + EVIDENCE_MIGRATION_AMBIGUOUS`. A `verified` summary requires bounded content verification even when size/mtime match; source IDs retain exact whitespace and Unicode input; the sole safe projection boundary redacts malformed URLs, escaped secrets and folded credential headers without unbounded serializer work. Desktop shares the backend evidence-status contract, treats unknown status or mode as a visible verification warning, and enables export only for known status/mode with no evidence metadata error.
+
+```text
+N09_IMPLEMENTATION=ARCHITECTURE_REFACTORED_PENDING_REVIEW
+N09_REVIEW=PENDING_REVIEW
+V2_7_PASS=NO
+N09_STATUS=N09_RF_REMEDIATED_PENDING_INDEPENDENT_REVIEW
+R04=REFACTORED_PENDING_INDEPENDENT_REVIEW
+COMMERCIAL_RELEASE_READY=NO
+NEXT_ALLOWED_WORK=N09-RF independent re-review
+```
+
+All N09-RF findings are `FIX_IMPLEMENTED`, not independently accepted; this does not start N10 work.
 
 ## 文档入口
 

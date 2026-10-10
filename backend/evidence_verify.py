@@ -17,7 +17,8 @@ the whole shared daily file:
 - span no longer parses -> parse_error.
 
 Rows without spans (migrated v13 JSONL rows) honestly report
-``verification_required`` when the source metadata changed.  Non-JSONL
+``verification_required`` whenever verification is attempted: matching
+source metadata never supplies the missing content proof.  Non-JSONL
 formats keep the conservative targeted re-read (fingerprint comparison over
 the owned range) - the capability difference is explicit.  Excel is
 metadata-only -> unverifiable.
@@ -64,7 +65,7 @@ class EvidenceVerificationService:
         self.evidence_repository = evidence_repository
         self.registry = registry
 
-    # ------------------------------------------------------------ stat gate
+    # ------------------------------------------------------ source observation
 
     @staticmethod
     def stat_source(path: Path) -> tuple[str, int | None, int | None]:
@@ -79,12 +80,12 @@ class EvidenceVerificationService:
 
     @staticmethod
     def metadata_matches(marker: dict | None, size: int | None, mtime_ns: int | None) -> bool:
-        """The cheap invalidation gate: unchanged metadata reuses stored state.
+        """Compare observation metadata for diagnostics only.
 
-        Metadata never PROVES the source is verified - it only decides
-        whether a re-verification is needed.  Missing stored metadata can
-        never match, so it degrades to a verification (bounded wherever
-        possible).
+        Metadata is a freshness hint; no managed read or summary may use a
+        match to skip bounded content verification.  This small helper is
+        retained for callers that need to describe an observation, not to
+        establish integrity.
         """
         if marker is None:
             return False
@@ -107,7 +108,10 @@ class EvidenceVerificationService:
         source_state, size, mtime_ns = self.stat_source(path)
         start = file.start_record
         end = file.start_record + file.record_count
-        owned = [row for row in dataset.versions.values() if start <= row.record_ordinal < end]
+        owned = [
+            row for row in dataset.versions.values()
+            if row.dataset_id == file.id and start <= row.record_ordinal < end
+        ]
         if source_state == "missing":
             changes = [
                 (row.evidence_version_id, EvidenceIntegrityStatus.MISSING.value, None)
@@ -229,7 +233,8 @@ class EvidenceVerificationService:
         """Persist ONE authoritative dataset observation (marker + per-version
         updates + source metadata) in a single transaction."""
         self.evidence_repository.observe_dataset(
-            file.task_id, file.dataset_type, file.id, outcome.status,
+            file.id, task_id=file.task_id, dataset_type=file.dataset_type,
+            status=outcome.status,
             source_locator=str(file.path),
             source_size=outcome.source_size,
             source_mtime_ns=outcome.source_mtime_ns,

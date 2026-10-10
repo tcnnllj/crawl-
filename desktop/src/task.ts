@@ -17,6 +17,33 @@ export type LoginType = "qrcode" | "phone" | "cookie";
 export type SaveOption = "csv" | "json" | "jsonl" | "excel";
 export type AccountStatus = "unknown" | "logged_out" | "verifying" | "waiting_login" | "logged_in" | "expired" | "error";
 
+export const evidenceModes = ["legacy", "managed"] as const;
+export type EvidenceMode = (typeof evidenceModes)[number];
+/** A newer backend may send a mode this desktop has not learned yet. */
+export type EvidenceModeValue = EvidenceMode | (string & {});
+
+export const evidenceStatuses = [
+  "verified",
+  "changed",
+  "missing",
+  "parse_error",
+  "unverifiable",
+  "verification_required",
+  "legacy_unverifiable",
+] as const;
+export type EvidenceStatus = (typeof evidenceStatuses)[number];
+/** A newer backend may send a state this desktop has not learned yet. */
+export type EvidenceStatusValue = EvidenceStatus | (string & {});
+export type EvidenceErrorCode = string | null;
+
+export function isEvidenceStatus(value: string | null | undefined): value is EvidenceStatus {
+  return typeof value === "string" && (evidenceStatuses as readonly string[]).includes(value);
+}
+
+export function isEvidenceMode(value: string | null | undefined): value is EvidenceMode {
+  return typeof value === "string" && (evidenceModes as readonly string[]).includes(value);
+}
+
 export const aiModelProviders = ["openai", "qwen", "deepseek", "claude", "gemini", "custom"] as const;
 export type AiModelProvider = (typeof aiModelProviders)[number];
 
@@ -425,16 +452,11 @@ export interface ResultDataset {
   format: string;
   recordCount: number;
   parseErrors: number;
-  /** N09 versioned-evidence summary; legacy datasets report legacy_unverifiable. */
-  evidenceStatus?:
-    | "verified"
-    | "changed"
-    | "missing"
-    | "unverifiable"
-    | "parse_error"
-    | "legacy_unverifiable"
-    | null;
+  /** N09 versioned-evidence summary; unknown future values remain fail-safe in the UI. */
+  evidenceMode?: EvidenceModeValue | null;
+  evidenceStatus?: EvidenceStatusValue | null;
   evidenceVersions?: number;
+  evidenceErrorCode?: EvidenceErrorCode;
 }
 
 export interface TaskResult {
@@ -483,7 +505,7 @@ export interface ResultRecord {
   evidence?: {
     evidenceId: string;
     evidenceVersionId: string;
-    integrityStatus: "verified" | "changed" | "missing" | "unverifiable" | "parse_error";
+    integrityStatus: EvidenceStatusValue;
     logicalIdentity: string;
     provenance: Record<string, unknown>;
   } | null;
@@ -495,6 +517,8 @@ export interface ResultRecordPage {
   limit: number;
   total: number;
   items: ResultRecord[];
+  evidenceStatus?: EvidenceStatusValue | null;
+  evidenceErrorCode?: EvidenceErrorCode;
 }
 
 export interface ResultExport {

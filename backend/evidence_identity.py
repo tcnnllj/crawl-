@@ -76,8 +76,8 @@ def full_record_id(value: Any) -> str | None:
         return None
     if isinstance(value, bool):
         return None
-    text = str(value).strip()
-    if not text:
+    text = str(value)
+    if text == "":
         return None
     return text
 
@@ -128,13 +128,18 @@ def occurrence_digest(source_digest: str, capture_id: str, ordinal: int) -> str:
     return sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def internal_occurrence_digest(task_id: str, dataset_type: str, ordinal: int) -> str:
+def internal_occurrence_digest(
+    task_id: str, dataset_type: str, capture_id: str, ordinal: int
+) -> str:
     """OccurrenceIdentity for records WITHOUT a platform record ID.
 
-    A dedicated internal namespace: the ordinal is the only identity there
-    is, and it is already occurrence-unique per (task, dataset type).
+    A missing source ID has no cross-capture identity to merge.  The concrete
+    ResultFile capture id is therefore part of its internal occurrence tuple;
+    otherwise two same-task/type ResultFiles at ordinal zero would collide.
     """
-    canonical = _canonical(["occurrence-internal", task_id, dataset_type, ordinal])
+    canonical = _canonical(
+        ["occurrence-internal", task_id, dataset_type, capture_id, ordinal]
+    )
     return sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -176,8 +181,9 @@ def occurrence_identity(
         base = f"{platform}:{dataset_type}:{digest}"
         evidence_id = f"occ:{occurrence_digest(digest, capture_id, ordinal)}"
         return base, evidence_id, display_record_id(candidate)
-    base = f"internal:{task_id}:{dataset_type}:{ordinal}"
-    evidence_id = f"occ:{internal_occurrence_digest(task_id, dataset_type, ordinal)}"
+    digest = internal_occurrence_digest(task_id, dataset_type, capture_id, ordinal)
+    base = f"internal:{task_id}:{dataset_type}:{digest}"
+    evidence_id = f"occ:{digest}"
     return base, evidence_id, None
 
 

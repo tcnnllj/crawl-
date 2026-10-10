@@ -58,6 +58,11 @@ MAX_EVIDENCE_URL_BYTES = 2 * 1024
 MAX_EVIDENCE_METRIC_RAW_BYTES = 256
 MAX_EVIDENCE_RELATION_ID_BYTES = 256
 
+# ``None`` is a real source-ID value meaning "missing".  A dedicated sentinel
+# lets build_evidence_snapshot preserve that fact while remaining compatible
+# with callers that do not yet provide an unsanitized source ID.
+_IDENTITY_UNSET = object()
+
 EVIDENCE_POLICY = SafePolicy(
     max_depth=16,
     max_nodes=4096,
@@ -453,6 +458,7 @@ def build_evidence_snapshot(
     existing_identity: tuple[str, str, str | None] | None = None,
     raw_truncated: bool = False,
     capture_id: str | None = None,
+    source_record_id: Any = _IDENTITY_UNSET,
 ) -> dict[str, Any]:
     """Product-owned bounded normalized snapshot for one captured record.
 
@@ -464,6 +470,9 @@ def build_evidence_snapshot(
     record ID enters the SourceIdentity hash verbatim (never truncated
     first), and the OccurrenceIdentity derives deterministically from
     (source digest, captureId, absolute ordinal) - no in-memory registry.
+    ``source_record_id`` is the optional, unsanitized adapter-normalized ID
+    used only for identity hashing; it is never persisted verbatim. Omitting
+    it preserves the legacy caller behavior of using the sanitized ID.
 
     The caller must already have bounded `raw_sanitized` through the single
     SafeSerializer boundary; `raw_truncated` reports whether that walk hit a
@@ -477,8 +486,11 @@ def build_evidence_snapshot(
     if existing_identity is not None:
         record_identity, evidence_id, platform_record_id = existing_identity
     else:
+        identity_record_id = (
+            legacy.get("id") if source_record_id is _IDENTITY_UNSET else source_record_id
+        )
         record_identity, evidence_id, platform_record_id = occurrence_identity(
-            adapter.definition.id, dataset_type, legacy.get("id"), task_id, ordinal,
+            adapter.definition.id, dataset_type, identity_record_id, task_id, ordinal,
             capture_id=capture_id or dataset_id,
         )
     captured_iso = captured_at.isoformat()

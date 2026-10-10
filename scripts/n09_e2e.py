@@ -101,6 +101,13 @@ def capture(service, task, records, path):
     return service.finish_capture(task)
 
 
+def dataset_id_for(service, task_id):
+    """The v15 Evidence namespace is the persisted ResultFile ID."""
+    result = service.repository.get_for_task(task_id)
+    assert len(result.files) == 1, f"expected one ResultFile for {task_id}"
+    return result.files[0].id
+
+
 def write_jsonl(path, lines):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
@@ -189,7 +196,7 @@ def main():
             task_a = make_task(repository, root, "task-n09-a", engine_id="engine-a", engine_version="1.0")
             path_a = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-01.jsonl"
             result_a = capture(service, task_a, [record("A"), record("B")], path_a)
-            rows_a = evidence_repository.list_for_dataset(task_a.id, "contents")
+            rows_a = evidence_repository.list_versions(result_a.files[0].id)
             check("fresh_capture_creates_versions", len(rows_a) == 2)
             check("capture_carries_engine_provenance", rows_a[0].engine_id == "engine-a" and rows_a[0].engine_version == "1.0")
             check("capture_initial_status_verified", all(
@@ -206,7 +213,7 @@ def main():
             page, total = service.get_records(task_a.id, result_a.files[0].id)
             check("append_keeps_old_range_verified", total == 2 and all(
                 item.evidence.integrity_status == EvidenceIntegrityStatus.VERIFIED.value for item in page
-            ) and len(evidence_repository.list_for_dataset(task_a.id, "contents")) == 2)
+            ) and len(evidence_repository.list_versions(result_a.files[0].id)) == 2)
             check("append_projection_is_snapshot_content", (
                 [item.normalized["content"] for item in page] == ["Body A", "Body B"]
             ))
@@ -223,19 +230,19 @@ def main():
                 [item.normalized["content"] for item in page] == ["Body A", "Body B"]
                 and [item.raw.get("note_id") for item in page] == ["A", "B"]
             ))
-            stored_a = {row.evidence_version_id: row for row in evidence_repository.list_for_dataset(task_a.id, "contents")}
+            stored_a = {row.evidence_version_id: row for row in evidence_repository.list_versions(result_a.files[0].id)}
             check("snapshots_survive_source_mutation", all(
                 stored_a[version_id].snapshot() == snapshot
                 for version_id, snapshot in first_snapshots.items()
             ))
-            check("dataset_aggregate_is_changed", evidence_repository.dataset_status(task_a.id, "contents")[0] == EvidenceIntegrityStatus.CHANGED.value)
+            check("dataset_aggregate_is_changed", evidence_repository.dataset_status(result_a.files[0].id)[0] == EvidenceIntegrityStatus.CHANGED.value)
 
             # task B isolation: disjoint range in the shared daily file
             task_b = make_task(repository, root, "task-n09-b", engine_id="engine-b", engine_version="2.0")
             service.begin_capture(task_b)
             path_a.write_text("".join(json.dumps(record(v)) + "\n" for v in ("B", "C", "A", "D", "E", "F")), encoding="utf-8")
             result_b = service.finish_capture(task_b)
-            rows_b = evidence_repository.list_for_dataset(task_b.id, "contents")
+            rows_b = evidence_repository.list_versions(result_b.files[0].id)
             check("task_b_captures_own_disjoint_range", (
                 len(rows_b) == 2 and all(row.record_ordinal >= 4 for row in rows_b)
             ))
@@ -246,13 +253,13 @@ def main():
             check("task_b_evidence_verified", all(
                 item.evidence.integrity_status == EvidenceIntegrityStatus.VERIFIED.value for item in page_b
             ))
-            task_a_verifications = evidence_repository.verifications_for_dataset(task_a.id, "contents")
+            task_a_verifications = evidence_repository.verifications_for_dataset(result_a.files[0].id)
             check("task_isolation_does_not_touch_task_a", all(
                 verification.integrity_status == EvidenceIntegrityStatus.CHANGED.value
                 for verification in task_a_verifications.values()
             ) and all(
                 row.integrity_status == EvidenceIntegrityStatus.VERIFIED.value  # capture-time fact
-                for row in evidence_repository.list_for_dataset(task_a.id, "contents")
+                for row in evidence_repository.list_versions(result_a.files[0].id)
             ))
 
             # Engine A + Engine B same logical record: both provenances retained
@@ -263,8 +270,8 @@ def main():
             shared = record("shared-1")
             capture(service, task_c, [shared], path_c)
             capture(service, task_d, [shared], path_d)
-            row_c = evidence_repository.list_for_dataset(task_c.id, "contents")[0]
-            row_d = evidence_repository.list_for_dataset(task_d.id, "contents")[0]
+            row_c = evidence_repository.list_versions(dataset_id_for(service, task_c.id))[0]
+            row_d = evidence_repository.list_versions(dataset_id_for(service, task_d.id))[0]
             # N09-RF identity contract: the logical SOURCE identity is shared
             # across engines; the occurrence identity is capture-local.
             check("cross_engine_logical_identity_equal", (
@@ -286,7 +293,7 @@ def main():
             dup_records[3] = {"note_id": "dup", "title": "Dup one", "desc": "first dup"}
             dup_records[10] = {"note_id": "dup", "title": "Dup two", "desc": "second dup"}
             capture(service, task_dup, dup_records, path_dup)
-            dup_rows = evidence_repository.list_for_dataset(task_dup.id, "contents")
+            dup_rows = evidence_repository.list_versions(dataset_id_for(service, task_dup.id))
             dup_digest = source_identity_key("xhs", "contents", "dup")
             dup_capture_id = dup_rows[3].dataset_id
             check("duplicate_identities_unique_and_ordinal_stable", (
@@ -309,7 +316,7 @@ def main():
                 {"note_id": "dup", "title": "Dup two", "desc": "second dup"},
             ]
             capture(service, task_crafted, crafted_records, path_crafted)
-            crafted_rows = evidence_repository.list_for_dataset(task_crafted.id, "contents")
+            crafted_rows = evidence_repository.list_versions(dataset_id_for(service, task_crafted.id))
             crafted_ids = [row.evidence_id for row in crafted_rows]
             crafted_capture_id = crafted_rows[0].dataset_id
             check("crafted_duplicate_ids_never_collide", (
@@ -332,7 +339,7 @@ def main():
             service.begin_capture(task_blank)
             write_jsonl(path_blank, [json.dumps(record("A")), "", json.dumps(record("B"))])
             result_blank = service.finish_capture(task_blank)
-            blank_rows = evidence_repository.list_for_dataset(task_blank.id, "contents")
+            blank_rows = evidence_repository.list_versions(result_blank.files[0].id)
             check("blank_jsonl_logical_ordinals_contiguous", (
                 [row.record_ordinal for row in blank_rows] == [0, 1]
             ))
@@ -348,10 +355,10 @@ def main():
             path_malformed = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-11.jsonl"
             service.begin_capture(task_malformed)
             write_jsonl(path_malformed, [json.dumps(record("A")), "{broken"])
-            service.finish_capture(task_malformed)
+            result_malformed = service.finish_capture(task_malformed)
             check("malformed_tail_rolls_back_to_zero_versions", (
-                evidence_repository.list_for_dataset(task_malformed.id, "contents") == []
-                and evidence_repository.dataset_status(task_malformed.id, "contents")
+                evidence_repository.list_versions(result_malformed.files[0].id) == []
+                and evidence_repository.dataset_status(result_malformed.files[0].id)
                 == (EvidenceIntegrityStatus.PARSE_ERROR.value, 0)
             ))
 
@@ -359,14 +366,15 @@ def main():
             # readable, but the authoritative dataset state is parse_error
             task_recap = make_task(repository, root, "task-n09-recapture")
             path_recap = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-12.jsonl"
-            capture(service, task_recap, [record("A")], path_recap)
+            result_recap = capture(service, task_recap, [record("A")], path_recap)
             service.begin_capture(task_recap)
             write_jsonl(path_recap, [json.dumps(record("A")), "{corrupt", json.dumps(record("E"))])
-            service.finish_capture(task_recap)
-            recap_rows = evidence_repository.list_for_dataset(task_recap.id, "contents")
+            failed_recap_result = service.finish_capture(task_recap)
+            recap_rows = evidence_repository.list_versions(result_recap.files[0].id)
+            failed_recap_file = failed_recap_result.files[0]
             check("failed_recapture_dataset_not_verified", (
-                evidence_repository.dataset_status(task_recap.id, "contents")
-                == (EvidenceIntegrityStatus.PARSE_ERROR.value, 1)
+                evidence_repository.dataset_status(failed_recap_file.id)
+                == (EvidenceIntegrityStatus.PARSE_ERROR.value, 0)
             ))
             check("failed_recapture_old_snapshot_remains", (
                 len(recap_rows) == 1 and recap_rows[0].snapshot()["content"] == "Body A"
@@ -396,8 +404,8 @@ def main():
             connection = sqlite3.connect(repository.path)
             try:
                 connection.execute(
-                    "DELETE FROM evidence_versions WHERE task_id=? AND dataset_type=? AND record_ordinal=?",
-                    (task_fallback.id, "contents", 1),
+                    "DELETE FROM evidence_versions WHERE dataset_id=? AND record_ordinal=?",
+                    (result_fallback.files[0].id, 1),
                 )
                 connection.commit()
             finally:
@@ -408,7 +416,7 @@ def main():
                 and page_fallback[1].normalized["content"] is None
                 and page_fallback[1].raw == {}
                 and page_fallback[1].evidence is None
-                and evidence_repository.dataset_status(task_fallback.id, "contents")[0]
+                and evidence_repository.dataset_status(result_fallback.files[0].id)[0]
                 == EvidenceIntegrityStatus.UNVERIFIABLE.value
             ))
 
@@ -445,7 +453,7 @@ def main():
                     EvidenceIntegrityStatus.MISSING.value]
             ))
             check("truncate_dataset_aggregate_missing", (
-                evidence_repository.dataset_status(task_e.id, "contents")[0]
+                evidence_repository.dataset_status(result_e.files[0].id)[0]
                 == EvidenceIntegrityStatus.MISSING.value
             ))
 
@@ -473,7 +481,7 @@ def main():
             check("sentinel_scan_sqlite_bytes_zero_hits", scan_text(database_bytes) == [])
 
             # legacy dataset (pre-N09): classification comes from the DATABASE
-            # row (as the v14 migration backfilled it), never from runtime.
+            # row (as the v15 migration preserves it), never from runtime.
             legacy_repo = SQLiteTaskRepository(root / "legacy.db")
             legacy_service = ResultService(
                 SQLiteResultRepository(legacy_repo.path), legacy_repo, engine_root, root / "data",
@@ -495,7 +503,7 @@ def main():
             ))
             legacy_evidence = SQLiteEvidenceRepository(legacy_repo.path)
             check("legacy_is_unverifiable", (
-                legacy_evidence.dataset_status(legacy_task.id, "contents")
+                legacy_evidence.dataset_status(legacy_file.id)
                 == (EvidenceIntegrityStatus.LEGACY_UNVERIFIABLE.value, 0)
             ))
             page_legacy, _ = legacy_service.get_records(legacy_task.id, legacy_file.id)
@@ -508,7 +516,7 @@ def main():
                 SQLiteResultRepository(repository.path), restarted_repository, engine_root, root / "data",
                 evidence_repository=restarted_evidence,
             )
-            restarted_rows = restarted_evidence.list_for_dataset(task_a.id, "contents")
+            restarted_rows = restarted_evidence.list_versions(result_a.files[0].id)
             check("restart_keeps_versions_stable", {
                 (row.evidence_version_id, row.evidence_id, row.snapshot()["content"])
                 for row in restarted_rows
@@ -521,7 +529,7 @@ def main():
             check("restart_reads_reports_changed_honestly", all(
                 item.evidence.integrity_status == EvidenceIntegrityStatus.CHANGED.value for item in page_r
             ))
-            check("schema_version_is_current", restarted_repository.SCHEMA_VERSION == 14)
+            check("schema_version_is_current", restarted_repository.SCHEMA_VERSION == 15)
 
             evidence["automatedPass"] = True
         temporary_removed = True

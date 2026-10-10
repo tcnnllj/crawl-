@@ -1116,6 +1116,7 @@ def create_app(
                 continue
             try:
                 status, versions = result_service().evidence_dataset_summary(result.task_id, file)
+                marker = result_service().evidence_repository.get_dataset_marker(file.id)
             except EvidenceUnavailable:
                 dataset.evidence_status = "unverifiable"
                 dataset.evidence_error_code = "EVIDENCE_UNAVAILABLE"
@@ -1125,10 +1126,15 @@ def create_app(
                 dataset.evidence_error_code = "EVIDENCE_METADATA_MISSING"
                 continue
             except Exception:
-                # Evidence metadata is additive; it must never break the Result list.
+                # A managed metadata failure must be explicit.  Leaving a
+                # previous/default state here could make an ambiguous v15
+                # migration appear healthy in the Result list.
+                dataset.evidence_status = "unverifiable"
+                dataset.evidence_error_code = "EVIDENCE_UNAVAILABLE"
                 continue
             dataset.evidence_status = status
             dataset.evidence_versions = versions
+            dataset.evidence_error_code = marker.get("error_code") if marker else None
         return response
 
     @app.get("/api/results", response_model=list[TaskResultResponse], dependencies=[Depends(require_token)])

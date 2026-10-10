@@ -91,7 +91,8 @@ class EvidenceCaptureService:
                 except OSError:
                     pass
             self.evidence_repository.commit_failed_capture(
-                task.id, file.dataset_type, file.id, status, captured_at,
+                file.id, task_id=task.id, dataset_type=file.dataset_type,
+                status=status, captured_at=captured_at,
                 source_locator=str(file.path),
                 source_format=file.format,
                 source_size=size,
@@ -115,7 +116,7 @@ class EvidenceCaptureService:
         adapter = get_platform_adapter(task.platform)
         existing_rows: dict[int, EvidenceVersion] = {
             row.record_ordinal: row
-            for row in self.evidence_repository.list_for_dataset(task.id, file.dataset_type)
+            for row in self.evidence_repository.list_versions(file.id)
         }
         versions: list[EvidenceVersion] = []
         captured = 0
@@ -129,6 +130,10 @@ class EvidenceCaptureService:
                 (existing.logical_identity, existing.evidence_id, existing.platform_record_id)
                 if existing is not None else None
             )
+            # Identity must receive the exact adapter-normalized source id
+            # before SafeSerializer/redaction projects the record.  It is only
+            # used by build_evidence_snapshot's identity path, never stored raw.
+            source_record_id = adapter.normalize_result(file.dataset_type, located.record).get("id")
             sanitized = sanitize_record(located.record)
             fingerprint = None if sanitized.truncated else content_fingerprint(sanitized.value)
             snapshot = build_evidence_snapshot(
@@ -140,6 +145,7 @@ class EvidenceCaptureService:
                 existing_identity=identity,
                 raw_truncated=sanitized.truncated,
                 capture_id=file.id,
+                source_record_id=source_record_id,
             )
             snapshot_json = snapshot_to_json(snapshot)
             if len(snapshot_json.encode("utf-8")) > MAX_EVIDENCE_SNAPSHOT_BYTES:
@@ -173,13 +179,15 @@ class EvidenceCaptureService:
                 source_byte_start=located.byte_start if is_jsonl else None,
                 source_byte_end=located.byte_end if is_jsonl else None,
             ))
-        if file.format == FORMAT_JSONL and captured < file.record_count:
-            # The indexed range promised record_count logical records; the
-            # file no longer delivers them (concurrent truncation/corruption).
-            # Best-effort capture of the surviving lines would silently claim
-            # less history than the Result Center indexed - fail closed.
+        if captured < file.record_count:
+            # The indexed range promised record_count records; the file no
+            # longer delivers them (concurrent truncation/corruption). This
+            # applies to every physical format: JSONL has logical ordinals,
+            # while JSON/CSV readers enumerate their owned range. Best-effort
+            # capture of survivors would silently claim less history than the
+            # Result Center indexed, so fail closed before any row commits.
             raise ResultParseError(
-                f"task-owned JSONL range is shorter than indexed: {captured} < {file.record_count}"
+                f"task-owned source range is shorter than indexed: {captured} < {file.record_count}"
             )
         dataset_status = (
             EvidenceIntegrityStatus.VERIFIED.value
@@ -193,7 +201,8 @@ class EvidenceCaptureService:
         except OSError:
             pass
         self.evidence_repository.commit_capture(
-            task.id, file.dataset_type, file.id, dataset_status, captured_at, versions,
+            file.id, task_id=task.id, dataset_type=file.dataset_type,
+            status=dataset_status, captured_at=captured_at, versions=versions,
             source_locator=str(file.path), source_format=file.format,
             source_size=size, source_mtime_ns=mtime_ns,
         )

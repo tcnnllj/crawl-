@@ -1,6 +1,6 @@
 # MediaCrawler Desktop 接手文档
 
-更新：2026-10-07。先读本文，再读 [SDD](SDD.md) 和当前任务涉及的专题文档；原问题、修复证据与后续计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
+更新：2026-10-09。先读本文，再读 [SDD](SDD.md) 和当前任务涉及的专题文档；原问题、修复证据与后续计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
 
 ## 当前基线
 
@@ -9,13 +9,13 @@ WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
 BASELINE_COMMIT: see current git HEAD for the V2-R1 handoff
 V1_SNAPSHOT: f09ab42 / v1.0.0-ai7
-CURRENT_PHASE: V2-7 / N09 — N09-RF architecture refactor complete, awaiting independent re-review
+CURRENT_PHASE: V2-7 / N09 — N09-RF remediation implemented, awaiting independent re-review
 V2_0_PASS: YES
 V2_1_PASS: YES
 V2_5_PASS: YES
 V2_6_PASS: YES
 ENGINEERING_REDISTRIBUTION_REVIEW: PASS — exact N07 wheel/runtime artifact set only; not legal advice or commercial-release approval
-COMMERCIAL_RELEASE_READY: NO
+COMMERCIAL_RELEASE_READY=NO
 N03_PASS: YES — revalidated
 N04_STATUS: PASS — local capability-contract gates complete; real provider/platform E2E remains NOT_RUN
 N05_STATUS: PASS — persistent Research runtime/API local acceptance complete; real provider/platform E2E remains NOT_RUN
@@ -28,14 +28,14 @@ N08_REVIEW: PASS — second independent review accepted the remediation
 N08_STATUS: COMPLETE
 N08_ACCEPTED: YES
 N08_ARTIFACT_PROVENANCE_DEBT: R-N08-10 / P3 / NON-BLOCKING
-N09_IMPLEMENTATION: ARCHITECTURE_REFACTORED_PENDING_REVIEW
-N09_REVIEW: PENDING_REVIEW
-V2_7_PASS: NO
-N09_STATUS: N09_RF_COMPLETE_PENDING_INDEPENDENT_REVIEW
-R04: REFACTORED_PENDING_INDEPENDENT_REVIEW
+N09_IMPLEMENTATION=ARCHITECTURE_REFACTORED_PENDING_REVIEW
+N09_REVIEW=PENDING_REVIEW
+V2_7_PASS=NO
+N09_STATUS=N09_RF_REMEDIATED_PENDING_INDEPENDENT_REVIEW
+R04=REFACTORED_PENDING_INDEPENDENT_REVIEW
 REAL_MULTI_ENGINE_PROOF: YES
 AI_7_STATUS: SOURCE_SNAPSHOT; real E2E / clean-install AI gates remain open
-NEXT_ALLOWED_WORK: N09-RF independent review
+NEXT_ALLOWED_WORK=N09-RF independent re-review
 UPSTREAM: E:\crawl\MediaCrawler-main
 ```
 
@@ -49,7 +49,7 @@ N05 已以 SQLite schema v10 保存 `ResearchRun`、`research_attempts` 和 Rese
 
 V2 TARGET：版本化 Evidence、更多真实可安装引擎/适配、视频/权重、持久可信报告和三导航仍是后续目标。未来目标是多个可安装引擎，MediaCrawler 只是其中一个；用户将可安装、更新、卸载、启用/禁用，并为每次 Research 选择允许的引擎集合。N06 已交付 Registry foundation、MediaCrawlerAdapter、fake-engine 架构证明和只读 Engine API；N07 已交付首个真实可安装可选引擎并完成工程验收；N08 已交付桌面引擎管理 UI（Settings「引擎」页）与最小持久 Research 创建/查询 UI；完整 N16 仍未交付。N04 仅覆盖 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 的模型契约与受限内部图像/音频基础；它不宣称用户媒体上传、视频分析、抽帧、字幕、时间轴证据或视频研究流程。下一开发阶段范围以 Deep Review 的执行表为准。
 
-Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 的统一 configured output root 回归关闭）；R04 = FIX_IMPLEMENTED_PENDING_REVIEW（N09 版本化 Evidence，等待 Codex 独立审核后才可 CLOSED）；R06、R07、R09-R12、R14、R15 仍 OPEN。N08 最小持久 Research 区不关闭完整研究状态/AI-only 创建债务，R09 与 R14 仍 OPEN；真实 provider、第二个真实引擎、媒体/视频和安装验收债务也未由 N06 关闭。优先级、计划关闭阶段和验证证据以 [Review Debt 账本](docs/DEEP_REVIEW_2026-09-13.md) 为准。
+Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 的统一 configured output root 回归关闭）；R04 = REFACTORED_PENDING_INDEPENDENT_REVIEW。N09-RF findings 仅记为 `FIX_IMPLEMENTED`，不得写 CLOSED/PASS/ACCEPTED，直到独立复审。R06、R07、R09-R12、R14、R15 仍 OPEN。N08 最小持久 Research 区不关闭完整研究状态/AI-only 创建债务，R09 与 R14 仍 OPEN；真实 provider、第二个真实引擎、媒体/视频和安装验收债务也未由 N06 关闭。优先级、计划关闭阶段和验证证据以 [Review Debt 账本](docs/DEEP_REVIEW_2026-09-13.md) 为准。
 
 仍需保留的验收与限制：
 
@@ -97,27 +97,27 @@ N09 已实现版本化 Evidence（SQLite schema v13：`evidence_versions` 不可
 - **Truly bounded traversal（R-N09-03）**：宽 dict 用 `itertools.islice` 边迭代边预算（instrumented 250k-key mapping 访问计数 == MAX_DICT_ITEMS），绝不先 materialize；巨大 string 单次 encode；final byte boundary 硬验证不变。
 - **Identity 结构性隔离（R-N09-06）**：base logical identity = `platform:datasetType:<sha256(canonical JSON tuple)>`，evidenceId = `source:<digest>` / duplicate `source:<digest>#occ:<absoluteOrdinal>`；真实 ID `dup~dup:3` 与合成 duplicate 标记不可能碰撞；cross-engine 同源 identity 相同、provenance 分离；duplicate detection 由 persistent rows seed，re-capture/restart/pagination deterministic；Analysis 引用 evidenceId。
 - **R04 E2E 再扩展**：`scripts/n09_e2e.py` 增加 blank JSONL、malformed rollback、failed re-capture、stale summary、no raw fallback、crafted duplicate、wide-dict instrumentation、spaced-Bearer sentinel，38/38 checks、`automatedPass=true`、sentinel 0 hits、schema v13。
-- 回归：pytest 557 passed / 4 skipped；compileall、根/打包 lock checks、diff check 绿；frontend 86/86、build 绿；cargo check + cargo test 5/5 绿。R-N09-05/07 = PRESERVED_CLOSED（不再重新声明修复）；本轮 findings 全部 FIX_IMPLEMENTED。
+- 回归记录属于第二轮的历史证据，不代表本次 v15 整改验收；R-N09-05/07 仅保留为 `FIX_IMPLEMENTED`，本轮 findings 全部 `FIX_IMPLEMENTED`。
 
-文档见 [Evidence](docs/EVIDENCE.md)。R04 = FIX_IMPLEMENTED_PENDING_REVIEW、N09_IMPLEMENTATION = REMEDIATED、N09_REVIEW = PENDING_REVIEW、V2_7_PASS = NO、N09_STATUS = SECOND_REMEDIATION_COMPLETE_PENDING_INDEPENDENT_REVIEW，等待 Codex 独立复审，不得提前标记 COMPLETE/CLOSED/ACCEPTED 或开始 N10。R-N08-10 仍 OPEN（P3、非阻塞）。
+文档见 [Evidence](docs/EVIDENCE.md)。这是第二轮的历史状态，已由下列 v15 N09-RF 整改状态取代；不得提前标记 N09 findings 为 CLOSED/PASS/ACCEPTED 或开始 N10。R-N08-10 仍 OPEN（P3、非阻塞）。
 
 ## N09-RF Evidence Architecture Refactor（awaiting independent re-review）
 
 第三次独立复审（Codex）判定第二轮整改仍 FAIL（旧 findings R-N09-01/02/03/06/09/10 未闭，新增 R-N09-11/12/13/14），且根因不是独立 edge case 而是架构问题（Result Center 与 Evidence 双权威、marker 推断模式、raw fallback、读取与验证耦合、truncate-before-hash、多套 sanitizer、迁移权威分散）。N09-RF 按 [N09_EVIDENCE_ARCHITECTURE_REFACTOR.md](docs/N09_EVIDENCE_ARCHITECTURE_REFACTOR.md) 执行架构级重构，不再 patch symptom：
 
-- **分类权威（schema v14）**：`result_files.evidence_mode`（legacy/managed，不可逆）是 managed/legacy 的唯一权威；新 ResultFile 默认 managed（capture 失败/Excel 也保持 managed + 诚实状态）；v14 迁移保守回填（存在 EvidenceVersion 行或 marker → managed）。marker 推断、`try Evidence except → legacy`、repo exception → legacy 全部删除。
+- **分类与 namespace（schema v15）**：`result_files.evidence_mode`（legacy/managed，不可逆）仍是 managed/legacy 的唯一权威；`ResultFile.id` / API `datasetId` 是 Evidence 的唯一 instance namespace，`task_id` / `dataset_type` 只作 provenance/filter。`evidence_versions` 使用 `UNIQUE(dataset_id, record_ordinal)`，datasets/captures 以 datasetId 唯一；同 task/type 的 native 与 engine-output 永不共享 Evidence。迁移只允许 exact legacy id 或唯一 candidate 绑定；歧义历史 quarantine，所有 live candidates 均为 `managed + unverifiable + EVIDENCE_MIGRATION_AMBIGUOUS`。
 - **服务边界**：ResultDiscoveryService / RecordReaderRegistry / EvidenceCaptureService / EvidenceReadService / EvidenceVerificationService / LegacyResultReader；ResultService 退为 facade（lookup + mode dispatch）。EvidenceReadService 绝不打开 raw source；verification 绝不输出历史 payload。
-- **JSONL byte-span**：capture 记录 immutable `physical_line`/`source_byte_start`/`source_byte_end`；verification 用 `seek(byteStart)` + 精确 span 读取（append 不读 tail、重写 → changed、截断 → missing、span 无法 parse → parse_error）；无 span 的迁移行在 stat 变化时诚实 `verification_required`。
-- **身份四层分离（EvidenceIdentityService）**：FULL ID 绝不 truncate-before-hash（超限流式 hash，display 才截断）；SourceIdentity = SHA256(full ID)；OccurrenceIdentity = SHA256(source, captureId, ordinal)，evidenceId = `occ:<hex>` —— `#occ:`/`~dup:` 字符串 suffix 删除，crafted ID 不可能碰撞；跨引擎 SourceIdentity 相同、occurrence 各自独立。
-- **唯一安全边界**：SafeSerializer（collections.abc Mapping/Sequence 识别、items() 实时迭代、budget 实时消费、+1 截断探测 poll）+ StructuredRedactor（结构化/URL/fragment/header/free-text token-pair 分策略）；AnalysisService 的 `_compact` 第二套递归 policy 删除。
-- **迁移权威**：DatabaseSchemaManager 唯一执行 DDL/backfill/`PRAGMA user_version`；Repository 纯 CRUD；应用启动先 migrate。fresh/v10/v11/v12/v13 → v14 全部测试。
-- **验证**：`tests/test_evidence_invariants.py` 按 11 条架构不变量组织（managed 永不 raw、分类不可逆、历史不可变、verification 不改历史、summary 诚实、append 有界、完整 ID 不碰撞、跨引擎稳定、单一 serializer、work-bounded、secret 零持久化）；`scripts/n09_refactor_e2e.py` 架构 E2E（fresh v14、managed 默认、snapshot 权威、元数据删除/仓库故障 fail closed、100k malformed tail 有界验证、长前缀身份、跨引擎、结构化 secret、restart、v13→v14 迁移，artifact 带 architectureInvariants 汇总）。旧 `scripts/n09_e2e.py` 回归保留并更新至新身份契约（38 checks 全绿）。
+- **JSONL byte-span 与 verification proof**：capture 记录 immutable `physical_line`/`source_byte_start`/`source_byte_end`；verification 用 `seek(byteStart)` + 精确 span 读取（append 不读 tail、重写 → changed、截断 → missing、span 无法 parse → parse_error）。size/mtime 只提示 freshness，stat 相等从不证明 `verified`；任何 `verified` summary 都必须完成 bounded content verification，无 span 的迁移行诚实 `verification_required`。
+- **身份四层分离（EvidenceIdentityService）**：FULL ID 绝不 truncate、trim、strip 或 normalize 后再 hash；`A`、` A`、`A `、`\tA\n` 与非规范化 Unicode 都是不同输入。SourceIdentity = SHA256(full ID)；OccurrenceIdentity = SHA256(source, captureId, ordinal)，evidenceId = `occ:<hex>` —— `#occ:`/`~dup:` 字符串 suffix 删除，crafted ID 不可能碰撞；跨引擎 SourceIdentity 相同、occurrence 各自独立。
+- **唯一安全边界**：SafeSerializer 对 Mapping/Sequence 只做 budget + 一次探测，对巨大 string 仅处理 bounded UTF-8 prefix；StructuredRedactor 采用 exact semantic key 分类、malformed URL fail-closed placeholder、escaped quoted value 与 folded header 逐值脱敏。AnalysisService 的 `_compact` 第二套递归 policy 删除；secret 不得进入 SQLite、API、export、analysis 或 E2E artifact。
+- **迁移权威**：DatabaseSchemaManager 唯一执行 DDL/backfill/`PRAGMA user_version`；Repository 纯 CRUD；应用启动先 migrate。fresh/v10/v11/v12/v13/v14 → v15 的归属歧义一律 fail closed，不能猜测或 raw fallback。
+- **验证范围**：v15 E2E artifact 必须覆盖同 task/type native + engine-output 隔离、ambiguity migration fail-closed、same-size/restored-mtime mutation、exact source-ID whitespace、malformed URL/escaped quote/folded header secret 零持久化、sequence/large-string work bounds 和 frontend status contract。历史 v14 回归记录不构成 v15 通过结论。
 
-状态：N09_IMPLEMENTATION = ARCHITECTURE_REFACTORED_PENDING_REVIEW、N09_REVIEW = PENDING_REVIEW、V2_7_PASS = NO、N09_STATUS = N09_RF_COMPLETE_PENDING_INDEPENDENT_REVIEW、R04 = REFACTORED_PENDING_INDEPENDENT_REVIEW、COMMERCIAL_RELEASE_READY = NO、NEXT_ALLOWED_WORK = N09-RF independent review。不得提前写 N09 PASS / R04 CLOSED / V2_7_PASS YES / N09_ACCEPTED YES，不得开始 N10。R07 仍 OPEN（byte-span verification 减少部分扫描，但 N18 才正式关闭 performance debt）。R-N08-10 仍 OPEN（P3、非阻塞）。
+状态：`N09_IMPLEMENTATION=ARCHITECTURE_REFACTORED_PENDING_REVIEW`、`N09_REVIEW=PENDING_REVIEW`、`V2_7_PASS=NO`、`N09_STATUS=N09_RF_REMEDIATED_PENDING_INDEPENDENT_REVIEW`、`R04=REFACTORED_PENDING_INDEPENDENT_REVIEW`、`COMMERCIAL_RELEASE_READY=NO`、`NEXT_ALLOWED_WORK=N09-RF independent re-review`。全部 N09-RF findings 为 `FIX_IMPLEMENTED`，不得提前写 N09 PASS / R04 CLOSED / V2_7_PASS YES / N09_ACCEPTED YES，不得开始 N10。R07 仍 OPEN（byte-span verification 减少部分扫描，但 N18 才正式关闭 performance debt）。R-N08-10 仍 OPEN（P3、非阻塞）。
 
 ## 最近验证
 
-### N09-RF architecture refactor verification（2026-10-07）
+### Historical N09-RF v14 verification（2026-10-07; superseded by v15 remediation, not a current acceptance claim）
 
 | 验证 | 结果 |
 | --- | --- |

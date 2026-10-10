@@ -26,8 +26,8 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, StatusTag, TaskTable } from "./components";
-import type { AccountStatus, AgentRunResponse, AiCapability, AiCapabilitySnapshot, AiConnection, AiConnectionInput, AiModelConnectionResult, AiModelProvider, AiProviderPreset, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, EngineCatalogEntry, EngineCapability, EngineDefinition, EngineHealth, EngineInstallationStatus, EngineOperation, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
-import { aiCapabilities, ApiError, engineIsBuiltIn, engineIsInstallable, engineIsOptional, engineIsUninstallable, engineLifecycleBusy, engineUpdateAvailable } from "./task";
+import type { AccountStatus, AgentRunResponse, AiCapability, AiCapabilitySnapshot, AiConnection, AiConnectionInput, AiModelConnectionResult, AiModelProvider, AiProviderPreset, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, EngineCatalogEntry, EngineCapability, EngineDefinition, EngineHealth, EngineInstallationStatus, EngineOperation, EvidenceStatus, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
+import { aiCapabilities, ApiError, engineIsBuiltIn, engineIsInstallable, engineIsOptional, engineIsUninstallable, engineLifecycleBusy, engineUpdateAvailable, isEvidenceMode, isEvidenceStatus } from "./task";
 import { useTaskApi, type TaskApiClient } from "./taskApi";
 import { ResearchPane } from "./researchPane";
 
@@ -1446,24 +1446,49 @@ function ResultViewer({ result }: { result: TaskResult }) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<ResultRecord | null>(null);
   const [exportFormat, setExportFormat] = useState<"json" | "jsonl" | "csv">("jsonl");
+  const [pageEvidenceDatasetId, setPageEvidenceDatasetId] = useState<string | null>(null);
+  const [pageEvidenceStatus, setPageEvidenceStatus] = useState<ResultDataset["evidenceStatus"]>();
+  const [pageEvidenceErrorCode, setPageEvidenceErrorCode] = useState<ResultDataset["evidenceErrorCode"]>();
+  const [refreshKey, setRefreshKey] = useState(0);
   const dataset = result.datasets.find((item) => item.id === datasetId) ?? result.datasets[0];
+  const pageEvidenceMatchesDataset = pageEvidenceDatasetId === dataset?.id;
+  const evidenceStatus = pageEvidenceMatchesDataset && pageEvidenceStatus !== undefined ? pageEvidenceStatus : dataset?.evidenceStatus ?? null;
+  const evidenceErrorCode = pageEvidenceMatchesDataset && pageEvidenceErrorCode !== undefined ? pageEvidenceErrorCode : dataset?.evidenceErrorCode ?? null;
+  const evidenceMode = dataset?.evidenceMode ?? null;
+  const evidenceState = evidenceStatusDetails(evidenceStatus, evidenceErrorCode, evidenceMode);
   useEffect(() => {
     const next = result.datasets[0]?.id ?? "";
     setDatasetId(next);
     setPage(1);
+    setPageEvidenceDatasetId(null);
+    setPageEvidenceStatus(undefined);
+    setPageEvidenceErrorCode(undefined);
   }, [result.id]);
   useEffect(() => {
     if (!dataset || dataset.format === "excel" || result.status === "missing") return;
     let active = true;
     setLoading(true);
+    setPageEvidenceDatasetId(dataset.id);
+    setPageEvidenceStatus(dataset.evidenceStatus);
+    setPageEvidenceErrorCode(dataset.evidenceErrorCode);
     api.getResultRecords(result.taskId, dataset.id, (page - 1) * 50, 50, query).then(
-      (response) => { if (active) { setRecords(response.items); setTotal(response.total); setError(null); setLoading(false); } },
+      (response) => {
+        if (active) {
+          setRecords(response.items);
+          setTotal(response.total);
+          setPageEvidenceDatasetId(dataset.id);
+          setPageEvidenceStatus(response.evidenceStatus === undefined ? dataset.evidenceStatus : response.evidenceStatus);
+          setPageEvidenceErrorCode(response.evidenceErrorCode === undefined ? dataset.evidenceErrorCode : response.evidenceErrorCode);
+          setError(null);
+          setLoading(false);
+        }
+      },
       (reason: Error) => { if (active) { setError(reason.message); setLoading(false); } },
     );
     return () => { active = false; };
-  }, [api, dataset, page, query, result.status, result.taskId]);
+  }, [api, dataset, page, query, refreshKey, result.status, result.taskId]);
   const exportData = async () => {
-    if (!dataset) return;
+    if (!dataset || !evidenceExportAvailable(evidenceStatus, evidenceErrorCode, evidenceMode)) return;
     try {
       const output = await api.exportResult(result.taskId, dataset.id, exportFormat);
       message.success(`已导出 ${output.recordCount} 条记录：${output.fileName}`);
@@ -1482,12 +1507,14 @@ function ResultViewer({ result }: { result: TaskResult }) {
     {result.status === "missing" && <Alert type="error" showIcon title="结果文件已不存在" description="索引仍保留，但原始结果文件已被移动或删除。" />}
     {result.status === "discovery_failed" && <Alert type="error" showIcon title="结果发现失败" description={result.errorMessage} />}
     {!result.datasets.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该任务没有可浏览的数据集" /> : <>
-      <Tabs activeKey={dataset?.id} onChange={(id) => { setDatasetId(id); setPage(1); }} items={result.datasets.map((item) => ({ key: item.id, label: `${datasetLabel(item)} (${item.recordCount})` }))} />
+      <Tabs activeKey={dataset?.id} onChange={(id) => { setDatasetId(id); setPage(1); setPageEvidenceDatasetId(null); setPageEvidenceStatus(undefined); setPageEvidenceErrorCode(undefined); }} items={result.datasets.map((item) => ({ key: item.id, label: `${datasetLabel(item)} (${item.recordCount})` }))} />
+      {evidenceState && <Alert className="status-alert" type={evidenceState.type} showIcon title={evidenceState.title} description={evidenceState.description} />}
       {dataset?.format === "excel" ? <Alert type="info" showIcon title="Excel 文件已归档" description="当前版本提供文件元数据与打开目录；表格预览需后续加入 Excel 读取能力。" /> : <>
         <Space className="result-toolbar" wrap>
           <Input.Search allowClear placeholder="搜索标题、正文或作者" onSearch={(value) => { setQuery(value); setPage(1); }} style={{ width: 320 }} />
           <Select value={exportFormat} onChange={setExportFormat} options={["jsonl", "json", "csv"].map((value) => ({ value, label: value.toUpperCase() }))} style={{ width: 110 }} />
-          <Button icon={<DownloadOutlined />} onClick={() => void exportData()}>导出</Button>
+          <Button onClick={() => setRefreshKey((value) => value + 1)}>刷新证据状态</Button>
+          <Button icon={<DownloadOutlined />} disabled={!evidenceExportAvailable(evidenceStatus, evidenceErrorCode, evidenceMode)} onClick={() => void exportData()}>导出</Button>
         </Space>
         {error ? <ErrorBlock message={error} /> : <Table<ResultRecord>
           rowKey={(record) => String(record.normalized.id ?? JSON.stringify(record.normalized))}
@@ -1516,6 +1543,35 @@ function recordColumns(dataset: ResultDataset) {
 
 function datasetLabel(dataset: ResultDataset): string {
   return { contents: "内容", comments: "评论", creators: "创作者", workbook: "Excel", unknown: "数据" }[dataset.type];
+}
+
+function evidenceStatusDetails(status: ResultDataset["evidenceStatus"], errorCode: ResultDataset["evidenceErrorCode"], mode: ResultDataset["evidenceMode"]) {
+  const details: Record<EvidenceStatus, { title: string; type: "success" | "info" | "warning" | "error"; description: string }> = {
+    verified: { title: "证据已验证", type: "success", description: "历史快照与当前来源一致。" },
+    changed: { title: "来源已变化", type: "warning", description: "显示和导出仍基于捕获时的历史快照。" },
+    missing: { title: "来源已缺失", type: "warning", description: "显示和导出仍基于捕获时的历史快照。" },
+    parse_error: { title: "来源无法解析", type: "error", description: "不会改用当前原始数据替代历史快照。" },
+    unverifiable: { title: "证据无法验证", type: "warning", description: "无法确认当前来源完整性，不会回退读取原始数据。" },
+    verification_required: { title: "需要验证", type: "warning", description: "当前来源尚未完成验证，不能视为已验证。" },
+    legacy_unverifiable: { title: "旧数据不可验证", type: "info", description: "此历史数据集没有版本化证据。" },
+  };
+  const fallback = { title: "未知证据状态，需验证", type: "warning" as const, description: "桌面版本无法识别该状态，已按需验证处理。" };
+  const detail = isEvidenceStatus(status) ? details[status] : fallback;
+  const modeMissing = mode === null || mode === undefined;
+  const modeUnknown = !modeMissing && !isEvidenceMode(mode);
+  const unavailable = errorCode === "EVIDENCE_UNAVAILABLE";
+  const metadataMissing = errorCode === "EVIDENCE_METADATA_MISSING";
+  return {
+    title: unavailable ? "证据不可用" : metadataMissing ? "证据元数据不完整" : modeMissing ? "证据模式缺失，需验证" : modeUnknown ? "未知证据模式，需验证" : detail.title,
+    type: unavailable ? "error" as const : modeMissing || modeUnknown || metadataMissing ? "warning" as const : detail.type,
+    description: <>{unavailable ? "证据暂不可用，不会使用原始数据替代。" : modeMissing || modeUnknown ? "桌面版本无法确认该证据模式，已按需验证处理。" : detail.description}{errorCode && <> <Typography.Text code>{errorCode}</Typography.Text></>}</>,
+  };
+}
+
+function evidenceExportAvailable(status: ResultDataset["evidenceStatus"], errorCode: ResultDataset["evidenceErrorCode"], mode: ResultDataset["evidenceMode"]): boolean {
+  // Verification warnings keep immutable snapshots, but a missing/unknown
+  // mode/status or any evidence metadata error cannot safely promise an export.
+  return isEvidenceMode(mode) && isEvidenceStatus(status) && errorCode === null;
 }
 
 function resultStatusTag(status: TaskResult["status"]) {

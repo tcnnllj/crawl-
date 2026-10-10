@@ -781,7 +781,15 @@ export class MockTaskApiClient implements TaskApiClient {
     await this.getTaskResult(taskId);
     if (datasetId !== "dataset_mock_contents") throw new ApiError("RESULT_NOT_FOUND", "结果数据集不存在。");
     const records = mockRecords.filter((item) => JSON.stringify(item.normalized).toLowerCase().includes(query.toLowerCase()));
-    return { datasetId, offset, limit, total: records.length, items: structuredClone(records.slice(offset, offset + limit)) };
+    return {
+      datasetId,
+      offset,
+      limit,
+      total: records.length,
+      items: structuredClone(records.slice(offset, offset + limit)),
+      evidenceStatus: "verified",
+      evidenceErrorCode: null,
+    };
   }
 
   async exportResult(taskId: string, datasetId: string, format: "json" | "jsonl" | "csv"): Promise<ResultExport> {
@@ -939,7 +947,17 @@ export class MockTaskApiClient implements TaskApiClient {
       discoveredAt: task.finishedAt ?? task.createdAt,
       errorMessage: null,
       recordCount: mockRecords.length,
-      datasets: [{ id: "dataset_mock_contents", type: "contents", format: "jsonl", recordCount: mockRecords.length, parseErrors: 0 }],
+      datasets: [{
+        id: "dataset_mock_contents",
+        type: "contents",
+        format: "jsonl",
+        recordCount: mockRecords.length,
+        parseErrors: 0,
+        evidenceMode: "managed",
+        evidenceStatus: "verified",
+        evidenceVersions: mockRecords.length,
+        evidenceErrorCode: null,
+      }],
     }];
   }
 
