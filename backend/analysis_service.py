@@ -254,9 +254,13 @@ class AnalysisService:
         total: int | None = None
         seen_ids: set[str] = set()
         while len(records) < limit:
-            page, page_total = self.result_service.get_records(
-                request.task_id, request.dataset_id, offset, min(self.PAGE_SIZE, limit - len(records)), ""
-            )
+            arguments = (request.task_id, request.dataset_id, offset, min(self.PAGE_SIZE, limit - len(records)), "")
+            if hasattr(self.result_service, "get_records_page"):
+                page, page_total, _status, error = self.result_service.get_records_page(*arguments)
+                if error == "EVIDENCE_METADATA_CORRUPT":
+                    raise AnalysisServiceError("ANALYSIS_INVALID_INPUT")
+            else:
+                page, page_total = self.result_service.get_records(*arguments)
             if not isinstance(page_total, int) or page_total < 0:
                 raise AnalysisServiceError("ANALYSIS_INVALID_INPUT")
             total = page_total

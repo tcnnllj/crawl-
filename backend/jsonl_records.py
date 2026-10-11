@@ -41,6 +41,7 @@ from typing import Any, Iterator
 
 KIND_RECORD = "record"
 KIND_PARSE_ERROR = "parse_error"
+MAX_VERIFICATION_SPAN_BYTES = 1024 * 1024
 
 _UTF8_BOM = b"\xef\xbb\xbf"
 
@@ -139,6 +140,9 @@ def read_span_record(path: Path, byte_start: int, byte_end: int) -> dict[str, An
     (json.JSONDecodeError / ValueError when the span no longer parses as a
     JSON object, e.g. after a whole-file rewrite).
     """
+    if (type(byte_start) is not int or type(byte_end) is not int
+            or byte_start < 0 or not 0 < byte_end - byte_start <= MAX_VERIFICATION_SPAN_BYTES):
+        raise ValueError("captured span exceeds bounded verification limits")
     with path.open("rb") as stream:
         stream.seek(byte_start)
         content = stream.read(byte_end - byte_start)

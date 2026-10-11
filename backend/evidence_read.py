@@ -29,7 +29,7 @@ from .evidence import (
     EvidenceVersion,
     snapshot_projection,
 )
-from .evidence_repository import SQLiteEvidenceRepository, worst_integrity_status
+from .evidence_repository import SQLiteEvidenceRepository, validate_capture_manifest, worst_integrity_status
 from .result import ResultFile
 
 
@@ -75,14 +75,19 @@ class EvidenceReadService:
                 # managed dataset degrade to the legacy raw read.
                 raise EvidenceUnavailable("managed evidence repository is unavailable") from exc
         records: list[tuple[int, dict[str, Any], dict[str, Any], EvidenceReference | None]] = []
+        validation = validate_capture_manifest(file, dataset)
         observed: list[str] = []
         structural_issue = False
         start = file.start_record
         end = file.start_record + file.record_count
+        if validation.error_code == "EVIDENCE_METADATA_CORRUPT":
+            # A corrupt count is not permission to allocate millions of
+            # placeholders; retain proved history plus a bounded gap record.
+            end = min(end, start + len(dataset.versions) + 1)
         wanted_text = wanted.casefold().strip()
         for ordinal in range(start, end):
             row = dataset.versions.get(ordinal)
-            if row is None or row.dataset_id != file.id:
+            if row is None or ordinal in validation.unsafe_ordinals:
                 # Fail closed: no raw-source fallback for a managed dataset
                 # with a missing capture row.
                 structural_issue = True
@@ -117,6 +122,8 @@ class EvidenceReadService:
                 continue
             current = dataset.verifications.get(row.evidence_version_id)
             status = current.integrity_status if current else row.integrity_status
+            if validation.force_unverifiable and status == EvidenceIntegrityStatus.VERIFIED.value:
+                status = EvidenceIntegrityStatus.UNVERIFIABLE.value
             observed.append(status)
             evidence = EvidenceReference(
                 evidence_id=row.evidence_id,
@@ -129,6 +136,10 @@ class EvidenceReadService:
                 continue
             records.append((ordinal, normalized, raw, evidence))
         status, error_code = self._dataset_state(dataset, observed, structural_issue)
+        if validation.error_code:
+            status, error_code = EvidenceIntegrityStatus.UNVERIFIABLE.value, validation.error_code
+        elif validation.force_unverifiable and status == EvidenceIntegrityStatus.VERIFIED.value:
+            status = EvidenceIntegrityStatus.UNVERIFIABLE.value
         return ManagedRead(
             records=records, total=len(records), status=status,
             error_code=error_code, structural_issue=structural_issue,

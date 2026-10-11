@@ -34,6 +34,7 @@ from uuid import uuid4
 from .evidence import (
     CurrentSourceObservation,
     EvidenceIntegrityStatus,
+    EvidenceMetadataCorrupt,
     EvidenceMetadataMissing,
     EvidenceReference,
     EvidenceUnavailable,
@@ -43,9 +44,11 @@ from .evidence_read import EvidenceReadService, ManagedRead
 from .evidence_repository import (
     ManagedDataset,
     SQLiteEvidenceRepository,
+    validate_capture_manifest,
 )
 from .evidence_verify import EvidenceVerificationService, VerificationOutcome
 from .legacy_reader import LegacyResultReader
+from .locator_policy import LocatorPersistencePolicy
 from .redactor import redact_text
 from .safe_serializer import project
 from .path_safety import (
@@ -202,6 +205,8 @@ class ResultService:
                     # Legacy files never touch the Evidence layer (no marker
                     # writes that would fake a managed classification).
                     continue
+                if LocatorPersistencePolicy.blocked(file.path):
+                    continue
                 try:
                     # Authoritative dataset observation: marker missing,
                     # every version of THIS result file missing (dataset_id
@@ -296,21 +301,35 @@ class ResultService:
         """Managed read: refresh current observations (bounded), then project
         history from EvidenceReadService ONLY."""
         dataset = self._load_managed(file)
+        validation = validate_capture_manifest(file, dataset)
+        if not dataset.versions and validation.error_code not in {
+            "EVIDENCE_METADATA_CORRUPT", "EVIDENCE_LOCATOR_UNSAFE",
+            "EVIDENCE_MIGRATION_AMBIGUOUS",
+        }:
+            # With no history, preserve the existing ownership and unsupported
+            # format errors; a metadata failure cannot admit an outside path.
+            self._indexed_path(file)
+            if file.format == "excel":
+                raise ResultParseError("Excel preview is unavailable in this build")
+        if validation.error_code or validation.force_unverifiable:
+            # Damaged metadata must not be refreshed into optimistic verified
+            # observations. Historical projection proves each row separately.
+            read = self.read_service.read(file, adapter, wanted, dataset=dataset)
+            if validation.error_code == "EVIDENCE_METADATA_CORRUPT":
+                try:
+                    self.evidence_repository.observe_dataset(
+                        file.id, task_id=file.task_id, dataset_type=file.dataset_type,
+                        status=EvidenceIntegrityStatus.UNVERIFIABLE.value,
+                        source_locator=str(file.path),
+                    )
+                except Exception:
+                    pass
+            return read
         path: Path | None
         try:
             path = self._indexed_path(file)
         except ResultFileMissingError:
             path = None
-        if not dataset.versions:
-            # No immutable snapshots exist at all: preserve the legacy error
-            # contract (a managed dataset can never project raw content, and
-            # an empty "read" would silently look like zero records).
-            if path is None:
-                raise ResultFileMissingError(
-                    "Indexed result file is outside a trusted result directory."
-                )
-            if file.format == "excel":
-                raise ResultParseError("Excel preview is unavailable in this build")
         dataset = self._refresh_observations(file, path, dataset)
         read = self.read_service.read(
             file, adapter, wanted, dataset=dataset
@@ -423,6 +442,7 @@ class ResultService:
             ResultService._marker_with_observation_status(dataset.marker, status),
             dataset.versions,
             verifications,
+            dataset.version_rows,
         )
 
     @staticmethod
@@ -446,6 +466,7 @@ class ResultService:
             ResultService._marker_with_observation_status(dataset.marker, outcome.status),
             dataset.versions,
             verifications,
+            dataset.version_rows,
         )
 
     @staticmethod
@@ -491,39 +512,8 @@ class ResultService:
         except Exception as exc:
             raise EvidenceUnavailable("managed evidence repository is unavailable") from exc
         marker = dataset.marker
-        # Quarantined migration history is a specific, stronger state than a
-        # missing live manifest. It remains visible until a successful fresh
-        # capture creates a concrete ResultFile-scoped replacement.
-        if marker and marker.get("error_code") == "EVIDENCE_MIGRATION_AMBIGUOUS":
-            return marker["status"], count
-        if marker is None or dataset.manifest is None:
-            raise EvidenceMetadataMissing("managed evidence marker or capture manifest is missing")
-        start = file.start_record
-        end = file.start_record + file.record_count
-        owned = {
-            row.record_ordinal: row
-            for row in dataset.versions.values()
-            if row.dataset_id == file.id and start <= row.record_ordinal < end
-        }
-        capture_failed = dataset.manifest.get("capture_status") == "failed"
-        missing_owned_row = any(ordinal not in owned for ordinal in range(start, end))
-        corrupt_snapshot = False
-        for row in owned.values():
-            snapshot = row.snapshot()
-            if not isinstance(snapshot, dict) or not snapshot:
-                corrupt_snapshot = True
-                break
-        # An initial failed capture can legitimately have no snapshots while
-        # its failed manifest and non-verified marker describe that outcome.
-        # A failed re-capture with a partial retained set is still corruption:
-        # it must not use the newer failed manifest to excuse missing rows.
-        structural_issue = corrupt_snapshot or (
-            missing_owned_row and not (capture_failed and not owned)
-        )
-        if structural_issue:
-            # Do not let a summary verify the surviving rows and overwrite a
-            # missing/corrupt owned row with an optimistic marker. Persist a
-            # best-effort downgrade and surface explicit metadata corruption.
+        validation = validate_capture_manifest(file, dataset)
+        if validation.error_code == "EVIDENCE_METADATA_CORRUPT":
             try:
                 self.evidence_repository.observe_dataset(
                     file.id, task_id=task_id, dataset_type=file.dataset_type,
@@ -532,7 +522,20 @@ class ResultService:
                 )
             except Exception:
                 pass
-            raise EvidenceMetadataMissing("managed evidence capture is incomplete or corrupt")
+            raise EvidenceMetadataCorrupt("managed capture metadata is inconsistent")
+        if validation.error_code == "EVIDENCE_LOCATOR_UNSAFE":
+            return EvidenceIntegrityStatus.UNVERIFIABLE.value, count
+        # Quarantined migration history is a specific, stronger state than a
+        # missing live manifest. It remains visible until a successful fresh
+        # capture creates a concrete ResultFile-scoped replacement.
+        if marker and marker.get("error_code") == "EVIDENCE_MIGRATION_AMBIGUOUS":
+            return marker["status"], count
+        if validation.error_code:
+            raise EvidenceMetadataMissing("managed evidence marker or capture manifest is missing")
+        if validation.force_unverifiable:
+            status = marker["status"]
+            return (status if status != EvidenceIntegrityStatus.VERIFIED.value else EvidenceIntegrityStatus.UNVERIFIABLE.value), count
+        owned = dataset.versions
         try:
             path = self._indexed_path(file)
         except ResultFileMissingError:
@@ -708,7 +711,7 @@ class ResultService:
                         directory = assert_contained_without_reparse(
                             root, directory / file.format
                         )
-                    path = ensure_file_target(directory, file.path)
+                    path = LocatorPersistencePolicy.resolve(file.path, directory)
                 except PathSafetyError:
                     continue
                 if path.is_file():
@@ -718,7 +721,7 @@ class ResultService:
                 output_root = ensure_directory(
                     task_root, task.output_directory / "engine-output"
                 )
-                path = ensure_file_target(output_root, file.path)
+                path = LocatorPersistencePolicy.resolve(file.path, output_root)
                 if path.name == "records.jsonl" and path.parent == output_root and path.is_file():
                     return path
             except (PathSafetyError, ResultExportError):

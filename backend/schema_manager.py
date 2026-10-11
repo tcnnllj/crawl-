@@ -34,6 +34,8 @@ import sqlite3
 import threading
 from pathlib import Path
 
+from .locator_policy import LocatorPersistencePolicy
+
 SCHEMA_VERSION = 15
 
 EVIDENCE_TABLE_DDL = (
@@ -483,18 +485,42 @@ def _rebuild_evidence_namespace_v15(connection: sqlite3.Connection) -> None:
     connection.execute("CREATE INDEX idx_evidence_verifications_status ON evidence_verifications(integrity_status)")
 
 
+def _protect_persisted_locators(connection: sqlite3.Connection) -> None:
+    """Idempotent v15 security repair, including already-upgraded databases.
+
+    Secure deletion removes replaced locator bytes from SQLite cells. Schema
+    version stays v15: no table/column is added by this representation repair.
+    """
+    for table, column in (("result_files", "path"), ("evidence_captures", "source_locator"),
+                          ("evidence_verifications", "current_source_locator")):
+        if not _has_table(connection, table):
+            continue
+        for row in connection.execute(f"SELECT rowid, {column} FROM {table}").fetchall():
+            previous = row[column]
+            safe = LocatorPersistencePolicy.persist(previous)
+            if safe != previous:
+                connection.execute(f"UPDATE {table} SET {column}=? WHERE rowid=?", (safe, row["rowid"]))
+
+
 def migrate(path: Path | str) -> None:
     """Bring the database at ``path`` to the current schema version.
 
-    Idempotent: already-migrated databases are a no-op.  A database at a
+    Idempotent: already-migrated databases receive locator security repair. A database at a
     NEWER version raises (fail closed, never downgrade).
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=10)
     try:
+        connection.execute("PRAGMA secure_delete=ON")
         _migrate(connection)
         connection.commit()
+        # A WAL from an older writer can retain replaced locator pages.
+        checkpoint = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if checkpoint and checkpoint[0]:
+            # The repair is committed, but an old reader still pins secret
+            # pages. Refuse startup until it closes and a retry can truncate.
+            raise RuntimeError("Database locator cleanup is waiting for another reader; close it and retry.")
     except Exception:
         connection.rollback()
         raise
@@ -513,6 +539,8 @@ def _migrate(connection: sqlite3.Connection) -> None:
     if version > SCHEMA_VERSION:
         raise RuntimeError(f"unsupported database schema version: {version}")
     if version == SCHEMA_VERSION:
+        connection.execute("BEGIN IMMEDIATE")
+        _protect_persisted_locators(connection)
         return
     connection.execute("BEGIN IMMEDIATE")
     if version < 1:
@@ -844,6 +872,7 @@ def _migrate(connection: sqlite3.Connection) -> None:
         for name in ("engine_id", "engine_version"):
             if name not in attempt_columns:
                 connection.execute(f"ALTER TABLE research_attempts ADD COLUMN {name} TEXT")
+    _protect_persisted_locators(connection)
     connection.execute("PRAGMA user_version = 15")
     connection.commit()
 

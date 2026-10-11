@@ -123,6 +123,12 @@ class EvidenceMetadataMissing(EvidenceError):
     code = "EVIDENCE_METADATA_MISSING"
 
 
+class EvidenceMetadataCorrupt(EvidenceMetadataMissing):
+    """Capture metadata contradicts its ResultFile or immutable provenance."""
+
+    code = "EVIDENCE_METADATA_CORRUPT"
+
+
 @dataclass(frozen=True)
 class EvidenceProvenance:
     """Where and by what this record was captured; never fabricated for history."""
@@ -258,6 +264,8 @@ class EvidenceVersion:
     physical_line: int | None = None
     source_byte_start: int | None = None
     source_byte_end: int | None = None
+    # Migration preserves the old snapshot namespace without rewriting history.
+    legacy_dataset_id: str | None = None
 
     def snapshot(self) -> dict[str, Any] | None:
         if not self.snapshot_json:

@@ -33,6 +33,7 @@ in-memory registry.
 """
 from __future__ import annotations
 
+import codecs
 import json
 from dataclasses import dataclass
 from hashlib import sha256
@@ -51,18 +52,23 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _hash_bytes_streaming(text: str) -> str:
+def _hash_bytes_streaming(text: str) -> tuple[str, int]:
     """SHA-256 over the FULL original UTF-8 bytes, consumed in bounded chunks.
 
     SHA-256 is incremental, so digest.update over sequential slices equals
     hashing the complete byte string - nothing is truncated or re-framed.
     """
     digest = sha256()
-    encoded = text.encode("utf-8")
-    step = 64 * 1024
-    for start in range(0, len(encoded), step):
-        digest.update(encoded[start:start + step])
-    return digest.hexdigest()
+    encoder = codecs.getincrementalencoder("utf-8")()
+    encoded_length = 0
+    step = 4096
+    for start in range(0, len(text), step):
+        encoded = encoder.encode(text[start:start + step])
+        digest.update(encoded)
+        encoded_length += len(encoded)
+    final = encoder.encode("", final=True)
+    digest.update(final)
+    return digest.hexdigest(), encoded_length + len(final)
 
 
 def full_record_id(value: Any) -> str | None:
@@ -87,7 +93,7 @@ def display_record_id(value: Any) -> str | None:
     full = full_record_id(value)
     if full is None:
         return None
-    text = redact_text(full)
+    text = redact_text(full[:MAX_DISPLAY_RECORD_ID_BYTES + 1])
     encoded = text.encode("utf-8")
     if len(encoded) <= MAX_DISPLAY_RECORD_ID_BYTES:
         return text or None
@@ -102,11 +108,10 @@ def source_identity_digest(platform: str, dataset_type: str, full_id: str) -> st
     byte length is carried, so distinct full IDs always produce distinct
     digests (SHA-256 collision resistance) without ever truncating first.
     """
-    encoded_length = len(full_id.encode("utf-8"))
+    streaming, encoded_length = _hash_bytes_streaming(full_id)
     if encoded_length <= MAX_IDENTITY_INPUT_BYTES:
         canonical = _canonical(["platform-record", platform, dataset_type, full_id])
         return sha256(canonical.encode("utf-8")).hexdigest()
-    streaming = _hash_bytes_streaming(full_id)
     canonical = _canonical(
         ["platform-record-hashed", platform, dataset_type, streaming, encoded_length]
     )

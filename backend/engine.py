@@ -35,6 +35,7 @@ from .runtime import (
     ProcessSpec,
     RuntimeResolver,
 )
+from .safe_serializer import SafePolicy, project
 from .task import TERMINAL_STATUSES
 
 if TYPE_CHECKING:
@@ -1279,6 +1280,17 @@ class _YtDlpRuntimeParser:
         return None
 
 
+ENGINE_METADATA_POLICY = SafePolicy(
+    max_depth=16,
+    max_nodes=4096,
+    max_mapping_items=512,
+    max_sequence_items=1024,
+    max_string_bytes=32 * 1024,
+    max_total_bytes=32 * 1024,
+)
+ENGINE_OUTPUT_MAX_BYTES = 64 * 1024
+
+
 @dataclass
 class _YtDlpRun:
     id: str
@@ -1423,11 +1435,14 @@ class YtDlpAdapter:
         metadata = self._metadata(run.process.stdout_buffer)
         if metadata is None:
             return
-        from .contract import sanitize_recursive
+        projection = project(metadata, policy=ENGINE_METADATA_POLICY)
+        # An incomplete projection cannot become a complete, verified result.
+        if projection.truncated or not isinstance(projection.value, dict):
+            raise ValueError("Optional engine metadata exceeds safe persistence limits.")
+        safe_metadata = projection.value
 
         def value(name: str) -> Any:
-            item = metadata.get(name)
-            return sanitize_recursive(item) if item is not None else None
+            return safe_metadata.get(name)
 
         record = {
             "task_id": run.task_directory.name,
@@ -1445,13 +1460,16 @@ class YtDlpAdapter:
             "video_comment": value("comment_count"),
             "video_favorite_count": None,
             "video_share_count": value("repost_count"),
-            "source": sanitize_recursive(metadata),
+            "source": safe_metadata,
         }
+        payload = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
+        if len(payload) > ENGINE_OUTPUT_MAX_BYTES:
+            raise ValueError("Optional engine output exceeds safe persistence limits.")
         output_root = ensure_directory(run.task_directory, run.task_directory / "engine-output", create=True)
         target = ensure_file_target(output_root, output_root / "records.jsonl")
         temporary = ensure_file_target(output_root, output_root / ".records.jsonl.tmp")
         try:
-            temporary.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+            temporary.write_bytes(payload)
             ensure_file_target(output_root, temporary)
             ensure_file_target(output_root, target)
             temporary.replace(target)

@@ -35,6 +35,7 @@ from .evidence import (
     sanitize_record,
 )
 from .evidence_repository import ManagedDataset, SQLiteEvidenceRepository, worst_integrity_status
+from .jsonl_records import MAX_VERIFICATION_SPAN_BYTES
 from .record_readers import (
     FORMAT_EXCEL,
     FORMAT_JSONL,
@@ -147,7 +148,15 @@ class EvidenceVerificationService:
         observed: list[str] = []
         bounded = True
         for row in owned:
-            if row.source_byte_start is None:
+            if row.content_hash is None:
+                # An incomplete capture has no comparison proof. Reading its
+                # potentially oversized source span cannot improve integrity.
+                status = EvidenceIntegrityStatus.UNVERIFIABLE.value
+                observed.append(status)
+                changes.append((row.evidence_version_id, status, None))
+                continue
+            if (row.source_byte_start is None or type(row.source_byte_end) is not int
+                    or row.source_byte_end - row.source_byte_start > MAX_VERIFICATION_SPAN_BYTES):
                 # Migrated v13 row without byte-span provenance: the stored
                 # observation cannot be re-established without a file scan.
                 status = EvidenceIntegrityStatus.VERIFICATION_REQUIRED.value

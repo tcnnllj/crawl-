@@ -37,7 +37,7 @@ _SENSITIVE_KEYS = {
     "auth_token", "authorization", "b_lsid", "b_nut", "bearer_token", "bili_jct",
     "buvid", "buvid3", "buvid4", "buvid_fp", "buvid_fp_plain", "client_secret",
     "cookie", "cookies", "credential", "credentials", "dedeuserid_ckmd5", "key",
-    "model_api_key", "passwd", "password", "private_key", "proxy_password", "ptoken",
+    "model_api_key", "my_token", "passwd", "password", "private_key", "proxy_password", "ptoken",
     "refresh_token", "secret", "secret_key", "sessdata", "session", "session_id",
     "sessionid", "set_cookie", "sig", "sign", "signature", "stoken", "token",
     "upsig", "web_session", "x_access_token", "x_api_key", "x_auth_token",

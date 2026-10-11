@@ -43,7 +43,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
-from .evidence import CurrentSourceObservation, EvidenceIntegrityStatus, EvidenceVersion
+from .evidence import SCHEMA_VERSION, CurrentSourceObservation, EvidenceIntegrityStatus, EvidenceVersion, content_fingerprint
+from .locator_policy import LocatorPersistencePolicy
+from .jsonl_records import MAX_VERIFICATION_SPAN_BYTES
+from .result import ResultFile
 from .schema_manager import migrate
 
 CAPTURE_CREATED = "created"
@@ -66,6 +69,115 @@ class ManagedDataset:
     marker: dict | None
     versions: dict[int, EvidenceVersion]  # by record_ordinal
     verifications: dict[str, CurrentSourceObservation]  # by evidence_version_id
+    version_rows: tuple[EvidenceVersion, ...] = ()
+
+
+@dataclass(frozen=True)
+class CaptureManifestValidation:
+    error_code: str | None = None
+    unsafe_ordinals: frozenset[int] = frozenset()
+    force_unverifiable: bool = False
+
+
+def validate_capture_manifest(file: ResultFile, dataset: ManagedDataset) -> CaptureManifestValidation:
+    """One consistency boundary for every managed projection and summary.
+
+    Detects contradictory metadata, not a coordinated rewrite by a database
+    writer. Migrated snapshots retain their original dataset namespace.
+    """
+    rows = dataset.version_rows or tuple(dataset.versions.values())
+    manifest, marker = dataset.manifest, dataset.marker
+    start, end = file.start_record, file.start_record + file.record_count
+    unsafe: set[int] = set()
+    corrupt = False
+    oversized_span = False
+    incomplete_hash = False
+    seen: set[int] = set()
+    statuses = {status.value for status in EvidenceIntegrityStatus}
+    for row in rows:
+        ordinal = row.record_ordinal
+        owned = (row.dataset_id == file.id and row.task_id == file.task_id
+                 and row.dataset_type == file.dataset_type
+                 and type(ordinal) is int and start <= ordinal < end)
+        if ordinal in seen:
+            owned = False
+        seen.add(ordinal)
+        # Check before parsing: corrupt SQLite content must not allocate an
+        # unbounded JSON tree. Historical v11 had a 16k-character budget.
+        try:
+            snapshot = row.snapshot() if row.snapshot_json and len(row.snapshot_json) <= 65536 else None
+        except (TypeError, ValueError, RecursionError):
+            snapshot = None
+        incomplete_hash = incomplete_hash or row.content_hash is None
+        expected_dataset = row.legacy_dataset_id or file.id
+        expected = {
+            "schemaVersion": SCHEMA_VERSION, "taskId": row.task_id,
+            "datasetId": expected_dataset, "datasetType": row.dataset_type,
+            "recordOrdinal": ordinal, "logicalIdentity": row.logical_identity,
+            "platform": row.platform, "platformRecordId": row.platform_record_id, "engineId": row.engine_id,
+            "engineVersion": row.engine_version, "operation": row.operation,
+            "capturedAt": row.captured_at.isoformat(), "contentHash": row.content_hash,
+        }
+        provenance_ok = isinstance(snapshot, dict) and all(snapshot.get(key) == value for key, value in expected.items())
+        if provenance_ok and (row.legacy_dataset_id is None or "evidenceId" in snapshot):
+            provenance_ok = snapshot.get("evidenceId") == row.evidence_id
+        if provenance_ok and "rawSanitized" in snapshot:
+            raw = snapshot["rawSanitized"]
+            try:
+                provenance_ok = (isinstance(raw, dict) and row.content_hash is not None
+                                 and content_fingerprint(raw) == row.content_hash)
+            except (TypeError, ValueError, RecursionError):
+                provenance_ok = False
+        if not owned or row.schema_version != SCHEMA_VERSION or not provenance_ok:
+            unsafe.add(ordinal)
+            corrupt = True
+        if row.source_byte_start is not None or row.source_byte_end is not None:
+            if (type(row.source_byte_start) is not int or type(row.source_byte_end) is not int
+                    or row.source_byte_start < 0 or row.source_byte_end <= row.source_byte_start
+                    or type(row.physical_line) is not int or row.physical_line < 1):
+                unsafe.add(ordinal)
+                corrupt = True
+            elif row.source_byte_end - row.source_byte_start > MAX_VERIFICATION_SPAN_BYTES:
+                oversized_span = True
+        observation = dataset.verifications.get(row.evidence_version_id)
+        if (row.integrity_status not in statuses or (observation and (
+                observation.integrity_status not in statuses
+                or observation.evidence_version_id != row.evidence_version_id))):
+            corrupt = True
+    if marker is not None and (
+            marker.get("dataset_id") != file.id or marker.get("task_id") != file.task_id
+            or marker.get("dataset_type") != file.dataset_type or marker.get("status") not in statuses):
+        corrupt = True
+    ambiguous = marker and marker.get("error_code") == "EVIDENCE_MIGRATION_AMBIGUOUS"
+    if manifest is not None:
+        native = manifest.get("legacy_dataset_id") is None
+        if (manifest.get("dataset_id") != file.id or manifest.get("task_id") != file.task_id
+                or manifest.get("dataset_type") != file.dataset_type
+                or manifest.get("capture_status") not in {CAPTURE_CREATED, CAPTURE_FAILED}
+                or manifest.get("schema_version") != SCHEMA_VERSION
+                or type(manifest.get("record_count")) is not int or manifest["record_count"] < 0
+                or not isinstance(manifest.get("capture_id"), str) or not manifest["capture_id"]
+                or (native and manifest["capture_id"] != f"capture_{file.id}")):
+            corrupt = True
+        if native and manifest.get("source_format") != file.format:
+            corrupt = True
+        if manifest.get("capture_status") == CAPTURE_CREATED:
+            if manifest.get("record_count") != file.record_count or len(rows) != file.record_count or len(seen) != file.record_count:
+                corrupt = True
+        elif manifest.get("capture_status") == CAPTURE_FAILED:
+            if manifest.get("record_count") != 0 or (rows and (len(rows) != file.record_count or len(seen) != file.record_count)):
+                corrupt = True
+    elif rows and (len(rows) != file.record_count or len(seen) != file.record_count):
+        corrupt = True
+    if corrupt:
+        return CaptureManifestValidation("EVIDENCE_METADATA_CORRUPT", frozenset(unsafe), True)
+    if LocatorPersistencePolicy.blocked(file.path):
+        return CaptureManifestValidation("EVIDENCE_LOCATOR_UNSAFE", frozenset(unsafe), True)
+    if ambiguous:
+        return CaptureManifestValidation("EVIDENCE_MIGRATION_AMBIGUOUS", frozenset(unsafe), True)
+    if manifest is None or marker is None:
+        return CaptureManifestValidation("EVIDENCE_METADATA_MISSING", frozenset(unsafe), True)
+    return CaptureManifestValidation(force_unverifiable=incomplete_hash or oversized_span or manifest["capture_status"] == CAPTURE_FAILED)
 
 
 class SQLiteEvidenceRepository:
@@ -128,6 +240,7 @@ class SQLiteEvidenceRepository:
             physical_line=row["physical_line"] if "physical_line" in row.keys() else None,
             source_byte_start=row["source_byte_start"] if "source_byte_start" in row.keys() else None,
             source_byte_end=row["source_byte_end"] if "source_byte_end" in row.keys() else None,
+            legacy_dataset_id=row["legacy_dataset_id"] if "legacy_dataset_id" in row.keys() else None,
         )
 
     @staticmethod
@@ -175,6 +288,7 @@ class SQLiteEvidenceRepository:
         version" of the same task range.  UNIQUE(dataset_id, record_ordinal)
         remains the database-level last protection.
         """
+        source_locator = LocatorPersistencePolicy.persist(source_locator)
         values = list(versions)
         if any(
             version.dataset_id != dataset_id
@@ -309,6 +423,7 @@ class SQLiteEvidenceRepository:
         any) remain readable history - the dataset state just never pretends
         to be verified.
         """
+        source_locator = LocatorPersistencePolicy.persist(source_locator)
         captured_iso = captured_at.isoformat()
         with self._lock:
             connection = self._connect()
@@ -324,6 +439,7 @@ class SQLiteEvidenceRepository:
                     captured_at=captured_iso, updated_at=captured_iso,
                     source_size=source_size, source_mtime_ns=source_mtime_ns,
                     preserve_migration_ambiguity=True,
+                    error_code="EVIDENCE_LOCATOR_UNSAFE" if source_locator and LocatorPersistencePolicy.blocked(source_locator) else None,
                 )
                 self._upsert_manifest(
                     connection, dataset_id=dataset_id, task_id=task_id,
@@ -425,6 +541,7 @@ class SQLiteEvidenceRepository:
         is the current file's last ordinal; only rows under this exact
         dataset_id move to missing.
         """
+        source_locator = LocatorPersistencePolicy.persist(source_locator)
         values = list(updates)
         verified_at = _now()
         with self._lock:
@@ -554,11 +671,28 @@ class SQLiteEvidenceRepository:
         dataset already classified managed.  Repository failures propagate to
         the caller, which fails closed (never raw fallback).
         """
-        versions = {row.record_ordinal: row for row in self.list_versions(dataset_id)}
-        verifications = self.verifications_for_dataset(dataset_id)
-        marker = self.get_dataset_marker(dataset_id)
-        manifest = self.get_capture_manifest(dataset_id)
-        return ManagedDataset(manifest, marker, versions, verifications)
+        with self._connect() as connection:
+            connection.execute("BEGIN")
+            rows = tuple(self._row_to_version(row) for row in connection.execute(
+                "SELECT * FROM evidence_versions WHERE dataset_id=? ORDER BY record_ordinal", (dataset_id,)
+            ).fetchall())
+            verifications = {row["evidence_version_id"]: self._row_to_verification(row)
+                for row in connection.execute(
+                    """SELECT r.* FROM evidence_verifications r JOIN evidence_versions v
+                       ON r.evidence_version_id=v.evidence_version_id WHERE v.dataset_id=?""", (dataset_id,)
+                ).fetchall()}
+            marker_row = connection.execute("SELECT * FROM evidence_datasets WHERE dataset_id=?", (dataset_id,)).fetchone()
+            # A moved native dataset_id is still identifiable by its product
+            # capture ID; load it solely to reject the contradiction.
+            manifests = connection.execute(
+                "SELECT * FROM evidence_captures WHERE dataset_id=? OR capture_id=?",
+                (dataset_id, f"capture_{dataset_id}"),
+            ).fetchall()
+            manifest = dict(manifests[0]) if manifests else None
+            if len(manifests) > 1:
+                manifest["capture_status"] = "conflicting-manifests"
+            return ManagedDataset(manifest, dict(marker_row) if marker_row else None,
+                                  {row.record_ordinal: row for row in rows}, verifications, rows)
 
     def dataset_status(self, dataset_id: str) -> tuple[str, int]:
         """Authoritative dataset-level state plus immutable version count.

@@ -42,7 +42,7 @@ from .platforms import get_platform_adapter, list_platforms
 from .runtime import ProcessManager, RuntimeResolver
 from .result import ResultError
 from .result_repository import SQLiteResultRepository
-from .evidence import EvidenceMetadataMissing, EvidenceUnavailable
+from .evidence import EvidenceError, EvidenceMetadataMissing, EvidenceUnavailable
 from .evidence_repository import SQLiteEvidenceRepository
 from .result_service import ResultService
 from .schema_manager import migrate
@@ -628,6 +628,10 @@ def create_app(
         }.get(exc.code, 500)
         return JSONResponse({"error": {"code": exc.code, "message": str(exc)}}, status_code=status)
 
+    @app.exception_handler(EvidenceError)
+    async def evidence_error_handler(_request: Request, exc: EvidenceError):
+        return JSONResponse({"error": {"code": exc.code, "message": "Managed evidence is unavailable or inconsistent."}}, status_code=409)
+
     @app.exception_handler(AccountOperationError)
     async def account_error_handler(_request: Request, exc: AccountOperationError):
         return JSONResponse(
@@ -1121,9 +1125,9 @@ def create_app(
                 dataset.evidence_status = "unverifiable"
                 dataset.evidence_error_code = "EVIDENCE_UNAVAILABLE"
                 continue
-            except EvidenceMetadataMissing:
+            except EvidenceMetadataMissing as exc:
                 dataset.evidence_status = "unverifiable"
-                dataset.evidence_error_code = "EVIDENCE_METADATA_MISSING"
+                dataset.evidence_error_code = exc.code
                 continue
             except Exception:
                 # A managed metadata failure must be explicit.  Leaving a

@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .result import ResultFile, ResultNotFoundError, ResultStatus, TaskResult
+from .locator_policy import LocatorPersistencePolicy
 
 
 class SQLiteResultRepository:
@@ -64,7 +65,7 @@ class SQLiteResultRepository:
                         result.task_id,
                         file.dataset_type,
                         file.format,
-                        str(file.path),
+                        LocatorPersistencePolicy.persist(file.path),
                         file.size,
                         file.modified_at.isoformat(),
                         file.start_record,

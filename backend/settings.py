@@ -17,6 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .contract import CrawlerRequest, redact_text, validate_proxy_url
+from .locator_policy import LocatorPersistencePolicy
 from .path_safety import (
     PathSafetyError,
     assert_contained_without_reparse,
@@ -708,8 +709,30 @@ class SettingsService:
                     )
                 allowed_owned_result_directories[candidate] = root
         for row in result_files:
+            locator = row["path"]
+            if str(locator).replace("\\", "/").startswith("locator-v1/"):
+                # Locators grant no deletion authority. Resolve only inside
+                # known layouts; unavailable or blocked external files stay.
+                resolved = None
+                for root in known_result_roots:
+                    for directory in result_directories:
+                        for suffix in ("", "json", "jsonl", "csv"):
+                            candidate = root / directory / suffix
+                            try:
+                                resolved = LocatorPersistencePolicy.resolve(locator, candidate)
+                            except PathSafetyError:
+                                continue
+                            break
+                        if resolved is not None:
+                            break
+                    if resolved is not None:
+                        break
+                if resolved is None:
+                    preserved.add(Path(locator))
+                    continue
+                locator = resolved
             try:
-                path = Path(os.path.abspath(row["path"]))
+                path = Path(os.path.abspath(locator))
             except (OSError, TypeError, ValueError) as exc:
                 raise SettingsError(
                     "DATA_CLEAR_UNSAFE", "A result file path is invalid.", 500
