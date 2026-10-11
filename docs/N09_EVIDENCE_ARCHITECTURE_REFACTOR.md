@@ -1,15 +1,15 @@
 # N09-RF Evidence Architecture Refactor（架构决策记录）
 
-状态（本轮整改只记录为 `FIX_IMPLEMENTED`，仍待独立复审）：
+当前状态（RF-FINAL 整改只记录为 `FIX_IMPLEMENTED_PENDING_INDEPENDENT_REVIEW`，仍待独立复审）：
 
 ```text
-N09_IMPLEMENTATION=ARCHITECTURE_REFACTORED_PENDING_REVIEW
+N09_IMPLEMENTATION=REMEDIATED_PENDING_REVIEW
 N09_REVIEW=PENDING_REVIEW
 V2_7_PASS=NO
-N09_STATUS=N09_RF_REMEDIATED_PENDING_INDEPENDENT_REVIEW
+N09_STATUS=N09_RF_FINAL_REMEDIATION_PENDING_INDEPENDENT_REVIEW
 R04=REFACTORED_PENDING_INDEPENDENT_REVIEW
 COMMERCIAL_RELEASE_READY=NO
-NEXT_ALLOWED_WORK=N09-RF independent re-review
+NEXT_ALLOWED_WORK=N09-RF independent review
 ```
 
 本文是 N09 第三轮（架构级）整改的 authority model。前两轮（`4a74837` 第一次整改、`674fef8` 第二次整改）的文档见 [N09_FIRST_REVIEW_REMEDIATION.md](N09_FIRST_REVIEW_REMEDIATION.md) 与 [N09_SECOND_REVIEW_REMEDIATION.md](N09_SECOND_REVIEW_REMEDIATION.md)。本轮不逐个 patch finding，而是消除共同根因（详见根因章节），并把下列架构不变量变成代码事实：
@@ -88,10 +88,12 @@ verified / changed / missing / parse_error / unverifiable / verification_require
 
 两类对象严格分离：
 
-- **CapturedSourceLocator（immutable）**：`format`、`source_locator`（相对路径）、`physical_line`、`byte_start`、`byte_end`、`logical_ordinal`。捕获时写入 EvidenceVersion provenance，永不改变。
+- **CapturedSourceLocator（immutable）**：`format`、安全 `source_locator`、`physical_line`、`byte_start`、`byte_end`、`logical_ordinal`。捕获时写入 EvidenceVersion provenance，永不改变。
 - **CurrentSourceObservation（mutable）**：`integrity_status`、`last_verified_at`、`current_source_locator`、`current_dataset_locator`、`verification_error`。只存在 `evidence_verifications`。
 
 historical locator 与 current locator 不再混用同一个概念/字段。
+
+RF-FINAL 的 `LocatorPersistencePolicy` 对三个 durable 字段统一执行安全准入：正常值为 `locator-v1/<opaque-parent-digest>/<safe-leaf>`，只在已经受信的候选目录内解析并复用 path-safety；digest 不是目录读取权限。credential-like filename 变为不可解析的 blocked locator，返回 `EVIDENCE_LOCATOR_UNSAFE`，外部原文件保持不动，重启也不能回退 raw 或泄漏原路径。SchemaManager 幂等转换旧字段，schema 仍为 v15。
 
 ## 8. Identity（EvidenceIdentityService）
 
@@ -110,6 +112,8 @@ historical locator 与 current locator 不再混用同一个概念/字段。
 - re-capture / restart deterministic：已捕获 ordinal 复用存储 identity；新 ordinal 由 (source identity, captureId=dataset_id, absolute ordinal) 派生，dataset_id 持久在 result_files，天然跨重启稳定。
 - EvidenceVersionId 仍为 `evidencev_<uuid4hex>`（每次 capture 独立，唯一）。
 
+RF-FINAL 将 UTF-8 编码真正改为增量处理：每块最多 4096 字符，一次遍历累计完整字节长度和 SHA-256；≤64 KiB 与超限原 canonical domain 的 digest 保持兼容。仅 display 路径先取 257 字符前缀，再脱敏并限制为 256 UTF-8 bytes。
+
 ## 9. Safe serialization（SafeSerializer + StructuredRedactor）
 
 所有 untrusted data 的递归 sanitization / bounded projection / text redaction / URL redaction 只有一个实现：
@@ -117,6 +121,8 @@ historical locator 与 current locator 不再混用同一个概念/字段。
 - **SafeSerializer**（`backend/safe_serializer.py`）：输入任意 untrusted value + policy，输出 `SafeProjection(value, truncated, redaction_count, visited_nodes, utf8_bytes)`。识别 `collections.abc.Mapping` / `collections.abc.Sequence`（排除 `str`/`bytes`/`bytearray`/`memoryview`）；Mapping 和 Sequence 都只做 `limit + 1` 次 iterator probe（第 `+1` 次仅判断截断），禁止 `list()`、`sorted`、`dict()` 复制再 slice。巨大 string 只处理预算内 UTF-8 prefix，不能为输出上限而先对完整输入编码/复制。budget 在遍历中实时消费，边界约束的是实际访问工作量（BOUND_IS_ON_WORK_PERFORMED）。
 - **StructuredRedactor**（`backend/redactor.py`）：分策略 —— (A) dict/structured object 按敏感 key 整值替换；(B) URL urlsplit + query parse + fragment parse 逐 key 替换；(C) header-like text 逐行整值替换；(D) generic free text 只作为 best-effort 二级防御，采用 token/pair 扫描器（identifier + `=`/`:` + value），value 延伸到结构性 delimiter（`}` `]` `)` `>` `;` `,` `&` 换行 行尾），敏感 key 的 value 整体 redact。不再无限扩张单个巨型 regex。
 - Evidence snapshot sanitizer、AnalysisService 的 `_record`/`_compact`（删除第二套递归 policy）、Result/export 不安全投影、diagnostic 投影全部复用 SafeSerializer。AnalysisService 直接接收 EvidenceReadService 产出的 safe/bounded projection，不再自己 compact。
+
+RF-FINAL 补入精确语义键 `my_token`，不影响 authorizationStatus/signatureCount/tokenCount/keyCount/monkey/keyboard；SSE 按全值跨切点脱敏。可选引擎持久化只使用一次显式有界投影（depth 16、nodes 4096、Mapping 512、Sequence 1024、单字符串和 metadata 各 32 KiB、最终 record 64 KiB）；超限写入前安全拒绝并沿用 `ENGINE_OUTPUT_ERROR`。不保留无界 compatibility sanitizer 作为该持久化入口。
 
 ## 10. Migration authority（DatabaseSchemaManager，schema v15）
 
@@ -128,6 +134,10 @@ v15 重建 Evidence namespace：
 - v10–v14 的历史 Evidence row 只在其 legacy dataset id 精确命名同 task/type 的 ResultFile，或同 task/type 只有唯一候选 ResultFile 时，才绑定到该 `ResultFile.id`。`legacy_dataset_id` 保留原始历史值以供审计。
 - 有多个候选 ResultFile 而无法证明归属时，历史 versions/markers/captures 留在不可查询的 quarantine namespace，不能任意绑定给 live ResultFile；每个候选 ResultFile 都标为 `evidence_mode=managed`、`evidenceStatus=unverifiable`、`evidenceErrorCode=EVIDENCE_MIGRATION_AMBIGUOUS`。这保留隔离的历史，不回退 raw/legacy，也不假装已验证。
 - fresh 和既有 schema 的 forward migration 均由同一迁移权威处理；本文不把迁移或回归执行结果作为验收声明。
+
+RF-FINAL 迁移 harness 从固定历史 commit 的 `git show` 执行真实 v10–v14 migration source，保留每个 source SHA-256、版本与命令。代表性数据覆盖 Tasks/Results/Research/Settings/Engine 及当时存在的 Evidence/observation/capture；exact/unique 正确绑定，ambiguous/orphan quarantine，注入 v15 rebuild 后失败验证 rollback、版本不前进、retry 和二次启动幂等。可独立运行 `uv run python scripts/n09_refactor_e2e.py --migration-only`。
+
+locator 安全修复提交后必须完成 WAL truncate checkpoint，防止旧页保留明文。pinned reader 阻止 cleanup 时安全拒绝 startup，释放后可 retry；此状态可能已有 committed repair，不能称为 migration rollback。真正事务故障的原子回滚与它分别验证。
 
 ## 11. Fail-closed rules
 
@@ -141,13 +151,16 @@ managed + metadata corruption = managed + corrupt / unavailable / unverifiable
 - mode dispatch 只有一个开关：`result_files.evidence_mode`。`legacy` → LegacyResultReader；`managed` → EvidenceReadService；其他（含 NULL 损坏）→ fail closed（`EVIDENCE_METADATA_MISSING`）。
 - managed repository 读失败 → 安全错误 `EVIDENCE_UNAVAILABLE`（不泄漏内部 exception），绝不读 raw source 代替。
 - managed marker 缺失但 snapshot 仍存在 → 继续安全读取 snapshot（历史内容权威是 snapshot，不是 marker），状态标 `unverifiable`/metadata-missing；snapshot 也不可读 → fail closed。
+- `validate_capture_manifest()` 在 managed records 与 summary 共用，校验 task/dataset/type/status/schema/capture ID/count/ordinals/version 与 snapshot provenance；矛盾为 `EVIDENCE_METADATA_CORRUPT + unverifiable`。只有已证明归属的历史内容可继续投影，错误关联的 ordinal fail closed。failed manifest 不因保留旧 snapshot 而 verified。
 - v15 迁移归属歧义 → candidate ResultFile 是 `managed + unverifiable + EVIDENCE_MIGRATION_AMBIGUOUS`；quarantine history 不参与 live dataset projection。
 - 缺失 EvidenceVersion 的 owned ordinal → 空 integrity record（content null、raw `{}`、无伪造 provenance），dataset 标 `unverifiable` —— 保持 R-N09-01 已实现的 fail-closed 行为。
 - 禁止模式：`marker exists?`、`try Evidence except → legacy`、`evidence rows empty → legacy`、`repo exception → legacy`。
+
+Manifest consistency 与当前 source hash 分别检查元数据矛盾和当前内容完整性；均不提供对任意数据库写入者协调重写全部表的密码学防篡改保证。
 
 ## 12. Compatibility strategy
 
 - 真正 pre-N09 legacy Result Center 继续工作（LegacyResultReader 保持原读取语义：source 直读 + sanitize + normalize + search + export）。
 - 不新增 endpoint；`GET /api/results`、`GET /api/tasks/{id}/results`、`GET .../records`、export 保持，projection contract 改为 mode dispatch。dataset 与 record-page 都返回 `evidenceStatus` / `evidenceErrorCode`；dataset 另返回 `evidenceMode` / `evidenceVersions`。状态枚举为 `verified`、`changed`、`missing`、`parse_error`、`unverifiable`、`verification_required`、`legacy_unverifiable`。Desktop 将未知的未来 status 或 mode 当作可见的“未知/需验证” warning，绝不映射为绿色 verified；只有已知 status、已知 mode 且 `evidenceErrorCode` 为 null 才启用导出。已知 verification warning 仍可从 immutable snapshot 导出；任何 metadata/store error（包括 `EVIDENCE_UNAVAILABLE`）均保守禁用导出。
-- N07 / N08 冻结：不改 Engine lifecycle、EngineSelector 语义、yt-dlp install/runtime、Tauri installer、Research allowedEngineIds、Engine Settings UI、Research Engine picker。
+- N07 / N08 冻结：RF-FINAL 只最小修改 Engine metadata persistence 安全边界；Engine lifecycle、EngineSelector 语义、yt-dlp install/runtime、Tauri installer、Research allowedEngineIds、Engine Settings UI、Research Engine picker 未修改。是否重跑真实 Gate F/L 与当前回归范围分别记录在 [最终整改报告](N09_RF_FINAL_BLOCKER_REMEDIATION.md)，不能将本地 metadata E2E 当成 installed-app 或真实平台 Gate。
 - 不进入 N10+ 范围；不新增依赖 / 进程 / background worker / 新 endpoint；删除 marker 推断、Evidence repo error → legacy fallback、Analysis `_compact`、truncate-before-hash、多份 JSONL ownership parser、重复 sanitizer 等错误兼容路径。

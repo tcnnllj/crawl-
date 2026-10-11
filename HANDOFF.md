@@ -1,6 +1,6 @@
 # MediaCrawler Desktop 接手文档
 
-更新：2026-10-09。先读本文，再读 [SDD](SDD.md) 和当前任务涉及的专题文档；原问题、修复证据与后续计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
+更新：2026-10-11。先读本文，再读 [SDD](SDD.md) 和当前任务涉及的专题文档；原问题、修复证据与后续计划见 [Deep Review](docs/DEEP_REVIEW_2026-09-13.md)。
 
 ## 当前基线
 
@@ -9,7 +9,7 @@ WORKSPACE: E:\crawl\MediaCrawler-Desktop
 BRANCH: main
 BASELINE_COMMIT: see current git HEAD for the V2-R1 handoff
 V1_SNAPSHOT: f09ab42 / v1.0.0-ai7
-CURRENT_PHASE: V2-7 / N09 — N09-RF remediation implemented, awaiting independent re-review
+CURRENT_PHASE: V2-7 / N09 — RF-FINAL remediation implemented, awaiting independent review
 V2_0_PASS: YES
 V2_1_PASS: YES
 V2_5_PASS: YES
@@ -28,14 +28,14 @@ N08_REVIEW: PASS — second independent review accepted the remediation
 N08_STATUS: COMPLETE
 N08_ACCEPTED: YES
 N08_ARTIFACT_PROVENANCE_DEBT: R-N08-10 / P3 / NON-BLOCKING
-N09_IMPLEMENTATION=ARCHITECTURE_REFACTORED_PENDING_REVIEW
+N09_IMPLEMENTATION=REMEDIATED_PENDING_REVIEW
 N09_REVIEW=PENDING_REVIEW
 V2_7_PASS=NO
-N09_STATUS=N09_RF_REMEDIATED_PENDING_INDEPENDENT_REVIEW
+N09_STATUS=N09_RF_FINAL_REMEDIATION_PENDING_INDEPENDENT_REVIEW
 R04=REFACTORED_PENDING_INDEPENDENT_REVIEW
 REAL_MULTI_ENGINE_PROOF: YES
 AI_7_STATUS: SOURCE_SNAPSHOT; real E2E / clean-install AI gates remain open
-NEXT_ALLOWED_WORK=N09-RF independent re-review
+NEXT_ALLOWED_WORK=N09-RF independent review
 UPSTREAM: E:\crawl\MediaCrawler-main
 ```
 
@@ -49,7 +49,7 @@ N05 已以 SQLite schema v10 保存 `ResearchRun`、`research_attempts` 和 Rese
 
 V2 TARGET：版本化 Evidence、更多真实可安装引擎/适配、视频/权重、持久可信报告和三导航仍是后续目标。未来目标是多个可安装引擎，MediaCrawler 只是其中一个；用户将可安装、更新、卸载、启用/禁用，并为每次 Research 选择允许的引擎集合。N06 已交付 Registry foundation、MediaCrawlerAdapter、fake-engine 架构证明和只读 Engine API；N07 已交付首个真实可安装可选引擎并完成工程验收；N08 已交付桌面引擎管理 UI（Settings「引擎」页）与最小持久 Research 创建/查询 UI；完整 N16 仍未交付。N04 仅覆盖 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION`、`AUDIO_INPUT` 的模型契约与受限内部图像/音频基础；它不宣称用户媒体上传、视频分析、抽帧、字幕、时间轴证据或视频研究流程。下一开发阶段范围以 Deep Review 的执行表为准。
 
-Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 的统一 configured output root 回归关闭）；R04 = REFACTORED_PENDING_INDEPENDENT_REVIEW。N09-RF findings 仅记为 `FIX_IMPLEMENTED`，不得写 CLOSED/PASS/ACCEPTED，直到独立复审。R06、R07、R09-R12、R14、R15 仍 OPEN。N08 最小持久 Research 区不关闭完整研究状态/AI-only 创建债务，R09 与 R14 仍 OPEN；真实 provider、第二个真实引擎、媒体/视频和安装验收债务也未由 N06 关闭。优先级、计划关闭阶段和验证证据以 [Review Debt 账本](docs/DEEP_REVIEW_2026-09-13.md) 为准。
+Review Debt 当前 R01、R02、R03、R05、R08、R13、R16 CLOSED（R13 由 N06 的统一 configured output root 回归关闭）；R04 = REFACTORED_PENDING_INDEPENDENT_REVIEW。本轮 RF-FINAL findings 仅记为 `FIX_IMPLEMENTED_PENDING_INDEPENDENT_REVIEW`，不得写 CLOSED/PASS/ACCEPTED，直到独立复审。R06、R07、R09-R12、R14、R15 仍 OPEN。N08 最小持久 Research 区不关闭完整研究状态/AI-only 创建债务，R09 与 R14 仍 OPEN；真实 provider、第二个真实引擎、媒体/视频和安装验收债务也未由 N06 关闭。优先级、计划关闭阶段和验证证据以 [Review Debt 账本](docs/DEEP_REVIEW_2026-09-13.md) 为准。
 
 仍需保留的验收与限制：
 
@@ -113,9 +113,42 @@ N09 已实现版本化 Evidence（SQLite schema v13：`evidence_versions` 不可
 - **迁移权威**：DatabaseSchemaManager 唯一执行 DDL/backfill/`PRAGMA user_version`；Repository 纯 CRUD；应用启动先 migrate。fresh/v10/v11/v12/v13/v14 → v15 的归属歧义一律 fail closed，不能猜测或 raw fallback。
 - **验证范围**：v15 E2E artifact 必须覆盖同 task/type native + engine-output 隔离、ambiguity migration fail-closed、same-size/restored-mtime mutation、exact source-ID whitespace、malformed URL/escaped quote/folded header secret 零持久化、sequence/large-string work bounds 和 frontend status contract。历史 v14 回归记录不构成 v15 通过结论。
 
-状态：`N09_IMPLEMENTATION=ARCHITECTURE_REFACTORED_PENDING_REVIEW`、`N09_REVIEW=PENDING_REVIEW`、`V2_7_PASS=NO`、`N09_STATUS=N09_RF_REMEDIATED_PENDING_INDEPENDENT_REVIEW`、`R04=REFACTORED_PENDING_INDEPENDENT_REVIEW`、`COMMERCIAL_RELEASE_READY=NO`、`NEXT_ALLOWED_WORK=N09-RF independent re-review`。全部 N09-RF findings 为 `FIX_IMPLEMENTED`，不得提前写 N09 PASS / R04 CLOSED / V2_7_PASS YES / N09_ACCEPTED YES，不得开始 N10。R07 仍 OPEN（byte-span verification 减少部分扫描，但 N18 才正式关闭 performance debt）。R-N08-10 仍 OPEN（P3、非阻塞）。
+本节记录此前架构整改；当前状态由以下 RF-FINAL 交付更新。N09/R04 仍待独立复审，R07 仍 OPEN（byte-span verification 减少部分扫描，但 N18 才正式关闭 performance debt）。R-N08-10 仍 OPEN（P3、非阻塞）。
+
+## N09-RF final blocker remediation（2026-10-11，待独立复审）
+
+审核起点为 `38bae1eefc38d351b1ea13ebe628a2812c0e44d6`，本轮本地追踪为 RF-FINAL-01–07。原审核曾重复使用 R-N09-15～21，未猜测或重写其编号映射；旧审核目录、artifact 和历史记录保留。详见 [最终整改报告](docs/N09_RF_FINAL_BLOCKER_REMEDIATION.md)。
+
+- Manifest：managed records 与 summary 共用 validator，检查正式 capture/status/schema、ResultFile scope、count/range/unique ordinals/version 与 snapshot provenance；矛盾为 `EVIDENCE_METADATA_CORRUPT + unverifiable`。仅证明归属的历史 snapshot 保守可读，绝不 false verified 或 raw fallback。该一致性检查不是恶意数据库全量重写的密码学保护。
+- Locator：Result/Capture/Verification 持久化 opaque parent digest + safe leaf；credential-like filename 保存不可解析 blocked locator并返回 `EVIDENCE_LOCATOR_UNSAFE`。重启仅在既有可信目录中 resolve，仍执行 containment/reparse 检查；旧 v15 字段幂等修复。Settings 清理只在已知平台布局 resolve，无法证明定位就保留文件，不扩张删除权。
+- Redaction / identity / engine bounds：精确 `my_token` 整值 SSE 脱敏且 benign keys 保留；完整 identity 按 4096 字符增量 UTF-8 编码，原 canonical domain 不变；外部 metadata 仅一次 finite SafeSerializer，超限在写入前沿 `ENGINE_OUTPUT_ERROR` 拒绝，正常完整 metadata 保持可 capture。
+- 历史迁移：固定 commit 的 `git show` 加载真实 v10–v14 source/DDL、代表性旧行；验证 exact/unique、ambiguous/orphan quarantine、immutable history、失败 rollback 与幂等重启。v10 不补造当时不存在的 Evidence。
+- 测试合同：旧 task/type singleton 测试迁移至显式 ResultFile.id；missing-ID 格式断言改为正式身份不变量；schema/summary 采用真实历史迁移和 owned-span 内容依据；保留 SSE `my_token` 防泄漏断言。没有通过 skip/xfail 或恢复错误生产 API 隐藏失败。
+
+N07/N08 影响仅为外部 metadata writer 的有界投影与超限拒绝；lifecycle、Selector、runtime、installer、Research allowlist 和 UI 未修改。真实平台 Gate F 与 installed-app Gate L 本轮未重跑，metadata SQLite/Service/API/E2E 不是这些真实 Gate 的替代验收。完整 `cargo test --manifest-path desktop/src-tauri/Cargo.toml` 返回 0，5 library tests / 0 main tests / 0 doctests；本轮未复现审核中的 OUT_DIR 问题，未禁用 doctest或修改冻结 Tauri 配置。
+
+```text
+N09_IMPLEMENTATION=REMEDIATED_PENDING_REVIEW
+N09_REVIEW=PENDING_REVIEW
+V2_7_PASS=NO
+N09_STATUS=N09_RF_FINAL_REMEDIATION_PENDING_INDEPENDENT_REVIEW
+R04=REFACTORED_PENDING_INDEPENDENT_REVIEW
+COMMERCIAL_RELEASE_READY=NO
+NEXT_ALLOWED_WORK=N09-RF independent review
+```
 
 ## 最近验证
+
+### RF-FINAL 当前验证（2026-10-11，完整门禁结果由最终报告记录）
+
+| 验证 | 已执行结果 |
+| --- | --- |
+| RF-FINAL 对抗 E2E | `scripts/n09_rf_final_e2e.py` 36/36 checks、automatedPass=true；manifest/snapshot/hash/deep-JSON/count/span fault、同类型隔离、locator语法及重启/WAL边界、SSE、identity和engine bounds；所有最终surface sentinel 0 hits。 |
+| 真实历史 migration-only | v10/v11/v12/v13/v14 → v15 全绿；历史 source commit/hash、row preservation、quarantine、rollback和幂等结果由 `migration-artifact.json` 可复核。 |
+| Frontend | 91 tests passed；production build exit 0。 |
+| Rust | 完整 cargo check / cargo test exit 0；5 library tests，0 main / 0 doctests，无测试禁用。 |
+| Root / packaging lock | 两项 `uv lock --check` 绿。 |
+| Python full / focused / compileall / diff / 新旧 N09 E2E | Python 611passed/4既有skip/0failed/0errors；focused269passed；compileall/diff exit0；新旧E2E及完整复現与artifact索引见 [整改报告](docs/N09_RF_FINAL_BLOCKER_REMEDIATION.md)。 |
 
 ### Historical N09-RF v14 verification（2026-10-07; superseded by v15 remediation, not a current acceptance claim）
 
@@ -179,7 +212,7 @@ AI-7 安全加固与模型可见工具契约修复的历史记录见 V1 快照�
 ```powershell
 uv run pytest -q
 uv run pytest tests/test_model_adapter.py tests/test_model_capabilities.py tests/test_agent_runtime.py tests/test_tool_registry.py tests/test_analysis_service.py -q
-uv run python -m compileall -q backend tests
+uv run python -m compileall -q backend tests scripts
 uv lock --check
 uv lock --project packaging --check
 git diff --check
@@ -188,6 +221,11 @@ npm --prefix desktop test
 npm --prefix desktop run build
 cargo check --manifest-path desktop/src-tauri/Cargo.toml
 cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
+uv run python scripts/n09_rf_final_e2e.py --artifact .codex-n09-rf-final-e2e-20261011/artifact-final.json
+uv run python scripts/n09_refactor_e2e.py --migration-only
+uv run python scripts/n09_refactor_e2e.py
+uv run python scripts/n09_e2e.py
 ```
 
 启动和 installer 命令见 [README](README.md)。上游补丁 hash、重放与测试入口见 [UPSTREAM_PATCHES](docs/UPSTREAM_PATCHES.md)，不因文档整理修改上游或运行真实采集。

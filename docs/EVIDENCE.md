@@ -42,6 +42,8 @@ schema v15 的 instance namespace 是 `ResultFile.id`，也就是 Result API 的
 
 Task-owned span 语义：capture 时 `start <= v <= end`（含两端）的 malformed 行 → 整个 dataset capture 失败；`v < start` 属于更早 task，跳过。非 JSONL 格式无 locator：保持保守 targeted verification，能力差异显式声明。没有可用 bounded content verification 的迁移行诚实返回 `verification_required`，不伪造 verified、不做无界扫描。
 
+RF-FINAL 的 JSONL span verifier 在读取前检查 `MAX_VERIFICATION_SPAN_BYTES=1 MiB`；损坏或超大 locator不能要求任意大的 read/分配，合法但超限的历史 snapshot 只保守展示为不可验证。manifest/range 检查只遍历实际已有 versions，不构建与损坏 declared record_count 等长的集合；损坏范围最多投影实际 rows 数量加一条空缺记录。
+
 ## EvidenceVersion 不可变 vs CurrentSourceObservation
 
 - `evidence_versions` = capture 时事实，**插入后永不 UPDATE**：snapshot_json、content_hash、provenance、capture 时 integrity、capture 时 datasetId、以及 immutable byte-span locator 列。verification/re-capture/restart/元数据故障都不能改变 snapshot bytes。
@@ -50,6 +52,18 @@ Task-owned span 语义：capture 时 `start <= v <= end`（含两端）的 malfo
 ## Dataset state authority（marker-first）
 
 `evidence_datasets` marker = 当前 authoritative dataset-level state（不是分类权威），并且以 `dataset_id = ResultFile.id` 精确定位。`dataset_status()` 只可对该 ResultFile 查询 marker/versions；缺失 marker 不能把 managed dataset 推断成 legacy。`evidence_captures`（Capture Manifest）记录 capture 完成情况（capture_status=created/failed、record_count、source locator/format/metadata、schema version）—— 它不是 historical payload，也不是分类权威。re-capture 的 marker 必须采用本次所有 current observations 中最差的状态：changed/unverifiable 或 failed 都绝不能被 optimistic `verified` 掩盖；旧 immutable snapshots 仍不删除。
+
+`validate_capture_manifest()` 是 managed records 与 summary 共用的一致性边界：校验 ResultFile/task/type、正式 capture status/schema、capture ID、record count、完整 owned ordinal range、version 唯一性及 snapshot provenance。冲突返回 `unverifiable + EVIDENCE_METADATA_CORRUPT`；能证明归属的 immutable snapshot 可保守展示，但不能称为 verified；无法证明归属的 ordinal 不投影历史内容。failed capture manifest 可以保留旧历史，不能重新声明 verified。该检查检测元数据损坏/矛盾；当前 source fingerprint 检查内容完整性；两者都不是任意数据库写入者全量重写所有表时的密码学防篡改保护。
+
+存在完整 `rawSanitized` 时，必须与 immutable `content_hash` 一致；单独篡改 snapshot 正文同样返回 corrupt/空投影。缺少 hash 的合法截断 snapshot 不能显示 verified；损坏或过深 JSON 在校验边界安全拒绝。
+
+## Locator 持久化与重新定位
+
+`LocatorPersistencePolicy` 统一保护 `result_files.path`、`evidence_captures.source_locator` 和 `evidence_verifications.current_source_locator`。正常 locator 只保存 `locator-v1/<opaque-parent-digest>/<safe-leaf>`，不保存原始绝对目录；parent digest 只用于匹配已经受信的候选目录，不授予目录读取权。重启后解析仍经过原有 containment/reparse/path-safety 检查，Windows、Unicode 和正常相对路径保持可定位。
+
+credential-like filename 保存不可解析的 `locator-v1/blocked/<digest>`，API 返回 `EVIDENCE_LOCATOR_UNSAFE`，managed 状态为 unverifiable；产品不改名、不删除外部源文件，也不把脱敏后的残缺路径送给 reader。不能在安全 owned directory 中定位时 fail closed。SchemaManager 对既有 v15 三个 locator 字段同样执行幂等安全转换；这不新增表或 schema version。源文件本身和受信存储根配置不是这三个索引字段的安全替代存储。
+
+准入复用 credential lexer，并覆盖 crawl 前缀的敏感 suffix、`key[]`、单引号 key。旧 locator 修复使用 secure-delete 和 WAL truncate；旧读事务阻塞清理时，拒绝启动并返回无机密错误，释放 reader 后重试，不把已提交修复错误描述为事务回滚。
 
 ## Summary freshness
 
@@ -80,6 +94,8 @@ Task-owned span 语义：capture 时 `start <= v <= end`（含两端）的 malfo
 - 无 platform record ID → internal namespace 的 digest 仍包含 `ResultFile` captureId 与 ordinal（`internal:<task>:<datasetType>:<digest>`），因此同 task/type 的两个无 ID 文件也不会碰撞；
 - Analysis 引用 evidenceId 作为 SourceRef recordId；legacy 记录用旧 fallback。
 
+超长 identity 使用增量 UTF-8 encoder，每次读取最多 4096 字符，同时累计完整字节长度并更新 SHA-256；不先全量 encode，也不 strip/normalize/truncate identity input。≤64 KiB 保留原 canonical tuple，超限保留 `platform-record-hashed` tuple；ASCII/中文/emoji 阈值前后的历史 digest 不变。display ID 只对最多 257 字符的前缀脱敏，再按 256 UTF-8 bytes 截断。
+
 ## SafeSerializer / StructuredRedactor（唯一安全投影边界）
 
 所有 untrusted data 的递归 sanitization / bounded projection / redaction 只有一套实现：
@@ -89,6 +105,10 @@ Task-owned span 语义：capture 时 `start <= v <= end`（含两端）的 malfo
 - AnalysisService 不再有自己的 `_compact`/递归 policy：直接接收 EvidenceReadService/LegacyResultReader 产出的投影并经 SafeSerializer 投影后进入模型。
 
 所有公开限制按 UTF-8 bytes：record 32 KiB、snapshot 16 KiB、content 8 KiB、title 1 KiB、author 512 B、display ID 256 B、URL 2 KiB、metric raw 256 B、relation 256 B；budget 遍历中实时消费，超限 record 以 unverifiable 捕获，最终 snapshot bytes 硬验证。
+
+敏感 key 按完整语义名分类：`my_token` 与 token/auth_token/access_token/api_key/authorization 等整值脱敏；authorizationStatus、signatureCount、tokenCount、keyCount、monkey、keyboard 保留。ModelAdapter SSE 的每个切点与逐字符流都经过同一 classifier，不只移除 Bearer 前缀。
+
+外部引擎 `_write_output` 不再用无界 `sanitize_recursive()` 持久化 metadata。显式 policy 为 depth 16、nodes 4096、Mapping 512、Sequence 1024、单字符串和 metadata JSON 各 32 KiB；Mapping/Sequence 最多 budget + 1 次访问，最终 engine record 至多 64 KiB。投影 `truncated=True` 时在写文件前拒绝，沿用 `ENGINE_OUTPUT_ERROR`，不把部分 metadata 捕获为完整 verified Evidence。普通完整 metadata 仍经 Result Center capture。此变更只触及 metadata 安全持久化，未修改 lifecycle/Selector/runtime。
 
 ## Dataset-atomic 幂等 capture
 
@@ -102,13 +122,17 @@ Task-owned span 语义：capture 时 `start <= v <= end`（含两端）的 malfo
 - `DatabaseSchemaManager.migrate()` 是唯一执行 CREATE/ALTER/backfill/`PRAGMA user_version` 的组件；Repository 纯 CRUD；应用启动先 migrate 再构造 repositories。migration 单事务原子，失败 user_version 不前进。
 - forward only：不重写 historical snapshot、不为历史 task 编造 provenance/hash/version；真正 pre-N09 dataset 诚实 `legacy_unverifiable`。本状态记录不以任何 regression 执行结果作为验收结论。
 
+历史迁移验证从固定 v10–v14 commit 的 `git show` 加载并执行真实 migration source，包含旧版实际数据结构与代表性 Task/Result/Research/Settings/Engine/Evidence 行，不以现代 DDL 加旧 PRAGMA 冒充。`scripts/n09_refactor_e2e.py --migration-only` 输出 commit、source hash/command、前后 row counts、exact/unique/ambiguous/orphan 归属、immutable history、rollback 和二次启动幂等证据；v10 当时没有 Evidence 表，不补造历史 Evidence。
+
+既有 locator 的安全转换采用 SQLite secure_delete 并要求 WAL truncate checkpoint 完成。若旧 reader 钉住 WAL，修复事务可能已提交而 cleanup 仍未完成：此时安全拒绝 startup，reader 释放后重试。它与真正 migration failure 的 rollback 是不同状态，不能在 WAL cleanup 未完成时宣称旧明文已从文件字节移除。
+
 ## API surface
 
-不新增 endpoint。`GET /api/results`、`GET /api/tasks/{id}/results` 的 dataset 增加 `evidenceStatus`/`evidenceVersions`/`evidenceMode`/`evidenceErrorCode`；`GET .../records` 的 page 增加 `evidenceStatus`/`evidenceErrorCode`。状态契约固定为 `verified`、`changed`、`missing`、`parse_error`、`unverifiable`、`verification_required`、`legacy_unverifiable`；`EVIDENCE_UNAVAILABLE`、`EVIDENCE_METADATA_MISSING` 与 `EVIDENCE_MIGRATION_AMBIGUOUS` 是安全 error code。Desktop 必须将未知 status 或 mode 呈现为显式的需验证 warning，而非 verified/绿色；只有已知 status、已知 mode 且 `evidenceErrorCode` 为 null 才启用 export。已知 verification warning 仍可导出 immutable snapshot，任意 metadata/store error 均保守禁用。`AnalysisResult.sources[].evidenceId/evidenceVersionId/integrityStatus` 为 N15 Report 提供稳定引用基础。
+不新增 endpoint。`GET /api/results`、`GET /api/tasks/{id}/results` 的 dataset 增加 `evidenceStatus`/`evidenceVersions`/`evidenceMode`/`evidenceErrorCode`；`GET .../records` 的 page 增加 `evidenceStatus`/`evidenceErrorCode`。状态契约固定为 `verified`、`changed`、`missing`、`parse_error`、`unverifiable`、`verification_required`、`legacy_unverifiable`；`EVIDENCE_UNAVAILABLE`、`EVIDENCE_METADATA_MISSING`、`EVIDENCE_METADATA_CORRUPT`、`EVIDENCE_LOCATOR_UNSAFE` 与 `EVIDENCE_MIGRATION_AMBIGUOUS` 是安全 error code。Desktop 必须将未知 status 或 mode 呈现为显式的需验证 warning，而非 verified/绿色；只有已知 status、已知 mode 且 `evidenceErrorCode` 为 null 才启用 export。已知 verification warning 仍可导出 immutable snapshot，任意 metadata/store error 均保守禁用。`AnalysisResult.sources[].evidenceId/evidenceVersionId/integrityStatus` 为 N15 Report 提供稳定引用基础。
 
 ## Remediation state
 
-相关 findings 记录为 `FIX_IMPLEMENTED`，不构成独立复审通过或回归结论。最终状态为 `N09_IMPLEMENTATION=ARCHITECTURE_REFACTORED_PENDING_REVIEW`、`N09_REVIEW=PENDING_REVIEW`、`V2_7_PASS=NO`、`N09_STATUS=N09_RF_REMEDIATED_PENDING_INDEPENDENT_REVIEW`、`R04=REFACTORED_PENDING_INDEPENDENT_REVIEW`、`COMMERCIAL_RELEASE_READY=NO`；唯一允许的下一步是 `NEXT_ALLOWED_WORK=N09-RF independent re-review`。
+本轮 RF-FINAL-01–07 记录为 `FIX_IMPLEMENTED_PENDING_INDEPENDENT_REVIEW`，详见 [最终阻断项整改报告](N09_RF_FINAL_BLOCKER_REMEDIATION.md)，不构成独立复审通过。当前交付状态为 `N09_IMPLEMENTATION=REMEDIATED_PENDING_REVIEW`、`N09_REVIEW=PENDING_REVIEW`、`V2_7_PASS=NO`、`N09_STATUS=N09_RF_FINAL_REMEDIATION_PENDING_INDEPENDENT_REVIEW`、`R04=REFACTORED_PENDING_INDEPENDENT_REVIEW`、`COMMERCIAL_RELEASE_READY=NO`；唯一允许的下一步是 `NEXT_ALLOWED_WORK=N09-RF independent review`。
 
 ## 已知边界
 
