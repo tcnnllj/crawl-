@@ -12,14 +12,18 @@ under ``data/n09-rf-e2e/`` for independent review.
 from __future__ import annotations
 
 import asyncio
+import argparse
 import csv
 import gc
+import hashlib
 import inspect
 import json
 import os
+import platform
 import sqlite3
 import subprocess
 import sys
+import types
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, closing
 from datetime import datetime, timezone
@@ -35,18 +39,13 @@ from backend.contract import CrawlerRequest
 from backend.evidence import EvidenceIntegrityStatus, EvidenceMetadataMissing
 from backend.evidence_identity import source_identity_key
 from backend.evidence_repository import SQLiteEvidenceRepository
+from backend.locator_policy import LocatorPersistencePolicy
 from backend.model_adapter import ModelProvider, ModelResponse
 from backend.result_repository import SQLiteResultRepository
 from backend.result_service import ResultService
 from backend.safe_serializer import SafePolicy, _bounded_string, project
-from backend.schema_manager import (
-    CAPTURE_MANIFEST_DDL,
-    DATASET_METADATA_DDL,
-    EVIDENCE_TABLE_DDL,
-    EVIDENCE_VERIFICATION_DDL,
-    EVIDENCE_VERSION_LOCATOR_COLUMNS,
-    SCHEMA_VERSION,
-)
+from backend import schema_manager as current_schema_manager
+from backend.schema_manager import SCHEMA_VERSION
 from backend.task import CrawlerTask, TaskStatus, utc_now
 from backend.task_repository import SQLiteTaskRepository
 
@@ -79,6 +78,8 @@ FAILURE_MODES = (
     "An ambiguous v11-v14 task/type namespace migration assigns old evidence to an arbitrary ResultFile.",
     "An orphaned historical namespace collides with a live ResultFile id from another task/type and becomes reachable.",
     "A v10, v11, v12, v13, or v14 database does not reach the ResultFile-scoped v15 schema.",
+    "A migration failure advances user_version or changes historical rows before a successful retry.",
+    "A second startup repeats migration work or changes already migrated schema and rows.",
     "A source changed with restored size and mtime is reported verified without content verification.",
     "Whitespace or Unicode-normalization changes to a source ID collapse into one identity.",
     "An escaped quote in a nested non-sensitive value prematurely ends a sensitive value and persists its secret.",
@@ -222,169 +223,830 @@ def unique_index_columns(connection: sqlite3.Connection, table: str) -> set[tupl
     return values
 
 
+HISTORICAL_SCHEMA_SOURCES = {
+    10: {
+        "commit": "4cccd86f0ce089548a0bd00554f617158614c191",
+        "paths": ("backend/task_repository.py",),
+        "builder": "task_repository",
+    },
+    11: {
+        "commit": "ff4cb29c55351ac8f8b512ba5d982fb9678c1830",
+        "paths": ("backend/task_repository.py", "backend/evidence_repository.py"),
+        "builder": "task_repository",
+    },
+    12: {
+        "commit": "4a748370501bbeaff5bb16983a68379bf895eb39",
+        "paths": ("backend/task_repository.py", "backend/evidence_repository.py"),
+        "builder": "task_repository",
+    },
+    13: {
+        "commit": "674fef87ac06c6a477df08a24ea3123e1494c634",
+        "paths": ("backend/task_repository.py", "backend/evidence_repository.py"),
+        "builder": "task_repository",
+    },
+    14: {
+        "commit": "ecb8237a1d241246bf44aa43e86bf55201011b07",
+        "paths": ("backend/schema_manager.py",),
+        "builder": "schema_manager",
+    },
+}
+_HISTORICAL_SOURCE_CACHE: dict[tuple[str, str], str] = {}
+_MIGRATION_TABLES = (
+    "crawler_tasks",
+    "task_results",
+    "result_files",
+    "application_settings",
+    "research_runs",
+    "research_attempts",
+    "task_engine_provenance",
+    "evidence_versions",
+    "evidence_datasets",
+    "evidence_verifications",
+    "evidence_captures",
+)
+
+
+def _historical_git_show(commit: str, path: str) -> str:
+    """Load the exact archived migration source, never a current DDL copy."""
+    key = (commit, path)
+    if key not in _HISTORICAL_SOURCE_CACHE:
+        completed = subprocess.run(
+            ["git", "show", f"{commit}:{path}"],
+            cwd=REPOSITORY,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        if completed.returncode or not completed.stdout:
+            raise RuntimeError(
+                f"cannot load historical migration source {commit}:{path}: "
+                f"{completed.stderr.strip()[-300:]}"
+            )
+        _HISTORICAL_SOURCE_CACHE[key] = completed.stdout
+    return _HISTORICAL_SOURCE_CACHE[key]
+
+
+def _execute_historical_module(name: str, source: str) -> types.ModuleType:
+    """Run a historical source in an isolated backend-package module."""
+    module = types.ModuleType(name)
+    module.__file__ = f"<git-show:{name}>"
+    module.__package__ = "backend"
+    sys.modules[name] = module
+    try:
+        exec(compile(source, module.__file__, "exec"), module.__dict__)
+    except Exception:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
+def _table_exists(connection: sqlite3.Connection, table: str) -> bool:
+    return connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone() is not None
+
+
+def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')}
+
+
+def _insert_historical_row(
+    connection: sqlite3.Connection, table: str, values: dict[str, object]
+) -> None:
+    """Insert fixture data only into columns owned by that historical schema."""
+    columns = _table_columns(connection, table)
+    payload = [(name, value) for name, value in values.items() if name in columns]
+    if not payload:
+        raise AssertionError(f"historical table has no expected columns: {table}")
+    names = ", ".join(f'"{name}"' for name, _ in payload)
+    placeholders = ", ".join("?" for _ in payload)
+    connection.execute(
+        f'INSERT INTO "{table}" ({names}) VALUES ({placeholders})',
+        [value for _, value in payload],
+    )
+
+
+def _historical_source_provenance(version: int) -> dict[str, object]:
+    specification = HISTORICAL_SCHEMA_SOURCES[version]
+    commit = str(specification["commit"])
+    source_files = []
+    for path in specification["paths"]:
+        source = _historical_git_show(commit, str(path))
+        source_files.append({
+            "path": path,
+            "sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+            "command": ["git", "show", f"{commit}:{path}"],
+        })
+    return {
+        "version": version,
+        "commit": commit,
+        "method": "execute committed migration source loaded by git show; retarget only its archived Evidence module import; no current DDL or PRAGMA-only fixture",
+        "builder": specification["builder"],
+        "sourceFiles": source_files,
+    }
+
+
+def materialize_historical_schema(path: Path, version: int) -> dict[str, object]:
+    """Build v10--v14 by executing its committed production migration code."""
+    if version not in HISTORICAL_SCHEMA_SOURCES:
+        raise ValueError("historical version must be between v10 and v14")
+    specification = HISTORICAL_SCHEMA_SOURCES[version]
+    provenance = _historical_source_provenance(version)
+    commit = str(specification["commit"])
+    modules: list[types.ModuleType] = []
+    try:
+        if specification["builder"] == "schema_manager":
+            source = _historical_git_show(commit, "backend/schema_manager.py")
+            module = _execute_historical_module(
+                f"backend._n09_rf_v{version}_schema_{uuid4().hex}", source
+            )
+            modules.append(module)
+            module.migrate(path)
+        else:
+            task_source = _historical_git_show(commit, "backend/task_repository.py")
+            historical_import = "from .evidence_repository import "
+            if version >= 11:
+                evidence_source = _historical_git_show(commit, "backend/evidence_repository.py")
+                evidence_name = f"backend._n09_rf_v{version}_evidence_{uuid4().hex}"
+                evidence_module = _execute_historical_module(evidence_name, evidence_source)
+                modules.append(evidence_module)
+                if historical_import not in task_source:
+                    raise AssertionError(f"v{version} task migration did not import its Evidence source")
+                task_source = task_source.replace(
+                    historical_import, f"from {evidence_name} import "
+                )
+            task_module = _execute_historical_module(
+                f"backend._n09_rf_v{version}_tasks_{uuid4().hex}", task_source
+            )
+            modules.append(task_module)
+            task_module.SQLiteTaskRepository(path)
+    finally:
+        for module in modules:
+            sys.modules.pop(module.__name__, None)
+    with closing(sqlite3.connect(path)) as connection:
+        actual_version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if actual_version != version:
+        raise AssertionError(f"historical v{version} builder produced v{actual_version}")
+    return provenance
+
+
+def _insert_historical_result_file(
+    connection: sqlite3.Connection,
+    *,
+    task_id: str,
+    result_id: str,
+    dataset_id: str,
+    dataset_type: str,
+    version: int,
+    label: str,
+) -> None:
+    _insert_historical_row(connection, "result_files", {
+        "id": dataset_id,
+        "result_id": result_id,
+        "task_id": task_id,
+        "dataset_type": dataset_type,
+        "format": "jsonl",
+        "path": f"historical/v{version}/{label}.jsonl",
+        "size": 123,
+        "modified_at": "2026-10-09T00:00:00+00:00",
+        "start_record": 0,
+        "record_count": 1,
+        "parse_errors": 0,
+        "evidence_mode": "managed" if version >= 14 else "legacy",
+    })
+
+
+def _insert_historical_task_scope(
+    connection: sqlite3.Connection,
+    *,
+    version: int,
+    label: str,
+    dataset_type: str = "contents",
+    supporting_data: bool = False,
+) -> dict[str, str]:
+    now = "2026-10-09T00:00:00+00:00"
+    task_id = f"historical-v{version}-{label}-task"
+    result_id = f"historical-v{version}-{label}-result"
+    dataset_id = f"historical-v{version}-{label}-file"
+    research_id = f"historical-v{version}-{label}-research"
+    if supporting_data:
+        _insert_historical_row(connection, "application_settings", {
+            "id": 1,
+            "language": "zh-CN",
+            "theme": "system",
+            "start_behavior": "restore",
+            "browser_mode": "embedded",
+            "data_directory": "historical-data",
+            "proxy_mode": "none",
+            "proxy_url": "",
+            "default_max_items": 25,
+            "comments_default": 1,
+            "debug_log_level": "info",
+            "updated_at": now,
+        })
+        _insert_historical_row(connection, "research_runs", {
+            "id": research_id,
+            "question": f"Historical migration v{version}",
+            "depth": "standard",
+            "state": "completed",
+            "phase": "complete",
+            "created_at": now,
+            "updated_at": now,
+            "budget_json": "{}",
+            "usage_json": "{}",
+            "idempotency_key": f"historical-v{version}-{label}-idempotency",
+            "request_fingerprint": f"historical-v{version}-{label}-fingerprint",
+        })
+    _insert_historical_row(connection, "crawler_tasks", {
+        "id": task_id,
+        "platform": "xhs",
+        "crawler_type": "search",
+        "input": f"historical query v{version} {label}",
+        "configuration_json": '{"platform":"xhs","saveOption":"jsonl"}',
+        "status": "completed",
+        "created_at": now,
+        "finished_at": now,
+        "updated_at": now,
+        "output_directory": f"historical-data/tasks/{task_id}",
+        "research_id": research_id if supporting_data else None,
+        "operation_fingerprint": f"historical-v{version}-{label}-operation",
+    })
+    _insert_historical_row(connection, "task_results", {
+        "id": result_id,
+        "task_id": task_id,
+        "platform": "xhs",
+        "crawler_type": "search",
+        "task_status": "completed",
+        "status": "available",
+        "discovered_at": now,
+        "error_message": None,
+    })
+    _insert_historical_result_file(
+        connection,
+        task_id=task_id,
+        result_id=result_id,
+        dataset_id=dataset_id,
+        dataset_type=dataset_type,
+        version=version,
+        label=label,
+    )
+    if supporting_data:
+        _insert_historical_row(connection, "research_attempts", {
+            "id": f"historical-v{version}-{label}-attempt",
+            "research_id": research_id,
+            "ordinal": 0,
+            "status": "completed",
+            "checkpoint_fingerprint": f"historical-v{version}-{label}-checkpoint",
+        })
+        _insert_historical_row(connection, "task_engine_provenance", {
+            "task_id": task_id,
+            "engine_id": "historical-engine",
+            "engine_version": "10.4",
+            "engine_selection_reason": "historical-e2e",
+        })
+    return {
+        "taskId": task_id,
+        "resultId": result_id,
+        "datasetId": dataset_id,
+        "researchId": research_id,
+    }
+
+
+def _insert_historical_evidence(
+    connection: sqlite3.Connection,
+    *,
+    version: int,
+    scope: dict[str, str],
+    legacy_dataset_id: str,
+    dataset_type: str = "contents",
+) -> dict[str, str]:
+    now = "2026-10-09T00:00:00+00:00"
+    label = scope["datasetId"]
+    evidence_version_id = f"historical-evidence-{label}"
+    _insert_historical_row(connection, "evidence_versions", {
+        "evidence_version_id": evidence_version_id,
+        "evidence_id": f"historical-evidence-id-{label}",
+        "schema_version": 1,
+        "platform": "xhs",
+        "dataset_type": dataset_type,
+        "platform_record_id": f"historical-record-{label}",
+        "logical_identity": f"xhs:{dataset_type}:{label}",
+        "task_id": scope["taskId"],
+        "dataset_id": legacy_dataset_id,
+        "record_ordinal": 0,
+        "engine_id": "historical-engine",
+        "engine_version": "10.4",
+        "operation": "search",
+        "captured_at": now,
+        "content_hash": f"historical-hash-{label}",
+        "integrity_status": EvidenceIntegrityStatus.VERIFIED.value,
+        "snapshot_json": json.dumps({"historical": label}, sort_keys=True),
+        "created_at": now,
+        "physical_line": 1,
+        "source_byte_start": 0,
+        "source_byte_end": 64,
+    })
+    _insert_historical_row(connection, "evidence_datasets", {
+        "task_id": scope["taskId"],
+        "dataset_type": dataset_type,
+        "dataset_id": legacy_dataset_id,
+        "status": EvidenceIntegrityStatus.VERIFIED.value,
+        "captured_at": now,
+        "updated_at": now,
+        "source_size": 64,
+        "source_mtime_ns": 1_700_000_000_000_000_000,
+    })
+    if version >= 12:
+        _insert_historical_row(connection, "evidence_verifications", {
+            "evidence_version_id": evidence_version_id,
+            "integrity_status": EvidenceIntegrityStatus.VERIFIED.value,
+            "last_verified_at": now,
+            "current_source_locator": f"historical/{label}.jsonl",
+            "current_dataset_locator": legacy_dataset_id,
+            "verification_error": None,
+        })
+    if version >= 14:
+        _insert_historical_row(connection, "evidence_captures", {
+            "capture_id": f"historical-capture-{label}",
+            "task_id": scope["taskId"],
+            "dataset_id": legacy_dataset_id,
+            "dataset_type": dataset_type,
+            "capture_status": "created",
+            "record_count": 1,
+            "captured_at": now,
+            "source_locator": f"historical/{label}.jsonl",
+            "source_format": "jsonl",
+            "source_size": 64,
+            "source_mtime_ns": 1_700_000_000_000_000_000,
+            "schema_version": 1,
+        })
+    return {
+        "legacyDatasetId": legacy_dataset_id,
+        "evidenceVersionId": evidence_version_id,
+        "captureId": f"historical-capture-{label}",
+    }
+
+
+def seed_authentic_historical_database(path: Path, version: int) -> dict[str, object]:
+    """Add nontrivial real-world rows after the historical code built its schema."""
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        exact = _insert_historical_task_scope(
+            connection, version=version, label="exact", supporting_data=True
+        )
+        unique = _insert_historical_task_scope(connection, version=version, label="unique")
+        fixture: dict[str, object] = {"exact": exact, "unique": unique}
+        if version >= 11:
+            exact_alternative = f"historical-v{version}-exact-second-file"
+            _insert_historical_result_file(
+                connection, task_id=exact["taskId"], result_id=exact["resultId"],
+                dataset_id=exact_alternative, dataset_type="contents", version=version,
+                label="exact-second",
+            )
+            fixture["exactAlternativeDatasetId"] = exact_alternative
+            fixture["exactEvidence"] = _insert_historical_evidence(
+                connection,
+                version=version,
+                scope=exact,
+                legacy_dataset_id=exact["datasetId"],
+            )
+            fixture["uniqueEvidence"] = _insert_historical_evidence(
+                connection,
+                version=version,
+                scope=unique,
+                legacy_dataset_id=f"legacy-{unique['datasetId']}",
+            )
+            ambiguous = _insert_historical_task_scope(
+                connection, version=version, label="ambiguous"
+            )
+            ambiguous_b = f"historical-v{version}-ambiguous-second-file"
+            _insert_historical_result_file(
+                connection, task_id=ambiguous["taskId"], result_id=ambiguous["resultId"],
+                dataset_id=ambiguous_b, dataset_type="contents", version=version,
+                label="ambiguous-second",
+            )
+            fixture["ambiguous"] = {**ambiguous, "secondDatasetId": ambiguous_b}
+            fixture["ambiguousEvidence"] = _insert_historical_evidence(
+                connection, version=version, scope=ambiguous,
+                legacy_dataset_id=f"legacy-v{version}-ambiguous",
+            )
+            live = _insert_historical_task_scope(
+                connection, version=version, label="orphan-live"
+            )
+            if version >= 14:
+                connection.execute(
+                    "UPDATE result_files SET evidence_mode='legacy' WHERE id=?", (live["datasetId"],)
+                )
+            orphan = {**live, "taskId": f"historical-v{version}-orphan-task"}
+            _insert_historical_row(connection, "crawler_tasks", {
+                "id": orphan["taskId"], "platform": "xhs", "crawler_type": "search",
+                "input": "orphan", "configuration_json": "{}", "status": "completed",
+                "created_at": "2026-10-09T00:00:00+00:00",
+                "updated_at": "2026-10-09T00:00:00+00:00",
+                "output_directory": "historical-data/tasks/orphan",
+            })
+            fixture["orphanLive"] = live
+            fixture["orphanEvidence"] = _insert_historical_evidence(
+                connection, version=version, scope=orphan, legacy_dataset_id=live["datasetId"],
+                dataset_type="comments",
+            )
+    return fixture
+
+
+def _migration_row_counts(connection: sqlite3.Connection) -> dict[str, int]:
+    return {
+        table: int(connection.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
+        for table in _MIGRATION_TABLES
+        if _table_exists(connection, table)
+    }
+
+
+def _migration_fingerprint(connection: sqlite3.Connection) -> str:
+    """Stable schema-and-row digest used only to prove retry idempotence."""
+    payload: dict[str, object] = {}
+    for table in _MIGRATION_TABLES:
+        if not _table_exists(connection, table):
+            continue
+        columns = [row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')]
+        rows = connection.execute(f'SELECT * FROM "{table}" ORDER BY rowid').fetchall()
+        payload[table] = {"columns": columns, "rows": [list(row) for row in rows]}
+    payload["schema"] = connection.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index') ORDER BY name"
+    ).fetchall()
+    text = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _immutable_history_fingerprint(connection: sqlite3.Connection) -> str:
+    fields = (
+        "evidence_version_id", "evidence_id", "schema_version", "platform", "dataset_type",
+        "platform_record_id", "logical_identity", "task_id", "record_ordinal", "engine_id",
+        "engine_version", "operation", "captured_at", "content_hash", "integrity_status",
+        "snapshot_json", "created_at", "physical_line", "source_byte_start", "source_byte_end",
+    )
+    rows = []
+    if _table_exists(connection, "evidence_versions"):
+        columns = _table_columns(connection, "evidence_versions")
+        projection = ", ".join(f'"{field}"' if field in columns else "NULL" for field in fields)
+        rows = connection.execute(
+            f"SELECT {projection} FROM evidence_versions ORDER BY evidence_version_id"
+        ).fetchall()
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _historical_outcome(
+    path: Path, version: int, fixture: dict[str, object]
+) -> dict[str, object]:
+    exact = fixture["exact"]
+    unique = fixture["unique"]
+    assert isinstance(exact, dict) and isinstance(unique, dict)
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        final_version = connection.execute("PRAGMA user_version").fetchone()[0]
+        row_counts = _migration_row_counts(connection)
+        foreign_key_issues = connection.execute("PRAGMA foreign_key_check").fetchall()
+        base_task = connection.execute(
+            "SELECT input, research_id FROM crawler_tasks WHERE id=?", (exact["taskId"],)
+        ).fetchone()
+        base_result = connection.execute(
+            "SELECT task_id, dataset_type, format, path FROM result_files WHERE id=?",
+            (exact["datasetId"],),
+        ).fetchone()
+        settings = connection.execute(
+            "SELECT language FROM application_settings WHERE id=1"
+        ).fetchone()
+        research = connection.execute(
+            "SELECT id FROM research_runs WHERE id=?", (exact["researchId"],)
+        ).fetchone()
+        attempt = connection.execute(
+            "SELECT COUNT(*) FROM research_attempts WHERE research_id=?", (exact["researchId"],)
+        ).fetchone()[0]
+        engine = connection.execute(
+            "SELECT engine_id FROM task_engine_provenance WHERE task_id=?", (exact["taskId"],)
+        ).fetchone()
+        base_preserved = (
+            base_task == (f"historical query v{version} exact", exact["researchId"])
+            and base_result == (
+                exact["taskId"], "contents", "jsonl",
+                LocatorPersistencePolicy.persist(f"historical/v{version}/exact.jsonl"),
+            )
+            and settings == ("zh-CN",)
+            and research == (exact["researchId"],)
+            and attempt == 1
+            and engine == ("historical-engine",)
+        )
+        ambiguous_safe = orphan_safe = True
+        if version == 10:
+            modes = connection.execute(
+                "SELECT evidence_mode FROM result_files WHERE id IN (?, ?) ORDER BY id",
+                (exact["datasetId"], unique["datasetId"]),
+            ).fetchall()
+            evidence_preserved = modes == [("legacy",), ("legacy",)]
+            exact_mapping = unique_mapping = False
+        else:
+            exact_evidence = fixture["exactEvidence"]
+            unique_evidence = fixture["uniqueEvidence"]
+            assert isinstance(exact_evidence, dict) and isinstance(unique_evidence, dict)
+            exact_version = connection.execute(
+                """SELECT dataset_id, legacy_dataset_id, snapshot_json FROM evidence_versions
+                   WHERE evidence_version_id=?""",
+                (exact_evidence["evidenceVersionId"],),
+            ).fetchone()
+            unique_version = connection.execute(
+                """SELECT dataset_id, legacy_dataset_id, snapshot_json FROM evidence_versions
+                   WHERE evidence_version_id=?""",
+                (unique_evidence["evidenceVersionId"],),
+            ).fetchone()
+            exact_marker = connection.execute(
+                "SELECT dataset_id, legacy_dataset_id, status FROM evidence_datasets WHERE dataset_id=?",
+                (exact["datasetId"],),
+            ).fetchone()
+            unique_marker = connection.execute(
+                "SELECT dataset_id, legacy_dataset_id, status FROM evidence_datasets WHERE dataset_id=?",
+                (unique["datasetId"],),
+            ).fetchone()
+            modes = connection.execute(
+                "SELECT evidence_mode FROM result_files WHERE id IN (?, ?) ORDER BY id",
+                (exact["datasetId"], unique["datasetId"]),
+            ).fetchall()
+            exact_mapping = (
+                exact_version is not None
+                and exact_version[0] == exact["datasetId"]
+                and exact_version[1] == exact_evidence["legacyDatasetId"]
+                and exact_marker is not None
+                and exact_marker[0] == exact["datasetId"]
+                and connection.execute(
+                    "SELECT COUNT(*) FROM evidence_versions WHERE dataset_id=?",
+                    (fixture["exactAlternativeDatasetId"],),
+                ).fetchone()[0] == 0
+            )
+            unique_mapping = (
+                unique_version is not None
+                and unique_version[0] == unique["datasetId"]
+                and unique_version[1] == unique_evidence["legacyDatasetId"]
+                and unique_marker is not None
+                and unique_marker[0] == unique["datasetId"]
+            )
+            verification_rows = connection.execute(
+                "SELECT evidence_version_id, integrity_status, current_source_locator FROM evidence_verifications WHERE evidence_version_id IN (?, ?)",
+                (exact_evidence["evidenceVersionId"], unique_evidence["evidenceVersionId"]),
+            ).fetchall()
+            capture_rows = connection.execute(
+                "SELECT capture_id, dataset_id, record_count, schema_version, source_locator FROM evidence_captures WHERE dataset_id IN (?, ?)",
+                (exact["datasetId"], unique["datasetId"]),
+            ).fetchall()
+            verification_preserved = set(verification_rows) == {
+                (
+                    scope["evidenceVersionId"], "verified",
+                    LocatorPersistencePolicy.persist(f"historical/{owner['datasetId']}.jsonl") if version >= 12 else None,
+                )
+                for owner, scope in ((exact, exact_evidence), (unique, unique_evidence))
+            }
+            capture_preserved = version < 14 or (
+                set(capture_rows) == {
+                    (
+                        scope["captureId"], owner["datasetId"], 1, 1,
+                        LocatorPersistencePolicy.persist(f"historical/{owner['datasetId']}.jsonl"),
+                    )
+                    for owner, scope in ((exact, exact_evidence), (unique, unique_evidence))
+                }
+            )
+            evidence_preserved = (
+                exact_mapping
+                and unique_mapping
+                and exact_version[2] == json.dumps({"historical": exact["datasetId"]}, sort_keys=True)
+                and unique_version[2] == json.dumps({"historical": unique["datasetId"]}, sort_keys=True)
+                and modes == [("managed",), ("managed",)]
+                and verification_preserved
+                and capture_preserved
+            )
+            ambiguous = fixture["ambiguous"]
+            ambiguous_evidence = fixture["ambiguousEvidence"]
+            orphan_live = fixture["orphanLive"]
+            orphan_evidence = fixture["orphanEvidence"]
+            assert all(isinstance(value, dict) for value in (
+                ambiguous, ambiguous_evidence, orphan_live, orphan_evidence
+            ))
+            candidate_ids = (ambiguous["datasetId"], ambiguous["secondDatasetId"])
+            markers = connection.execute(
+                "SELECT dataset_id, status, error_code FROM evidence_datasets WHERE dataset_id IN (?, ?) ORDER BY dataset_id",
+                candidate_ids,
+            ).fetchall()
+            candidate_versions = connection.execute(
+                "SELECT COUNT(*) FROM evidence_versions WHERE dataset_id IN (?, ?)", candidate_ids
+            ).fetchone()[0]
+            quarantined = connection.execute(
+                "SELECT dataset_id, legacy_dataset_id, snapshot_json FROM evidence_versions WHERE evidence_version_id=?",
+                (ambiguous_evidence["evidenceVersionId"],),
+            ).fetchone()
+            ambiguous_safe = (
+                len(markers) == 2 and candidate_versions == 0
+                and all(row[1:] == ("unverifiable", "EVIDENCE_MIGRATION_AMBIGUOUS") for row in markers)
+                and quarantined is not None and quarantined[0] not in candidate_ids
+                and quarantined[1] == ambiguous_evidence["legacyDatasetId"]
+                and quarantined[2] == json.dumps({"historical": ambiguous["datasetId"]}, sort_keys=True)
+            )
+            live_rows = sum(connection.execute(
+                f'SELECT COUNT(*) FROM "{table}" WHERE dataset_id=?', (orphan_live["datasetId"],)
+            ).fetchone()[0] for table in ("evidence_versions", "evidence_datasets", "evidence_captures"))
+            orphan_row = connection.execute(
+                "SELECT dataset_id, legacy_dataset_id, dataset_type FROM evidence_versions WHERE evidence_version_id=?",
+                (orphan_evidence["evidenceVersionId"],),
+            ).fetchone()
+            live_mode = connection.execute(
+                "SELECT evidence_mode FROM result_files WHERE id=?", (orphan_live["datasetId"],)
+            ).fetchone()
+            orphan_safe = (
+                live_rows == 0 and live_mode == ("legacy",) and orphan_row is not None
+                and orphan_row[0] != orphan_live["datasetId"]
+                and orphan_row[1:] == (orphan_live["datasetId"], "comments")
+            )
+    return {
+        "finalVersion": final_version,
+        "rowCounts": row_counts,
+        "foreignKeyIssues": len(foreign_key_issues),
+        "baseRowsPreserved": base_preserved,
+        "exactMappingPreserved": exact_mapping,
+        "uniqueMappingPreserved": unique_mapping,
+        "evidenceRowsPreserved": evidence_preserved,
+        "ambiguousMappingFailsClosed": ambiguous_safe,
+        "orphanMappingFailsClosed": orphan_safe,
+        "passed": (
+            final_version == SCHEMA_VERSION
+            and not foreign_key_issues
+            and base_preserved
+            and evidence_preserved
+            and ambiguous_safe
+            and orphan_safe
+        ),
+    }
+
+
+def authentic_migration_proof(root: Path) -> dict[str, object]:
+    """Exercise each archived schema, transactional failure, retry and restart."""
+    cases: list[dict[str, object]] = []
+    for version in range(10, 15):
+        path = root / f"authentic-v{version}.db"
+        provenance = materialize_historical_schema(path, version)
+        fixture = seed_authentic_historical_database(path, version)
+        gc.collect()  # Archived repositories relied on finalization to close SQLite connections.
+        with closing(sqlite3.connect(path)) as connection:
+            initial_counts = _migration_row_counts(connection)
+            initial_fingerprint = _migration_fingerprint(connection)
+            immutable_history = _immutable_history_fingerprint(connection)
+        rebuild = current_schema_manager._rebuild_evidence_namespace_v15
+
+        def fail_after_rebuild(connection: sqlite3.Connection) -> None:
+            rebuild(connection)
+            raise RuntimeError("N09_RF_E2E_INJECTED_MIGRATION_FAILURE")
+
+        current_schema_manager._rebuild_evidence_namespace_v15 = fail_after_rebuild
+        injected_failure_observed = False
+        try:
+            current_schema_manager.migrate(path)
+        except RuntimeError as exc:
+            if str(exc) != "N09_RF_E2E_INJECTED_MIGRATION_FAILURE":
+                raise
+            injected_failure_observed = True
+        finally:
+            current_schema_manager._rebuild_evidence_namespace_v15 = rebuild
+        with closing(sqlite3.connect(path)) as connection:
+            rollback_version = connection.execute("PRAGMA user_version").fetchone()[0]
+            rollback_unchanged = _migration_fingerprint(connection) == initial_fingerprint
+        rollback_safe = injected_failure_observed and rollback_version == version and rollback_unchanged
+        current_schema_manager.migrate(path)
+        outcome = _historical_outcome(path, version, fixture)
+        with closing(sqlite3.connect(path)) as connection:
+            migrated_fingerprint = _migration_fingerprint(connection)
+            history_preserved = _immutable_history_fingerprint(connection) == immutable_history
+        current_schema_manager.migrate(path)
+        with closing(sqlite3.connect(path)) as connection:
+            retry_idempotent = (
+                connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+                and _migration_fingerprint(connection) == migrated_fingerprint
+            )
+        cases.append({
+            **provenance,
+            "historicalCommit": provenance["commit"],
+            "historicalSchemaVersion": version,
+            "fixtureMethod": provenance["method"],
+            "startingVersion": version,
+            "startingRowCounts": initial_counts,
+            "rowCountsBefore": initial_counts,
+            "rowCountsAfter": outcome["rowCounts"],
+            "mappingCases": ["exact", "unique", "ambiguous", "orphan"] if version >= 11 else ["legacy-no-evidence"],
+            "rollback": {
+                "injectedAfter": "complete v15 Evidence table rebuild, before version advance",
+                "failureObserved": injected_failure_observed,
+                "versionAfterFailure": rollback_version,
+                "schemaAndRowsUnchanged": rollback_unchanged,
+                "passed": rollback_safe,
+            },
+            "outcome": outcome,
+            "immutableHistoryPreserved": history_preserved,
+            "preservationChecks": {
+                "baseRowsPreserved": outcome["baseRowsPreserved"],
+                "evidenceRowsPreserved": outcome["evidenceRowsPreserved"],
+                "immutableHistoryPreserved": history_preserved,
+                "exactMappingPreserved": outcome["exactMappingPreserved"],
+                "uniqueMappingPreserved": outcome["uniqueMappingPreserved"],
+                "foreignKeyIssues": outcome["foreignKeyIssues"],
+            },
+            "ambiguityChecks": {
+                "applicable": version >= 11,
+                "ambiguousMappingFailsClosed": outcome["ambiguousMappingFailsClosed"],
+                "orphanMappingFailsClosed": outcome["orphanMappingFailsClosed"],
+            },
+            "idempotence": {"secondStartupSchemaAndRowsUnchanged": retry_idempotent},
+            "secondStartupIdempotent": retry_idempotent,
+            "passed": rollback_safe and outcome["passed"] and history_preserved and retry_idempotent,
+        })
+    return {
+        "command": "uv run python scripts/n09_refactor_e2e.py --migration-only",
+        "platform": platform.platform(),
+        "pythonVersion": sys.version.split()[0],
+        "sqliteVersion": sqlite3.sqlite_version,
+        "targetSchemaVersion": SCHEMA_VERSION,
+        "cases": cases,
+        "passed": all(case["passed"] for case in cases),
+    }
+
+
 def create_ambiguous_v14_database(path: Path) -> tuple[str, str]:
-    """Create the smallest v14 namespace that is unsafe to map by guessing."""
+    """Use the committed v14 schema for a namespace collision, never hand DDL."""
+    materialize_historical_schema(path, 14)
+    now = "2026-10-09T00:00:00+00:00"
     task_id = "migration-task"
+    result_id = "migration-result"
     file_a = "migration-file-a"
     file_b = "migration-file-b"
-    now = "2026-10-09T00:00:00+00:00"
-    with sqlite3.connect(path) as connection:
-        connection.executescript("""
-            CREATE TABLE crawler_tasks (id TEXT PRIMARY KEY);
-            CREATE TABLE result_files (
-                id TEXT PRIMARY KEY,
-                task_id TEXT NOT NULL,
-                dataset_type TEXT NOT NULL,
-                evidence_mode TEXT NOT NULL DEFAULT 'legacy'
-            );
-            CREATE TABLE evidence_versions (
-                evidence_version_id TEXT PRIMARY KEY,
-                evidence_id TEXT NOT NULL,
-                schema_version INTEGER NOT NULL,
-                platform TEXT NOT NULL,
-                dataset_type TEXT NOT NULL,
-                platform_record_id TEXT,
-                logical_identity TEXT NOT NULL,
-                task_id TEXT NOT NULL,
-                dataset_id TEXT NOT NULL,
-                record_ordinal INTEGER NOT NULL,
-                engine_id TEXT,
-                engine_version TEXT,
-                operation TEXT,
-                captured_at TEXT NOT NULL,
-                content_hash TEXT,
-                integrity_status TEXT NOT NULL,
-                snapshot_json TEXT,
-                created_at TEXT NOT NULL,
-                physical_line INTEGER,
-                source_byte_start INTEGER,
-                source_byte_end INTEGER,
-                UNIQUE(task_id, dataset_type, record_ordinal)
-            );
-            CREATE TABLE evidence_datasets (
-                task_id TEXT NOT NULL,
-                dataset_type TEXT NOT NULL,
-                dataset_id TEXT NOT NULL,
-                status TEXT NOT NULL,
-                captured_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                source_size INTEGER,
-                source_mtime_ns INTEGER,
-                PRIMARY KEY(task_id, dataset_type)
-            );
-            CREATE TABLE evidence_captures (
-                capture_id TEXT PRIMARY KEY,
-                task_id TEXT NOT NULL,
-                dataset_id TEXT NOT NULL,
-                dataset_type TEXT NOT NULL,
-                capture_status TEXT NOT NULL,
-                record_count INTEGER NOT NULL DEFAULT 0,
-                captured_at TEXT NOT NULL,
-                source_locator TEXT,
-                source_format TEXT,
-                source_size INTEGER,
-                source_mtime_ns INTEGER,
-                schema_version INTEGER NOT NULL,
-                UNIQUE(task_id, dataset_type)
-            );
-            CREATE TABLE evidence_verifications (
-                evidence_version_id TEXT PRIMARY KEY,
-                integrity_status TEXT NOT NULL,
-                last_verified_at TEXT NOT NULL,
-                current_source_locator TEXT,
-                current_dataset_locator TEXT,
-                verification_error TEXT
-            );
-        """)
-        connection.execute("INSERT INTO crawler_tasks VALUES (?)", (task_id,))
-        connection.executemany(
-            "INSERT INTO result_files (id, task_id, dataset_type, evidence_mode) VALUES (?, ?, 'contents', 'legacy')",
-            ((file_a, task_id), (file_b, task_id)),
+    with closing(sqlite3.connect(path)) as connection, connection:
+        _insert_historical_row(connection, "crawler_tasks", {
+            "id": task_id, "platform": "xhs", "crawler_type": "search", "input": "migration",
+            "configuration_json": "{}", "status": "completed", "created_at": now,
+            "updated_at": now, "output_directory": "historical-data/tasks/migration-task",
+        })
+        _insert_historical_row(connection, "task_results", {
+            "id": result_id, "task_id": task_id, "platform": "xhs", "crawler_type": "search",
+            "task_status": "completed", "status": "available", "discovered_at": now,
+        })
+        _insert_historical_result_file(
+            connection, task_id=task_id, result_id=result_id, dataset_id=file_a,
+            dataset_type="contents", version=14, label="ambiguous-a",
         )
-        connection.execute(
-            """INSERT INTO evidence_versions VALUES (?, ?, 14, 'xhs', 'contents', 'legacy-id',
-               'xhs:contents:legacy', ?, 'legacy-shared-dataset', 0, NULL, NULL, 'search', ?,
-               'hash', 'verified', '{}', ?, 1, 0, 2)""",
-            ("legacy-version", "legacy-evidence", task_id, now, now),
+        _insert_historical_result_file(
+            connection, task_id=task_id, result_id=result_id, dataset_id=file_b,
+            dataset_type="contents", version=14, label="ambiguous-b",
         )
-        connection.execute(
-            "INSERT INTO evidence_datasets VALUES (?, 'contents', 'legacy-shared-dataset', 'verified', ?, ?, 2, 3)",
-            (task_id, now, now),
+        scope = {"taskId": task_id, "resultId": result_id, "datasetId": file_a, "researchId": ""}
+        _insert_historical_evidence(
+            connection, version=14, scope=scope, legacy_dataset_id="legacy-shared-dataset"
         )
-        connection.execute(
-            """INSERT INTO evidence_captures VALUES ('legacy-capture', ?, 'legacy-shared-dataset',
-               'contents', 'created', 1, ?, 'legacy.jsonl', 'jsonl', 2, 3, 1)""",
-            (task_id, now),
-        )
-        connection.execute(
-            "INSERT INTO evidence_verifications VALUES ('legacy-version', 'verified', ?, 'legacy.jsonl', 'legacy-shared-dataset', NULL)",
-            (now,),
-        )
-        connection.execute("PRAGMA user_version = 14")
     return file_a, file_b
 
 
-def create_minimal_historical_database(path: Path, version: int) -> None:
-    """Build a valid minimal v10--v14 schema before running real migration.
-
-    This avoids treating a mislabeled empty database as historical evidence:
-    each starting version has the evidence tables and additive columns that
-    the production migration chain had actually introduced by that point.
-    """
-    if version not in range(10, 15):
-        raise ValueError("historical version must be between v10 and v14")
-    with sqlite3.connect(path) as connection:
-        connection.execute("CREATE TABLE crawler_tasks (id TEXT PRIMARY KEY)")
-        if version >= 11:
-            for statement in EVIDENCE_TABLE_DDL:
-                if "CREATE TABLE IF NOT EXISTS evidence_datasets" in statement:
-                    # v11/v12 really predate the v13 source-observation
-                    # columns; keep this fixture historically shaped so the
-                    # additive v13 step is exercised rather than skipped.
-                    connection.execute("""CREATE TABLE evidence_datasets (
-                        task_id TEXT NOT NULL REFERENCES crawler_tasks(id) ON DELETE CASCADE,
-                        dataset_type TEXT NOT NULL,
-                        dataset_id TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        captured_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL,
-                        PRIMARY KEY (task_id, dataset_type)
-                    )""")
-                else:
-                    connection.execute(statement)
-        if version >= 12:
-            for statement in EVIDENCE_VERIFICATION_DDL:
-                connection.execute(statement)
-        if version >= 13:
-            columns = {
-                row[1] for row in connection.execute("PRAGMA table_info(evidence_datasets)")
-            }
-            for index, name in enumerate(("source_size", "source_mtime_ns")):
-                if name not in columns:
-                    connection.execute(DATASET_METADATA_DDL[index])
-        if version >= 14:
-            for statement in CAPTURE_MANIFEST_DDL:
-                connection.execute(statement)
-            columns = {
-                row[1] for row in connection.execute("PRAGMA table_info(evidence_versions)")
-            }
-            for name, statement in EVIDENCE_VERSION_LOCATOR_COLUMNS:
-                if name not in columns:
-                    connection.execute(statement)
-        connection.execute(f"PRAGMA user_version = {version}")
-
-
 def create_cross_scope_v14_database(path: Path) -> str:
-    """Create an orphaned old namespace that aliases an unrelated live id."""
-    live_file, _ = create_ambiguous_v14_database(path)
+    """Create an authentic orphan whose old id collides with a live foreign scope."""
+    materialize_historical_schema(path, 14)
+    now = "2026-10-09T00:00:00+00:00"
+    live_task = "live-historical-task"
+    live_result = "live-historical-result"
+    live_file = "migration-file-a"
     orphan_task = "orphaned-historical-task"
-    with sqlite3.connect(path) as connection:
-        connection.execute("INSERT INTO crawler_tasks VALUES (?)", (orphan_task,))
-        for table in ("evidence_versions", "evidence_datasets", "evidence_captures"):
-            connection.execute(
-                f"UPDATE {table} SET task_id=?, dataset_type='comments', dataset_id=?",
-                (orphan_task, live_file),
-            )
+    with closing(sqlite3.connect(path)) as connection, connection:
+        _insert_historical_row(connection, "crawler_tasks", {
+            "id": live_task, "platform": "xhs", "crawler_type": "search", "input": "live",
+            "configuration_json": "{}", "status": "completed", "created_at": now,
+            "updated_at": now, "output_directory": "historical-data/tasks/live-historical-task",
+        })
+        _insert_historical_row(connection, "task_results", {
+            "id": live_result, "task_id": live_task, "platform": "xhs", "crawler_type": "search",
+            "task_status": "completed", "status": "available", "discovered_at": now,
+        })
+        _insert_historical_result_file(
+            connection, task_id=live_task, result_id=live_result, dataset_id=live_file,
+            dataset_type="contents", version=14, label="cross-scope-live",
+        )
+        connection.execute("UPDATE result_files SET evidence_mode='legacy' WHERE id=?", (live_file,))
+        _insert_historical_row(connection, "crawler_tasks", {
+            "id": orphan_task, "platform": "xhs", "crawler_type": "search", "input": "orphan",
+            "configuration_json": "{}", "status": "completed", "created_at": now,
+            "updated_at": now, "output_directory": "historical-data/tasks/orphaned-historical-task",
+        })
+        orphan_scope = {
+            "taskId": orphan_task,
+            "resultId": "unused-orphan-result",
+            "datasetId": live_file,
+            "researchId": "",
+        }
+        _insert_historical_evidence(
+            connection,
+            version=14,
+            scope=orphan_scope,
+            legacy_dataset_id=live_file,
+            dataset_type="comments",
+        )
     return live_file
 
 
@@ -612,7 +1274,7 @@ describe("N09-RF frontend runtime contract", () => {
     await waitFor(() => expect(client.recordCalls).toBeGreaterThanOrEqual(2));
     fireEvent.click(screen.getByRole("button", { name: /导出/ }));
     await waitFor(() => expect(client.exportCalls).toBe(1));
-  });
+  }, 15_000);
 
   it("renders metadata-missing and unavailable payloads without enabling export", async () => {
     const metadata = mount("verification_required", "EVIDENCE_METADATA_MISSING", "managed");
@@ -1086,11 +1748,11 @@ def main() -> int:
                 and short_manifest["capture_status"] == "failed"
                 and evidence_repository.list_versions(short_file.id) == []
                 and short_total == short_file.record_count == 3
-                and short_status == EvidenceIntegrityStatus.UNVERIFIABLE.value
+                and short_status == EvidenceIntegrityStatus.PARSE_ERROR.value
                 and short_error == "EVIDENCE_METADATA_MISSING"
                 and all(item.raw == {} and item.normalized["content"] is None for item in short_page)
                 and short_summary_count == 0
-                and short_summary_status == EvidenceIntegrityStatus.UNVERIFIABLE.value
+                and short_summary_status == EvidenceIntegrityStatus.PARSE_ERROR.value
             ))
 
             # Corrupt one persisted snapshot after a real two-row capture.
@@ -1107,7 +1769,7 @@ def main() -> int:
             ])
             corrupt_result = service.finish_capture(corrupt_task)
             corrupt_file = file_for_path(corrupt_result, corrupt_path)
-            with sqlite3.connect(tasks.path) as connection:
+            with closing(sqlite3.connect(tasks.path)) as connection, connection:
                 connection.execute(
                     "UPDATE evidence_versions SET snapshot_json=? WHERE dataset_id=? AND record_ordinal=1",
                     ('["not-a-snapshot"]', corrupt_file.id),
@@ -1128,7 +1790,7 @@ def main() -> int:
                 and corrupt_after_summary["status"] == EvidenceIntegrityStatus.UNVERIFIABLE.value
                 and corrupt_total == 2
                 and corrupt_status == EvidenceIntegrityStatus.UNVERIFIABLE.value
-                and corrupt_error == "EVIDENCE_METADATA_MISSING"
+                and corrupt_error == "EVIDENCE_METADATA_CORRUPT"
                 and corrupt_page[0].normalized["content"] == "CORRUPT_SNAPSHOT_A"
                 and corrupt_page[1].normalized["content"] is None
                 and corrupt_page[1].raw == {}
@@ -1151,7 +1813,7 @@ def main() -> int:
             ])
             metadata_result = service.finish_capture(metadata_task)
             metadata_file = file_for_path(metadata_result, metadata_path)
-            with sqlite3.connect(tasks.path) as connection:
+            with closing(sqlite3.connect(tasks.path)) as connection, connection:
                 connection.execute(
                     "DELETE FROM evidence_captures WHERE dataset_id=?", (metadata_file.id,)
                 )
@@ -1163,7 +1825,7 @@ def main() -> int:
                 service.evidence_dataset_summary(metadata_task.id, metadata_file)
             except EvidenceMetadataMissing:
                 missing_manifest_summary = True
-            with sqlite3.connect(tasks.path) as connection:
+            with closing(sqlite3.connect(tasks.path)) as connection, connection:
                 connection.execute(
                     "DELETE FROM evidence_datasets WHERE dataset_id=?", (metadata_file.id,)
                 )
@@ -1512,29 +2174,14 @@ def main() -> int:
                 and cross_scope_mode == "legacy"
             ))
 
-            # Real historical starting schemas v10 through v14 must each
-            # converge to the ResultFile-scoped v15 schema and stay there on
-            # an idempotent second migration.
-            migration_versions: dict[int, tuple[int, list[tuple]]] = {}
-            for historical_version in range(10, 15):
-                historical_db = root / f"v{historical_version}.db"
-                create_minimal_historical_database(historical_db, historical_version)
-                migrated = SQLiteTaskRepository(historical_db)
-                SQLiteTaskRepository(historical_db)  # idempotent second startup
-                with closing(sqlite3.connect(historical_db)) as connection:
-                    final_version = connection.execute("PRAGMA user_version").fetchone()[0]
-                    foreign_key_issues = connection.execute("PRAGMA foreign_key_check").fetchall()
-                migration_versions[historical_version] = (final_version, foreign_key_issues)
-                check(
-                    f"v{historical_version}MigrationReachesV15",
-                    migrated.SCHEMA_VERSION == 15
-                    and final_version == 15
-                    and foreign_key_issues == [],
-                )
-            check("historicalMigrationIdempotence", all(
-                final_version == 15 and not foreign_key_issues
-                for final_version, foreign_key_issues in migration_versions.values()
+            historical_proof = authentic_migration_proof(root)
+            evidence["historicalMigrations"] = historical_proof
+            for case in historical_proof["cases"]:
+                check(f"v{case['startingVersion']}MigrationReachesV15", case["passed"])
+            check("historicalMigrationRollback", all(
+                case["rollback"]["passed"] for case in historical_proof["cases"]
             ))
+            check("historicalMigrationIdempotence", historical_proof["passed"])
 
             frontend_ok, frontend_proof = frontend_contract_is_complete()
             evidence["frontendContract"] = frontend_proof
@@ -1617,5 +2264,46 @@ def main() -> int:
     return 0 if evidence["automatedPass"] else 1
 
 
+def migration_main() -> int:
+    """Retain the same migration proof separately for review and reproduction."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:8]
+    artifact_root = REPOSITORY / "data" / "n09-rf-e2e" / stamp
+    artifact_root.mkdir(parents=True, exist_ok=False)
+    proof: dict[str, object] = {
+        "artifactSchema": "n09-rf-authentic-migration-v1",
+        "startedAt": datetime.now(timezone.utc).isoformat(),
+        "gitCommit": subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=REPOSITORY, capture_output=True, text=True, check=True,
+        ).stdout.strip(),
+        "branch": subprocess.run(
+            ["git", "branch", "--show-current"], cwd=REPOSITORY, capture_output=True, text=True, check=True,
+        ).stdout.strip(),
+        "failureModes": [mode for mode in FAILURE_MODES if "migration" in mode.lower() or "v10" in mode.lower()],
+        "passed": False,
+    }
+    temporary_path: Path | None = None
+    try:
+        with TemporaryDirectory(prefix="n09-rf-migrations-") as temporary:
+            temporary_path = Path(temporary)
+            proof.update(authentic_migration_proof(temporary_path))
+            gc.collect()
+    except Exception as exc:
+        proof["passed"] = False
+        proof["failureType"] = type(exc).__name__
+    proof["finishedAt"] = datetime.now(timezone.utc).isoformat()
+    proof["temporaryDatabaseRemoved"] = bool(temporary_path is not None and not temporary_path.exists())
+    artifact_text = json.dumps(proof, ensure_ascii=False, indent=2)
+    proof["sentinelScan"] = {"artifactBytesHits": sum(artifact_text.count(value) for value in SENTINELS.values())}
+    if proof["sentinelScan"]["artifactBytesHits"]:
+        proof["passed"] = False
+    artifact = artifact_root / "migration-artifact.json"
+    artifact.write_text(json.dumps(proof, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps({"artifact": str(artifact), "automatedPass": proof["passed"]}))
+    return 0 if proof["passed"] else 1
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--migration-only", action="store_true", help="Run authentic v10-v14 migration proof only")
+    arguments = parser.parse_args()
+    raise SystemExit(migration_main() if arguments.migration_only else main())

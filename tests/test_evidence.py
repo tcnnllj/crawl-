@@ -78,13 +78,6 @@ def evidence_repo(service):
     return SQLiteEvidenceRepository(service.task_repository.path)
 
 
-def row_snapshot(repository, task, dataset_type, ordinal):
-    rows = repository.list_for_dataset(task.id, dataset_type)
-    match = [row for row in rows if row.record_ordinal == ordinal]
-    assert match, f"no evidence row for ordinal {ordinal}"
-    return match[0]
-
-
 def evidence_id_of(platform, dataset_type, record_id, task_id="t", ordinal=0, seen=None, capture_id="dataset-x"):
     """Expected occurrence evidence identity: the opaque ``occ:<digest>`` form.
 
@@ -129,7 +122,7 @@ def test_r04_replacement_detects_changed_and_keeps_snapshot(tmp_path):
     assert stored.integrity_status == EvidenceIntegrityStatus.VERIFIED.value
     verification = evidence_repo(service).get_verification(evidence.evidence_version_id)
     assert verification.integrity_status == EvidenceIntegrityStatus.CHANGED.value
-    assert evidence_repo(service).dataset_status(task.id, "contents")[0] == EvidenceIntegrityStatus.CHANGED.value
+    assert evidence_repo(service).dataset_status(result.files[0].id)[0] == EvidenceIntegrityStatus.CHANGED.value
     assert service.get_task_result(task.id).status.value == "available"
 
 
@@ -137,10 +130,10 @@ def test_r04_reorder_flags_each_affected_record(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path)
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-15.jsonl"
-    capture_records(service, task, [record(v) for v in ("A", "B", "C")], path)
+    result = capture_records(service, task, [record(v) for v in ("A", "B", "C")], path)
     path.write_text("".join(json.dumps(record(v)) + "\n" for v in ("B", "A", "C")), encoding="utf-8")
 
-    rows, total = service.get_records(task.id, service.repository.get_for_task(task.id).files[0].id)
+    rows, total = service.get_records(task.id, result.files[0].id)
     assert total == 3
     # Only ordinals whose content actually moved are flagged; C stayed in place.
     assert [row.evidence.integrity_status for row in rows] == [
@@ -152,7 +145,7 @@ def test_r04_reorder_flags_each_affected_record(tmp_path):
     # never the reordered current source (B, A, C).
     assert [row.normalized["content"] for row in rows] == ["Body A", "Body B", "Body C"]
     assert [row.raw.get("note_id") for row in rows] == ["A", "B", "C"]
-    stored = evidence_repo(service).list_for_dataset(task.id, "contents")
+    stored = evidence_repo(service).list_versions(result.files[0].id)
     assert [row.snapshot()["content"] for row in stored] == ["Body A", "Body B", "Body C"]
 
 
@@ -174,12 +167,12 @@ def test_r04_truncate_marks_removed_records_missing(tmp_path):
         EvidenceIntegrityStatus.MISSING.value,
         EvidenceIntegrityStatus.MISSING.value,
     ]
-    verifications = evidence_repo(service).verifications_for_dataset(task.id, "contents")
-    stored = {row.record_ordinal: row for row in evidence_repo(service).list_for_dataset(task.id, "contents")}
+    verifications = evidence_repo(service).verifications_for_dataset(result.files[0].id)
+    stored = {row.record_ordinal: row for row in evidence_repo(service).list_versions(result.files[0].id)}
     assert verifications[stored[1].evidence_version_id].integrity_status == EvidenceIntegrityStatus.MISSING.value
     assert verifications[stored[2].evidence_version_id].integrity_status == EvidenceIntegrityStatus.MISSING.value
     assert stored[0].snapshot()["content"] == "Body A"
-    assert evidence_repo(service).dataset_status(task.id, "contents")[0] == EvidenceIntegrityStatus.MISSING.value
+    assert evidence_repo(service).dataset_status(result.files[0].id)[0] == EvidenceIntegrityStatus.MISSING.value
 
 
 def test_r04_append_keeps_old_range_verified(tmp_path):
@@ -200,7 +193,7 @@ def test_r04_same_path_rewrite_is_never_taken_as_original(tmp_path):
     task = make_task(repository, tmp_path)
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-18.jsonl"
     result = capture_records(service, task, [record("A")], path)
-    before = evidence_repo(service).list_for_dataset(task.id, "contents")
+    before = evidence_repo(service).list_versions(result.files[0].id)
     path.write_text(json.dumps(record("B")) + "\n", encoding="utf-8")
 
     # Reading the changed source surfaces the mutation honestly.
@@ -212,7 +205,7 @@ def test_r04_same_path_rewrite_is_never_taken_as_original(tmp_path):
     # status; the CURRENT changed observation lives in the verification row.
     service.begin_capture(task)
     service.finish_capture(task)
-    after = evidence_repo(service).list_for_dataset(task.id, "contents")
+    after = evidence_repo(service).list_versions(result.files[0].id)
     assert [row.evidence_version_id for row in before] == [row.evidence_version_id for row in after]
     assert after[0].snapshot()["content"] == "Body A"
     assert after[0].integrity_status == EvidenceIntegrityStatus.VERIFIED.value
@@ -228,8 +221,8 @@ def test_r04_legacy_rows_are_legacy_unverifiable_not_verified(tmp_path):
     # the row, never from runtime state.
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-19.jsonl"
     file = save_legacy_result_file(service, task, path, [record("A")])
-    assert evidence_repo(service).list_for_dataset(task.id, "contents") == []
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
+    assert evidence_repo(service).list_versions(file.id) == []
+    assert evidence_repo(service).dataset_status(file.id) == (
         EvidenceIntegrityStatus.LEGACY_UNVERIFIABLE.value, 0,
     )
 
@@ -281,7 +274,10 @@ def test_identity_missing_duplicate_and_pagination_are_distinct(tmp_path):
     rows, total = service.get_records(task.id, result.files[0].id)
     identities = [row.evidence.logical_identity for row in rows]
     assert total == 3
-    assert identities[0] == f"internal:{task.id}:contents:0"
+    expected_internal, _, _ = occurrence_identity(
+        "xhs", "contents", None, task.id, 0, result.files[0].id
+    )
+    assert identities[0] == expected_internal
     # Duplicate platform IDs get deterministic #occ:<absolute ordinal> segments
     # at capture: the first keeps the base identity, later ones are unique.
     dup_digest = source_identity_key("xhs", "contents", "dup")
@@ -293,7 +289,7 @@ def test_identity_missing_duplicate_and_pagination_are_distinct(tmp_path):
     # Every capture row stays individually addressable despite the duplicate ID:
     # the occurrence digest is derived from (source digest, captureId, absolute
     # ordinal) - no string-suffix markers, structurally collision-free.
-    versions = evidence_repo(service).list_for_dataset(task.id, "contents")
+    versions = evidence_repo(service).list_versions(result.files[0].id)
     file_id = result.files[0].id
     assert len({row.evidence_version_id for row in versions}) == 3
     assert len({row.evidence_id for row in versions}) == 3
@@ -311,11 +307,11 @@ def test_identity_same_platform_id_across_tasks_and_engines_is_preserved(tmp_pat
     path_a = engine_root / "data" / "bili" / "jsonl" / "search_videos_2026-09-21.jsonl"
     path_b = engine_root / "data" / "bili" / "jsonl" / "search_videos_2026-09-22.jsonl"
     raw = {"video_id": "BV-shared", "title": "Shared", "nickname": "Author"}
-    capture_records(service, task_a, [raw], path_a)
-    capture_records(service, task_b, [raw], path_b)
+    result_a = capture_records(service, task_a, [raw], path_a)
+    result_b = capture_records(service, task_b, [raw], path_b)
 
-    versions = evidence_repo(service).list_for_dataset(task_a.id, "contents")
-    other = evidence_repo(service).list_for_dataset(task_b.id, "contents")
+    versions = evidence_repo(service).list_versions(result_a.files[0].id)
+    other = evidence_repo(service).list_versions(result_b.files[0].id)
     assert len(versions) == 1 and len(other) == 1
     # Same logical SOURCE identity across engines (digest has no engine or
     # task component); the OccurrenceIdentity stays capture-local (captureId
@@ -337,11 +333,11 @@ def test_identity_different_platform_and_dataset_same_raw_id_do_not_merge(tmp_pa
     task_dy = make_task(repository, tmp_path, task_id="task-platform-dy", platform="dy")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-23.jsonl"
     path_dy = engine_root / "data" / "douyin" / "jsonl" / "search_contents_2026-09-24.jsonl"
-    capture_records(service, task, [record("same-id")], path)
-    capture_records(service, task_dy, [{"aweme_id": "same-id", "desc": "Dy"}], path_dy)
+    result = capture_records(service, task, [record("same-id")], path)
+    result_dy = capture_records(service, task_dy, [{"aweme_id": "same-id", "desc": "Dy"}], path_dy)
 
-    xhs = evidence_repo(service).list_for_dataset(task.id, "contents")
-    dy = evidence_repo(service).list_for_dataset(task_dy.id, "contents")
+    xhs = evidence_repo(service).list_versions(result.files[0].id)
+    dy = evidence_repo(service).list_versions(result_dy.files[0].id)
     assert xhs[0].evidence_id == evidence_id_of("xhs", "contents", "same-id", task.id, 0, capture_id=xhs[0].dataset_id)
     assert dy[0].evidence_id == evidence_id_of("dy", "contents", "same-id", task_dy.id, 0, capture_id=dy[0].dataset_id)
 
@@ -350,9 +346,9 @@ def test_identity_comment_dataset_shares_platform_record_id_space(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-comments")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_comments_2026-09-25.jsonl"
-    capture_records(service, task, [{"comment_id": "same-id", "content": "comment"}], path)
+    result = capture_records(service, task, [{"comment_id": "same-id", "content": "comment"}], path)
 
-    rows = evidence_repo(service).list_for_dataset(task.id, "comments")
+    rows = evidence_repo(service).list_versions(result.files[0].id)
     assert rows[0].evidence_id == evidence_id_of("xhs", "comments", "same-id", task.id, 0, capture_id=rows[0].dataset_id)
 
 
@@ -370,9 +366,9 @@ def test_time_published_collected_raw_timezone_and_precision(tmp_path):
         {"note_id": "odd", "desc": "o", "create_time": "3天前"},
         {"note_id": "none", "desc": "n"},
     ]
-    capture_records(service, task, records, path)
+    result = capture_records(service, task, records, path)
 
-    snapshots = [row.snapshot() for row in evidence_repo(service).list_for_dataset(task.id, "contents")]
+    snapshots = [row.snapshot() for row in evidence_repo(service).list_versions(result.files[0].id)]
     by_id = {snapshot["platformRecordId"]: snapshot for snapshot in snapshots}
     epoch = by_id["epoch"]
     assert epoch["timePrecision"] == "second" and epoch["timezone"] == "UTC"
@@ -413,9 +409,9 @@ def test_metrics_zero_missing_raw_and_parsed_are_distinct(tmp_path):
         {"note_id": "plain", "desc": "p", "liked_count": "1234"},
         {"note_id": "vague", "desc": "v", "liked_count": "一万多"},
     ]
-    capture_records(service, task, records, path)
+    result = capture_records(service, task, records, path)
 
-    snapshots = [row.snapshot() for row in evidence_repo(service).list_for_dataset(task.id, "contents")]
+    snapshots = [row.snapshot() for row in evidence_repo(service).list_versions(result.files[0].id)]
     by_id = {snapshot["platformRecordId"]: snapshot for snapshot in snapshots}
 
     def metric(snapshot_id, name):
@@ -448,9 +444,9 @@ def test_relations_preserved_and_source_url_sanitized(tmp_path):
         "content": "A comment",
         "note_url": "https://example.test/note?xsec_token=secret-token&public=kept",
     }
-    capture_records(service, task, [raw], path)
+    result = capture_records(service, task, [raw], path)
 
-    snapshot = evidence_repo(service).list_for_dataset(task.id, "comments")[0].snapshot()
+    snapshot = evidence_repo(service).list_versions(result.files[0].id)[0].snapshot()
     assert snapshot["relations"]["contentId"] == "content-9"
     assert snapshot["relations"]["parentId"] == "comment-0"
     assert snapshot["relations"]["creatorId"] == "creator-4"
@@ -464,11 +460,11 @@ def test_idempotent_recapture_does_not_multiply_versions(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-idempotent")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-29.jsonl"
-    capture_records(service, task, [record("A")], path)
+    result = capture_records(service, task, [record("A")], path)
     service.begin_capture(task)
     service.finish_capture(task)
 
-    rows = evidence_repo(service).list_for_dataset(task.id, "contents")
+    rows = evidence_repo(service).list_versions(result.files[0].id)
     assert len(rows) == 1
     assert rows[0].integrity_status == EvidenceIntegrityStatus.VERIFIED.value
 
@@ -480,13 +476,13 @@ def test_snapshot_is_sanitized_and_bounded(tmp_path):
     task = make_task(repository, tmp_path, task_id="task-sanitized")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-09-30.jsonl"
     secret = "evidence-secret-must-not-persist"
-    capture_records(service, task, [{
+    result = capture_records(service, task, [{
         "note_id": "safe", "desc": "safe body",
         "xsec_token": secret, "Cookie": secret, "web_session": secret,
         "note_url": f"https://example.test/note?access_token={secret}&public=kept",
     }], path)
 
-    row = evidence_repo(service).list_for_dataset(task.id, "contents")[0]
+    row = evidence_repo(service).list_versions(result.files[0].id)[0]
     persisted = json.dumps(row.snapshot())
     assert secret not in persisted
     assert row.snapshot()["rawSanitized"]["xsec_token"] == "***"
@@ -499,7 +495,7 @@ def test_oversized_record_is_unverifiable_without_oom(tmp_path):
     huge = {"note_id": "huge", "desc": "x" * (MAX_EVIDENCE_RECORD_BYTES + 1024)}
     result = capture_records(service, task, [huge], path)
 
-    row = evidence_repo(service).list_for_dataset(task.id, "contents")[0]
+    row = evidence_repo(service).list_versions(result.files[0].id)[0]
     assert row.content_hash is None
     assert row.integrity_status == EvidenceIntegrityStatus.UNVERIFIABLE.value
     assert row.snapshot()["snapshotTruncated"] is True
@@ -515,9 +511,9 @@ def test_xlsx_dataset_is_unverifiable_not_legacy(tmp_path):
     workbook = engine_root / "data" / "xhs" / "xhs_search_20260901_120000.xlsx"
     workbook.parent.mkdir(parents=True)
     workbook.write_bytes(b"fake workbook")
-    service.finish_capture(task)
+    result = service.finish_capture(task)
 
-    assert evidence_repo(service).dataset_status(task.id, "workbook") == (
+    assert evidence_repo(service).dataset_status(result.files[0].id) == (
         EvidenceIntegrityStatus.UNVERIFIABLE.value, 0,
     )
     task_service = TaskService(repository, FakeEngine(), tmp_path / "data", result_service=service)
@@ -666,9 +662,6 @@ def test_evidence_failures_never_break_result_center(tmp_path):
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-06.jsonl"
 
     class BrokenEvidenceRepository:
-        def list_for_dataset(self, *arguments):
-            raise RuntimeError("evidence read failed")
-
         def get_managed_dataset(self, *arguments):
             raise RuntimeError("evidence read failed")
 

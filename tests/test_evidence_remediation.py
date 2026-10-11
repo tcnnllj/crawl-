@@ -34,7 +34,7 @@ from backend.evidence_repository import SQLiteEvidenceRepository
 from backend.result import ResultStatus
 from backend.task_repository import SQLiteTaskRepository
 from backend.task_service import TaskService
-from tests.test_evidence import capture_records, evidence_repo, record, row_snapshot
+from tests.test_evidence import capture_records, evidence_repo, record
 from tests.test_results import make_result_service, make_task
 from tests.test_tasks import FakeEngine
 
@@ -145,7 +145,7 @@ def test_analysis_receives_snapshot_content_after_mutation(tmp_path):
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-09.jsonl"
     result = capture_records(service, task, [record("A")], path)
     path.write_text(json.dumps(record("B")) + "\n", encoding="utf-8")
-    record_id = evidence_repo(service).list_for_dataset(task.id, "contents")[0].evidence_id
+    record_id = evidence_repo(service).list_versions(result.files[0].id)[0].evidence_id
 
     model = FakeModel()
     analyzed = asyncio.run(AnalysisService(model, service).analyze(
@@ -171,7 +171,7 @@ def test_missing_source_file_still_serves_snapshots(tmp_path):
         EvidenceIntegrityStatus.MISSING.value,
         EvidenceIntegrityStatus.MISSING.value,
     ]
-    assert evidence_repo(service).dataset_status(task.id, "contents")[0] == EvidenceIntegrityStatus.MISSING.value
+    assert evidence_repo(service).dataset_status(result.files[0].id)[0] == EvidenceIntegrityStatus.MISSING.value
     # The Result Center still reports the file as missing, honestly.
     assert service.get_task_result(task.id).status.value == "missing"
 
@@ -197,7 +197,7 @@ def test_verified_reads_use_snapshot_authority_too(tmp_path):
     task = make_task(repository, tmp_path)
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-12.jsonl"
     result = capture_records(service, task, [record("A")], path)
-    stored = evidence_repo(service).list_for_dataset(task.id, "contents")[0]
+    stored = evidence_repo(service).list_versions(result.files[0].id)[0]
     normalized = stored.snapshot()["rawSanitized"]
 
     rows, total = service.get_records(task.id, result.files[0].id)
@@ -260,8 +260,8 @@ def test_snapshot_redacts_all_sentinel_key_forms(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-sentinel-forms")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-14.jsonl"
-    capture_records(service, task, [sentinel_record()], path)
-    snapshot = evidence_repo(service).list_for_dataset(task.id, "contents")[0].snapshot()
+    result = capture_records(service, task, [sentinel_record()], path)
+    snapshot = evidence_repo(service).list_versions(result.files[0].id)[0].snapshot()
     raw = snapshot["rawSanitized"]
     assert raw["xsec_token"] == "***"
     assert raw["modelApiKey"] == "***" and raw["model_api_key"] == "***"
@@ -282,11 +282,11 @@ def test_emoji_under_byte_limit_is_verified(tmp_path):
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-15.jsonl"
     # 7000 emoji = 28,000 UTF-8 bytes < 32 KiB record budget.
     body = "😀" * 7000
-    capture_records(service, task, [{"note_id": "emoji-ok", "desc": body}], path)
-    row = evidence_repo(service).list_for_dataset(task.id, "contents")[0]
+    result = capture_records(service, task, [{"note_id": "emoji-ok", "desc": body}], path)
+    row = evidence_repo(service).list_versions(result.files[0].id)[0]
     assert row.content_hash is not None
     assert row.integrity_status == EvidenceIntegrityStatus.VERIFIED.value
-    assert evidence_repo(service).dataset_status(task.id, "contents")[0] == EvidenceIntegrityStatus.VERIFIED.value
+    assert evidence_repo(service).dataset_status(result.files[0].id)[0] == EvidenceIntegrityStatus.VERIFIED.value
 
 
 def test_emoji_over_byte_limit_is_unverifiable(tmp_path):
@@ -297,8 +297,8 @@ def test_emoji_over_byte_limit_is_unverifiable(tmp_path):
     # bytes (> 32 KiB byte limit). Must be unverifiable, never fingerprinted.
     body = "😀" * 9000
     assert len(body) < MAX_EVIDENCE_RECORD_BYTES
-    capture_records(service, task, [{"note_id": "emoji-over", "desc": body}], path)
-    row = evidence_repo(service).list_for_dataset(task.id, "contents")[0]
+    result = capture_records(service, task, [{"note_id": "emoji-over", "desc": body}], path)
+    row = evidence_repo(service).list_versions(result.files[0].id)[0]
     assert row.content_hash is None
     assert row.integrity_status == EvidenceIntegrityStatus.UNVERIFIABLE.value
     assert row.snapshot()["snapshotTruncated"] is True
@@ -313,8 +313,8 @@ def test_every_snapshot_respects_hard_byte_budget(tmp_path):
         {"note_id": "big", "desc": "字" * 9000},  # multibyte, within record budget
         {"note_id": "wide", "desc": "w", "extra": {f"k{i}": "v" for i in range(200)}},
     ]
-    capture_records(service, task, records, path)
-    for row in evidence_repo(service).list_for_dataset(task.id, "contents"):
+    result = capture_records(service, task, records, path)
+    for row in evidence_repo(service).list_versions(result.files[0].id):
         assert row.snapshot_json is not None
         assert len(row.snapshot_json.encode("utf-8")) <= MAX_EVIDENCE_SNAPSHOT_BYTES
 
@@ -328,9 +328,9 @@ def test_deep_nested_object_is_safe_bounded_state(tmp_path):
         service, repository, engine_root = make_result_service(tmp_path)
         task = make_task(repository, tmp_path, task_id="task-deep")
         path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-18.jsonl"
-        capture_records(service, task, [{"note_id": "deep", "desc": "d", "nested": nested}], path)
+        result = capture_records(service, task, [{"note_id": "deep", "desc": "d", "nested": nested}], path)
 
-        row = evidence_repo(service).list_for_dataset(task.id, "contents")[0]
+        row = evidence_repo(service).list_versions(result.files[0].id)[0]
         assert row.content_hash is None
         assert row.integrity_status == EvidenceIntegrityStatus.UNVERIFIABLE.value
         # The read path stays bounded as well: no RecursionError, safe state.
@@ -347,8 +347,8 @@ def test_wide_dict_and_list_are_bounded_and_unverifiable(tmp_path):
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-19.jsonl"
     wide_dict = {"note_id": "wide-dict", "desc": "d", "big": {f"k{i}": i for i in range(50_000)}}
     wide_list = {"note_id": "wide-list", "desc": "d", "big": [i for i in range(50_000)]}
-    capture_records(service, task, [wide_dict, wide_list], path)
-    rows = evidence_repo(service).list_for_dataset(task.id, "contents")
+    result = capture_records(service, task, [wide_dict, wide_list], path)
+    rows = evidence_repo(service).list_versions(result.files[0].id)
     assert len(rows) == 2
     for row in rows:
         assert row.content_hash is None
@@ -360,8 +360,8 @@ def test_huge_metric_raw_is_bounded_inside_snapshot(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-metric-raw")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-20.jsonl"
-    capture_records(service, task, [{"note_id": "metric", "desc": "d", "liked_count": "9" * 10_000}], path)
-    snapshot = evidence_repo(service).list_for_dataset(task.id, "contents")[0].snapshot()
+    result = capture_records(service, task, [{"note_id": "metric", "desc": "d", "liked_count": "9" * 10_000}], path)
+    snapshot = evidence_repo(service).list_versions(result.files[0].id)[0].snapshot()
     likes = next(item for item in snapshot["metrics"] if item["name"] == "likes")
     assert len(str(likes["raw"]).encode("utf-8")) <= MAX_EVIDENCE_METRIC_RAW_BYTES
     assert len(json.dumps(snapshot, ensure_ascii=False).encode("utf-8")) <= MAX_EVIDENCE_SNAPSHOT_BYTES
@@ -373,15 +373,15 @@ def test_huge_url_and_relations_are_bounded(tmp_path):
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-21.jsonl"
     # URL within the record budget: snapshot stores a bounded redacted copy.
     url = "https://example.test/" + "x" * 20_000
-    capture_records(service, task, [{"note_id": "url", "desc": "d", "note_url": url}], path)
-    snapshot = evidence_repo(service).list_for_dataset(task.id, "contents")[0].snapshot()
+    result = capture_records(service, task, [{"note_id": "url", "desc": "d", "note_url": url}], path)
+    snapshot = evidence_repo(service).list_versions(result.files[0].id)[0].snapshot()
     assert snapshot["contentHash"] is not None
     assert len(snapshot["relations"]["sourceUrl"].encode("utf-8")) <= MAX_EVIDENCE_URL_BYTES
     # Creator relation far beyond the record budget: whole record unverifiable.
     task_two = make_task(repository, tmp_path, task_id="task-huge-creator")
     path2 = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-22.jsonl"
-    capture_records(service, task_two, [{"note_id": "creator", "desc": "d", "user_id": "u" * 50_000}], path2)
-    row = evidence_repo(service).list_for_dataset(task_two.id, "contents")[0]
+    creator_result = capture_records(service, task_two, [{"note_id": "creator", "desc": "d", "user_id": "u" * 50_000}], path2)
+    row = evidence_repo(service).list_versions(creator_result.files[0].id)[0]
     assert row.content_hash is None
     assert row.integrity_status == EvidenceIntegrityStatus.UNVERIFIABLE.value
 
@@ -391,8 +391,8 @@ def test_ascii_record_within_byte_limit_stays_verified(tmp_path):
     task = make_task(repository, tmp_path, task_id="task-ascii-ok")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-23.jsonl"
     body = "x" * (MAX_EVIDENCE_RECORD_BYTES - 1024)
-    capture_records(service, task, [{"note_id": "ascii-ok", "desc": body}], path)
-    row = evidence_repo(service).list_for_dataset(task.id, "contents")[0]
+    result = capture_records(service, task, [{"note_id": "ascii-ok", "desc": body}], path)
+    row = evidence_repo(service).list_versions(result.files[0].id)[0]
     assert row.content_hash is not None
     assert row.integrity_status == EvidenceIntegrityStatus.VERIFIED.value
 
@@ -428,8 +428,8 @@ def test_normalization_failure_rolls_back_whole_dataset(tmp_path, monkeypatch):
     result = capture_records(service, task, [record("A"), record("B"), record("C")], path)
 
     # Zero partial verified rows: the whole dataset capture rolled back.
-    assert evidence_repo(service).list_for_dataset(task.id, "contents") == []
-    status, count = evidence_repo(service).dataset_status(task.id, "contents")
+    assert evidence_repo(service).list_versions(result.files[0].id) == []
+    status, count = evidence_repo(service).dataset_status(result.files[0].id)
     assert status != EvidenceIntegrityStatus.VERIFIED.value and count == 0
     assert status == EvidenceIntegrityStatus.UNVERIFIABLE.value
     # The Result Center itself remains usable.
@@ -449,8 +449,8 @@ def test_malformed_jsonl_rolls_back_and_marks_parse_error(tmp_path):
     )
     result = service.finish_capture(task)
 
-    assert evidence_repo(service).list_for_dataset(task.id, "contents") == []
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
+    assert evidence_repo(service).list_versions(result.files[0].id) == []
+    assert evidence_repo(service).dataset_status(result.files[0].id) == (
         EvidenceIntegrityStatus.PARSE_ERROR.value, 0,
     )
     assert result.status == ResultStatus.AVAILABLE
@@ -462,6 +462,19 @@ def test_mid_batch_db_failure_rolls_back_everything(tmp_path):
     from tests.test_evidence import make_task as evidence_make_task
     task = evidence_make_task(task_repo, tmp_path)
     from datetime import datetime, timezone
+    from backend.result import ResultFile, TaskResult
+    from backend.result_repository import SQLiteResultRepository
+
+    captured_at = datetime(2026, 10, 5, tzinfo=timezone.utc)
+    dataset_id = "dataset-atomic"
+    SQLiteResultRepository(task_repo.path).save(TaskResult(
+        "result-atomic", task.id, task.platform, task.crawler_type,
+        task.status.value, ResultStatus.AVAILABLE, captured_at,
+        files=[ResultFile(
+            dataset_id, "result-atomic", task.id, "contents", "jsonl",
+            tmp_path / "results" / "atomic.jsonl", 0, captured_at,
+        )],
+    ))
 
     def version(ordinal, unique_id):
         return EvidenceVersion(
@@ -473,7 +486,7 @@ def test_mid_batch_db_failure_rolls_back_everything(tmp_path):
             platform_record_id=str(ordinal),
             logical_identity=f"xhs:contents:{ordinal}",
             task_id=task.id,
-            dataset_id="dataset-atomic",
+            dataset_id=dataset_id,
             record_ordinal=ordinal,
             engine_id=None,
             engine_version=None,
@@ -488,20 +501,23 @@ def test_mid_batch_db_failure_rolls_back_everything(tmp_path):
     duplicate_id = "evidencev_duplicate"
     with pytest.raises(sqlite3.IntegrityError):
         repo.commit_capture(
-            task.id, "contents", "dataset-atomic", EvidenceIntegrityStatus.VERIFIED.value,
-            datetime(2026, 10, 5, tzinfo=timezone.utc),
-            [version(0, duplicate_id), version(1, duplicate_id)],
+            dataset_id,
+            task_id=task.id,
+            dataset_type="contents",
+            status=EvidenceIntegrityStatus.VERIFIED.value,
+            captured_at=captured_at,
+            versions=[version(0, duplicate_id), version(1, duplicate_id)],
         )
     # Nothing survived the failed transaction: no rows, no marker.
-    assert repo.list_for_dataset(task.id, "contents") == []
-    assert repo.get_dataset_marker(task.id, "contents") is None
+    assert repo.list_versions(dataset_id) == []
+    assert repo.get_dataset_marker(dataset_id) is None
 
 
 def test_service_survives_repository_failure_with_safe_marker(tmp_path, monkeypatch):
     import sqlite3 as sqlite3_module
     from backend.evidence_repository import SQLiteEvidenceRepository
 
-    def broken_capture(self, task_id, dataset_type, dataset_id, status, captured_at, versions):
+    def broken_capture(self, dataset_id, **_):
         raise sqlite3_module.IntegrityError("simulated mid-batch database failure")
 
     monkeypatch.setattr(SQLiteEvidenceRepository, "commit_capture", broken_capture)
@@ -511,8 +527,8 @@ def test_service_survives_repository_failure_with_safe_marker(tmp_path, monkeypa
     result = capture_records(service, task, [record("A"), record("B")], path)
 
     assert result.status == ResultStatus.AVAILABLE
-    assert evidence_repo(service).list_for_dataset(task.id, "contents") == []
-    status, count = evidence_repo(service).dataset_status(task.id, "contents")
+    assert evidence_repo(service).list_versions(result.files[0].id) == []
+    status, count = evidence_repo(service).dataset_status(result.files[0].id)
     assert status == EvidenceIntegrityStatus.UNVERIFIABLE.value and count == 0
 
 
@@ -525,49 +541,52 @@ def test_captured_dataset_provenance_immutable_after_locator_change(tmp_path):
     task = make_task(repository, tmp_path, task_id="task-immutable-locator")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-27.jsonl"
     first = capture_records(service, task, [record("A")], path)
-    before = evidence_repo(service).list_for_dataset(task.id, "contents")[0]
+    before = evidence_repo(service).list_versions(first.files[0].id)[0]
     first_dataset_id = first.files[0].id
     assert before.dataset_id == first_dataset_id
 
-    # A later Result discovery produces a NEW dataset locator (dataset B) for
-    # the same task-owned ordinals. Historical provenance must keep dataset A;
-    # only the current verification locator moves to B.
+    # A v15 capture cannot attach a row from ResultFile A to a different
+    # ResultFile scope.  Reject it before any immutable history or current
+    # observation can move across files.
     now = datetime(2026, 10, 5, tzinfo=timezone.utc)
     repo = evidence_repo(service)
-    repo.commit_capture(
-        task.id, "contents", "dataset-B",
-        EvidenceIntegrityStatus.VERIFIED.value, now,
-        [EvidenceVersion(
-            evidence_version_id=before.evidence_version_id,
-            evidence_id=before.evidence_id,
-            schema_version=before.schema_version,
-            platform=before.platform,
-            dataset_type=before.dataset_type,
-            platform_record_id=before.platform_record_id,
-            logical_identity=before.logical_identity,
-            task_id=before.task_id,
-            dataset_id="dataset-B",
-            record_ordinal=before.record_ordinal,
-            engine_id=before.engine_id,
-            engine_version=before.engine_version,
-            operation=before.operation,
-            captured_at=before.captured_at,
-            content_hash=before.content_hash,
-            integrity_status=before.integrity_status,
-            snapshot_json=before.snapshot_json,
-            created_at=before.created_at,
-        )],
-    )
+    with pytest.raises(ValueError, match="requested ResultFile"):
+        repo.commit_capture(
+            first_dataset_id,
+            task_id=task.id,
+            dataset_type="contents",
+            status=EvidenceIntegrityStatus.VERIFIED.value,
+            captured_at=now,
+            versions=[EvidenceVersion(
+                evidence_version_id=before.evidence_version_id,
+                evidence_id=before.evidence_id,
+                schema_version=before.schema_version,
+                platform=before.platform,
+                dataset_type=before.dataset_type,
+                platform_record_id=before.platform_record_id,
+                logical_identity=before.logical_identity,
+                task_id=before.task_id,
+                dataset_id="dataset-B",
+                record_ordinal=before.record_ordinal,
+                engine_id=before.engine_id,
+                engine_version=before.engine_version,
+                operation=before.operation,
+                captured_at=before.captured_at,
+                content_hash=before.content_hash,
+                integrity_status=before.integrity_status,
+                snapshot_json=before.snapshot_json,
+                created_at=before.created_at,
+            )],
+        )
     after = repo.get(before.evidence_version_id)
-    # Historical provenance stays capture-time: the immutable row and its
-    # snapshot keep dataset A; only the verification locator moves to B.
+    # Historical provenance and current locator both stay in ResultFile A.
     assert after.dataset_id == first_dataset_id
     assert after.snapshot()["datasetId"] == first_dataset_id
     assert after.provenance().dataset_id == first_dataset_id
     verification = repo.get_verification(after.evidence_version_id)
-    assert verification.current_dataset_locator == "dataset-B"
+    assert verification.current_dataset_locator == first_dataset_id
     assert verification.integrity_status == EvidenceIntegrityStatus.VERIFIED.value
-    assert repo.get_dataset_marker(task.id, "contents")["dataset_id"] == "dataset-B"
+    assert repo.get_dataset_marker(first_dataset_id)["dataset_id"] == first_dataset_id
 
 
 def test_integrity_updates_never_mutate_version_fields(tmp_path):
@@ -575,7 +594,7 @@ def test_integrity_updates_never_mutate_version_fields(tmp_path):
     task = make_task(repository, tmp_path, task_id="task-immutable-status")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-28.jsonl"
     result = capture_records(service, task, [record("A")], path)
-    before = evidence_repo(service).list_for_dataset(task.id, "contents")[0]
+    before = evidence_repo(service).list_versions(result.files[0].id)[0]
     frozen = (
         before.snapshot_json, before.content_hash, before.dataset_id,
         before.captured_at, before.integrity_status, before.evidence_id,
@@ -598,11 +617,11 @@ def test_truncation_marks_verification_not_version(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-immutable-missing")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-29.jsonl"
-    capture_records(service, task, [record("A"), record("B")], path)
+    result = capture_records(service, task, [record("A"), record("B")], path)
     path.write_text(json.dumps(record("A")) + "\n", encoding="utf-8")
-    service.get_records(task.id, service.repository.get_for_task(task.id).files[0].id)
+    service.get_records(task.id, result.files[0].id)
 
-    rows = evidence_repo(service).list_for_dataset(task.id, "contents")
+    rows = evidence_repo(service).list_versions(result.files[0].id)
     assert rows[1].integrity_status == EvidenceIntegrityStatus.VERIFIED.value
     verification = evidence_repo(service).get_verification(rows[1].evidence_version_id)
     assert verification.integrity_status == EvidenceIntegrityStatus.MISSING.value
@@ -619,18 +638,17 @@ def test_duplicate_identities_unique_stable_across_restart_and_recapture(tmp_pat
     records[10] = record("dup", desc="second dup")
     first = capture_records(service, task, records, path)
 
-    identities = lambda repo: {
+    identities = lambda repo, dataset_id: {
         row.record_ordinal: row.evidence_id
-        for row in repo.list_for_dataset(task.id, "contents")
+        for row in repo.list_versions(dataset_id)
     }
-    dup_digest = source_identity_key("xhs", "contents", "dup")
-    expected_3 = identities(evidence_repo(service))[3]
-    expected_10 = identities(evidence_repo(service))[10]
     capture_id = first.files[0].id
+    expected_3 = identities(evidence_repo(service), capture_id)[3]
+    expected_10 = identities(evidence_repo(service), capture_id)[10]
     assert expected_3 == evidence_id_of("xhs", "contents", "dup", task.id, 3, capture_id=capture_id)
     assert expected_10 == evidence_id_of("xhs", "contents", "dup", task.id, 10, capture_id=capture_id)
     assert expected_3 != expected_10  # occurrences are structurally distinct
-    all_identities = identities(evidence_repo(service)).values()
+    all_identities = identities(evidence_repo(service), capture_id).values()
     assert len(all_identities) == len(set(all_identities)) == 11
 
     # Pagination shows the same identities on every page.
@@ -642,8 +660,8 @@ def test_duplicate_identities_unique_stable_across_restart_and_recapture(tmp_pat
 
     # Restart (new repository instances on the same database): identical.
     restarted_evidence = SQLiteEvidenceRepository(repository.path)
-    assert identities(restarted_evidence)[3] == expected_3
-    assert identities(restarted_evidence)[10] == expected_10
+    assert identities(restarted_evidence, capture_id)[3] == expected_3
+    assert identities(restarted_evidence, capture_id)[10] == expected_10
 
     # Re-capture (file grows between begin and finish: a new disjoint range
     # is indexed while the old rows stay): existing identities and version
@@ -653,10 +671,13 @@ def test_duplicate_identities_unique_stable_across_restart_and_recapture(tmp_pat
         "".join(json.dumps(item) + "\n" for item in records) + json.dumps(record("extra")) + "\n",
         encoding="utf-8",
     )
-    service.finish_capture(task)
-    after = identities(evidence_repo(service))
+    second = service.finish_capture(task)
+    after = identities(evidence_repo(service), capture_id)
     assert after[3] == expected_3 and after[10] == expected_10
-    assert len(after) == 12  # the appended record got its own capture row
+    assert len(after) == 11
+    appended = identities(evidence_repo(service), second.files[0].id)
+    assert set(appended) == {11}  # the appended record has its own ResultFile scope
+    assert appended[11] not in after.values()
 
 
 def test_three_duplicates_are_all_unique(tmp_path):
@@ -675,7 +696,7 @@ def test_three_duplicates_are_all_unique(tmp_path):
     # Missing IDs keep the ordinal-unique internal namespace.
     internal_base, internal, candidate = occurrence_identity("xhs", "contents", None, "t", 4, capture_id)
     assert internal == evidence_id_of("xhs", "contents", None, "t", 4, capture_id=capture_id)
-    assert internal_base == "internal:t:contents:4" and candidate is None
+    assert internal_base == f"internal:t:contents:{internal.removeprefix('occ:')}" and candidate is None
     # A crafted real ID that looks like a synthetic duplicate marker cannot
     # collide: every synthetic identity is now an opaque digest, and the
     # crafted ID lives behind its own digest.
@@ -709,14 +730,14 @@ def test_analysis_cites_unique_evidence_identities_for_all_duplicates(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-dup-analysis")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-31.jsonl"
-    capture_records(service, task, [
+    captured = capture_records(service, task, [
         {"note_id": "dup", "title": "Dup one", "desc": "first"},
         {"note_id": "dup", "title": "Dup two", "desc": "second"},
     ], path)
-    rows = evidence_repo(service).list_for_dataset(task.id, "contents")
+    rows = evidence_repo(service).list_versions(captured.files[0].id)
     dup_base, dup_second = rows[0].evidence_id, rows[1].evidence_id
     result = asyncio.run(AnalysisService(FakeModel(), service).analyze(
-        AnalysisRequest(taskId=task.id, datasetId=service.repository.get_for_task(task.id).files[0].id,
+        AnalysisRequest(taskId=task.id, datasetId=captured.files[0].id,
                         analysisGoal="check duplicates"),
     ))
     ids = [source.record_id for source in result.sources]
@@ -726,11 +747,11 @@ def test_analysis_cites_unique_evidence_identities_for_all_duplicates(tmp_path):
 
 # ------------------------------------------------------- migration / schema
 
-def test_fresh_database_is_schema_v14(tmp_path):
+def test_fresh_database_is_schema_v15(tmp_path):
     repository = SQLiteTaskRepository(tmp_path / "app.db")
     connection = sqlite3.connect(repository.path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 15
         tables = {
             row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -743,7 +764,7 @@ def test_fresh_database_is_schema_v14(tmp_path):
         columns = {
             row[1] for row in connection.execute("PRAGMA table_info(evidence_datasets)")
         }
-        assert "source_size" in columns and "source_mtime_ns" in columns
+        assert {"legacy_dataset_id", "error_code", "source_size", "source_mtime_ns"} <= columns
         result_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(result_files)")
         }
@@ -751,24 +772,21 @@ def test_fresh_database_is_schema_v14(tmp_path):
         version_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(evidence_versions)")
         }
-        assert {"physical_line", "source_byte_start", "source_byte_end"} <= version_columns
+        assert {"legacy_dataset_id", "physical_line", "source_byte_start", "source_byte_end"} <= version_columns
     finally:
         connection.close()
 
 
-def test_schema_v10_migrates_to_v14_preserving_tables(tmp_path):
-    repository = SQLiteTaskRepository(tmp_path / "app.db")
-    connection = sqlite3.connect(repository.path)
+def test_schema_v10_migrates_to_v15_preserving_tables(tmp_path):
+    from scripts.n09_refactor_e2e import materialize_historical_schema
+
+    path = tmp_path / "app.db"
+    materialize_historical_schema(path, 10)
+    migrated = SQLiteTaskRepository(path)
+    assert migrated.SCHEMA_VERSION == 15
+    connection = sqlite3.connect(path)
     try:
-        connection.execute("PRAGMA user_version = 10")
-        connection.commit()
-    finally:
-        connection.close()
-    migrated = SQLiteTaskRepository(repository.path)
-    assert migrated.SCHEMA_VERSION == 14
-    connection = sqlite3.connect(repository.path)
-    try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 15
         tables = {
             row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -787,10 +805,20 @@ def test_schema_v10_migrates_to_v14_preserving_tables(tmp_path):
         connection.close()
 
 
-def test_schema_v11_migrates_to_v14_with_verification_backfill(tmp_path):
-    repository = SQLiteTaskRepository(tmp_path / "app.db")
-    connection = sqlite3.connect(repository.path)
+def test_schema_v11_migrates_to_v15_with_quarantined_orphan_verification(tmp_path):
+    from scripts.n09_refactor_e2e import materialize_historical_schema, _insert_historical_row
+
+    path = tmp_path / "app.db"
+    materialize_historical_schema(path, 11)
+    connection = sqlite3.connect(path)
     try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        _insert_historical_row(connection, "crawler_tasks", {
+            "id": "legacy-task", "platform": "xhs", "crawler_type": "search", "input": "legacy",
+            "configuration_json": "{}", "status": "completed",
+            "created_at": "2026-10-05T00:00:00+00:00", "updated_at": "2026-10-05T00:00:00+00:00",
+            "output_directory": "historical-data/tasks/legacy-task",
+        })
         connection.execute(
             """INSERT INTO evidence_versions (
                 evidence_version_id, evidence_id, schema_version, platform,
@@ -802,29 +830,41 @@ def test_schema_v11_migrates_to_v14_with_verification_backfill(tmp_path):
              "xhs:contents:v11", "legacy-task", "dataset-v11", 0, None, None, "search",
              "2026-10-05T00:00:00+00:00", "a" * 64, "verified", "{}", "2026-10-05T00:00:00+00:00"),
         )
-        connection.execute("PRAGMA user_version = 11")
         connection.commit()
     finally:
         connection.close()
-    SQLiteTaskRepository(repository.path)
-    evidence = SQLiteEvidenceRepository(repository.path)
-    assert evidence.get("evidencev_v11").dataset_id == "dataset-v11"
+    SQLiteTaskRepository(path)
+    evidence = SQLiteEvidenceRepository(path)
+    row = evidence.get("evidencev_v11")
+    assert row.dataset_id.startswith("migration_ambiguous:version:")
+    with sqlite3.connect(path) as connection:
+        legacy_dataset_id = connection.execute(
+            "SELECT legacy_dataset_id FROM evidence_versions WHERE evidence_version_id=?",
+            ("evidencev_v11",),
+        ).fetchone()[0]
+    assert legacy_dataset_id == "dataset-v11"
     verification = evidence.get_verification("evidencev_v11")
     assert verification is not None
     assert verification.integrity_status == "verified"
     assert verification.current_dataset_locator == "dataset-v11"
 
 
-def test_schema_v12_migrates_to_v14_adding_source_metadata(tmp_path):
+def test_schema_v12_migrates_to_v15_adding_source_metadata(tmp_path):
     """A v12 database (evidence marker without source metadata) upgrades
     in place: the marker row survives and the new columns arrive as NULL."""
-    repository = SQLiteTaskRepository(tmp_path / "app.db")
-    connection = sqlite3.connect(repository.path)
+    from scripts.n09_refactor_e2e import materialize_historical_schema, _insert_historical_row
+
+    path = tmp_path / "app.db"
+    materialize_historical_schema(path, 12)
+    connection = sqlite3.connect(path)
     try:
-        # Downgrade the fresh database to the v12-era shape: drop the new
-        # columns so the v13 migration has to re-add them.
-        connection.execute("ALTER TABLE evidence_datasets DROP COLUMN source_size")
-        connection.execute("ALTER TABLE evidence_datasets DROP COLUMN source_mtime_ns")
+        connection.execute("PRAGMA foreign_keys = ON")
+        _insert_historical_row(connection, "crawler_tasks", {
+            "id": "task-v12", "platform": "xhs", "crawler_type": "search", "input": "legacy",
+            "configuration_json": "{}", "status": "completed",
+            "created_at": "2026-10-05T00:00:00+00:00", "updated_at": "2026-10-05T00:00:00+00:00",
+            "output_directory": "historical-data/tasks/task-v12",
+        })
         connection.execute(
             """INSERT INTO evidence_datasets
                (task_id, dataset_type, dataset_id, status, captured_at, updated_at)
@@ -832,18 +872,22 @@ def test_schema_v12_migrates_to_v14_adding_source_metadata(tmp_path):
             ("task-v12", "contents", "dataset-v12", "verified",
              "2026-10-05T00:00:00+00:00", "2026-10-05T00:00:00+00:00"),
         )
-        connection.execute("PRAGMA user_version = 12")
         connection.commit()
     finally:
         connection.close()
-    migrated = SQLiteTaskRepository(repository.path)
-    assert migrated.SCHEMA_VERSION == 14
-    evidence = SQLiteEvidenceRepository(repository.path)
-    marker = evidence.get_dataset_marker("task-v12", "contents")
+    migrated = SQLiteTaskRepository(path)
+    assert migrated.SCHEMA_VERSION == 15
+    evidence = SQLiteEvidenceRepository(path)
+    with sqlite3.connect(path) as connection:
+        dataset_id = connection.execute(
+            "SELECT dataset_id FROM evidence_datasets WHERE legacy_dataset_id='dataset-v12'"
+        ).fetchone()[0]
+    marker = evidence.get_dataset_marker(dataset_id)
     assert marker is not None and marker["status"] == "verified"
+    assert marker["legacy_dataset_id"] == "dataset-v12"
     assert marker["source_size"] is None and marker["source_mtime_ns"] is None
-    manifest = evidence.get_capture_manifest("task-v12", "contents")
-    assert manifest is None  # the historical marker predates the v14 manifest
+    manifest = evidence.get_capture_manifest(dataset_id)
+    assert manifest is None  # the historical marker predates the manifest contract
 
 
 # ------------------------------------------------------------- concurrency
@@ -852,6 +896,19 @@ def test_concurrent_capture_of_same_dataset_never_duplicates_or_partials(tmp_pat
     repository = SQLiteTaskRepository(tmp_path / "app.db")
     task = make_task(repository, tmp_path, task_id="task-concurrent")
     from datetime import datetime, timezone
+    from backend.result import ResultFile, TaskResult
+    from backend.result_repository import SQLiteResultRepository
+
+    captured_at = datetime(2026, 10, 5, tzinfo=timezone.utc)
+    dataset_id = "dataset-concurrent"
+    SQLiteResultRepository(repository.path).save(TaskResult(
+        "result-concurrent", task.id, task.platform, task.crawler_type,
+        task.status.value, ResultStatus.AVAILABLE, captured_at,
+        files=[ResultFile(
+            dataset_id, "result-concurrent", task.id, "contents", "jsonl",
+            tmp_path / "results" / "concurrent.jsonl", 0, captured_at,
+        )],
+    ))
 
     def version(ordinal):
         return EvidenceVersion(
@@ -863,7 +920,7 @@ def test_concurrent_capture_of_same_dataset_never_duplicates_or_partials(tmp_pat
             platform_record_id=str(ordinal),
             logical_identity=f"xhs:contents:{ordinal}",
             task_id=task.id,
-            dataset_id="dataset-concurrent",
+            dataset_id=dataset_id,
             record_ordinal=ordinal,
             engine_id=None,
             engine_version=None,
@@ -885,9 +942,12 @@ def test_concurrent_capture_of_same_dataset_never_duplicates_or_partials(tmp_pat
         barrier.wait()
         try:
             outcomes.append(evidence.commit_capture(
-                task.id, "contents", "dataset-concurrent",
-                EvidenceIntegrityStatus.VERIFIED.value,
-                datetime(2026, 10, 5, tzinfo=timezone.utc), versions,
+                dataset_id,
+                task_id=task.id,
+                dataset_type="contents",
+                status=EvidenceIntegrityStatus.VERIFIED.value,
+                captured_at=captured_at,
+                versions=versions,
             ))
         except BaseException as exc:  # noqa: BLE001 - collected for the assert below
             errors.append(exc)
@@ -901,11 +961,11 @@ def test_concurrent_capture_of_same_dataset_never_duplicates_or_partials(tmp_pat
     assert errors == []
     assert sorted(outcomes) == ["created", "unchanged"]
     # No duplicate versions, no partial marker, final state verified.
-    assert len(evidence.list_for_dataset(task.id, "contents")) == 3
-    assert evidence.dataset_status(task.id, "contents") == (
+    assert len(evidence.list_versions(dataset_id)) == 3
+    assert evidence.dataset_status(dataset_id) == (
         EvidenceIntegrityStatus.VERIFIED.value, 3,
     )
-    for verification in evidence.verifications_for_dataset(task.id, "contents").values():
+    for verification in evidence.verifications_for_dataset(dataset_id).values():
         assert verification.integrity_status == EvidenceIntegrityStatus.VERIFIED.value
 
 

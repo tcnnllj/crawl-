@@ -86,7 +86,7 @@ def test_blank_jsonl_lines_keep_logical_ordinals_contiguous(tmp_path):
     write_jsonl(path, [json.dumps(record("A"), ensure_ascii=False), "", json.dumps(record("B"), ensure_ascii=False)])
     result = service.finish_capture(task)
     # The blank line must not shift ordinals or counts anywhere.
-    rows = evidence_repo(service).list_for_dataset(task.id, "contents")
+    rows = evidence_repo(service).list_versions(result.files[0].id)
     assert [row.record_ordinal for row in rows] == [0, 1]
     assert len(rows) == 2
     page, total = service.get_records(task.id, result.files[0].id)
@@ -95,7 +95,7 @@ def test_blank_jsonl_lines_keep_logical_ordinals_contiguous(tmp_path):
     # Both records are evidence-backed: no raw fallback for either.
     assert all(item.evidence is not None for item in page)
     assert all(item.raw.get("note_id") in {"A", "B"} for item in page)
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
+    assert evidence_repo(service).dataset_status(result.files[0].id) == (
         EvidenceIntegrityStatus.VERIFIED.value, 2,
     )
 
@@ -118,12 +118,12 @@ def test_blank_variants_leading_middle_trailing_and_crlf(tmp_path):
     service.begin_capture(task)
     path.write_bytes(content.encode("utf-8"))
     result = service.finish_capture(task)
-    rows = evidence_repo(service).list_for_dataset(task.id, "contents")
+    rows = evidence_repo(service).list_versions(result.files[0].id)
     assert [row.record_ordinal for row in rows] == [0, 1, 2]
     page, total = service.get_records(task.id, result.files[0].id)
     assert total == 3
     assert [item.normalized["id"] for item in page] == ["A", "B", "C"]
-    assert evidence_repo(service).dataset_status(task.id, "contents")[0] == "verified"
+    assert evidence_repo(service).dataset_status(result.files[0].id)[0] == "verified"
 
 
 def test_parse_error_event_carries_physical_line_for_diagnostics(tmp_path):
@@ -136,8 +136,8 @@ def test_parse_error_event_carries_physical_line_for_diagnostics(tmp_path):
     ])
     result = service.finish_capture(task)
     # 0 evidence rows; the dataset marker carries parse_error.
-    assert evidence_repo(service).list_for_dataset(task.id, "contents") == []
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
+    assert evidence_repo(service).list_versions(result.files[0].id) == []
+    assert evidence_repo(service).dataset_status(result.files[0].id) == (
         EvidenceIntegrityStatus.PARSE_ERROR.value, 0,
     )
     # The Result Center stays usable and honest about the file.
@@ -153,9 +153,9 @@ def test_malformed_tail_rolls_back_whole_capture(tmp_path):
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-43.jsonl"
     service.begin_capture(task)
     write_jsonl(path, [json.dumps(record("A"), ensure_ascii=False), "{not json"])
-    service.finish_capture(task)
-    assert evidence_repo(service).list_for_dataset(task.id, "contents") == []
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
+    result = service.finish_capture(task)
+    assert evidence_repo(service).list_versions(result.files[0].id) == []
+    assert evidence_repo(service).dataset_status(result.files[0].id) == (
         EvidenceIntegrityStatus.PARSE_ERROR.value, 0,
     )
 
@@ -169,9 +169,9 @@ def test_malformed_between_valid_records_rolls_back_whole_capture(tmp_path):
         json.dumps(record("A"), ensure_ascii=False), "", json.dumps(record("B"), ensure_ascii=False),
         "{broken", json.dumps(record("C"), ensure_ascii=False),
     ])
-    service.finish_capture(task)
-    assert evidence_repo(service).list_for_dataset(task.id, "contents") == []
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
+    result = service.finish_capture(task)
+    assert evidence_repo(service).list_versions(result.files[0].id) == []
+    assert evidence_repo(service).dataset_status(result.files[0].id) == (
         EvidenceIntegrityStatus.PARSE_ERROR.value, 0,
     )
 
@@ -184,9 +184,9 @@ def test_malformed_first_line_rolls_back_whole_capture(tmp_path):
     write_jsonl(path, [
         "{broken", json.dumps(record("A"), ensure_ascii=False), json.dumps(record("B"), ensure_ascii=False),
     ])
-    service.finish_capture(task)
-    assert evidence_repo(service).list_for_dataset(task.id, "contents") == []
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
+    result = service.finish_capture(task)
+    assert evidence_repo(service).list_versions(result.files[0].id) == []
+    assert evidence_repo(service).dataset_status(result.files[0].id) == (
         EvidenceIntegrityStatus.PARSE_ERROR.value, 0,
     )
 
@@ -206,9 +206,9 @@ def test_malformed_outside_owned_range_does_not_fail_this_task(tmp_path):
         json.dumps(record("E"), ensure_ascii=False), json.dumps(record("F"), ensure_ascii=False),
     ])
     result_two = service.finish_capture(task_two)
-    rows = evidence_repo(service).list_for_dataset(task_two.id, "contents")
+    rows = evidence_repo(service).list_versions(result_two.files[0].id)
     assert [row.record_ordinal for row in rows] == [4, 5]
-    assert evidence_repo(service).dataset_status(task_two.id, "contents") == (
+    assert evidence_repo(service).dataset_status(result_two.files[0].id) == (
         EvidenceIntegrityStatus.VERIFIED.value, 2,
     )
     assert result_two.files[0].parse_errors == 1
@@ -221,7 +221,7 @@ def test_failed_recapture_never_masked_by_old_verified_rows(tmp_path):
     task = make_task(repository, tmp_path, task_id="task-recapture-fail")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-47.jsonl"
     result = capture_records(service, task, [record("A")], path)
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
+    assert evidence_repo(service).dataset_status(result.files[0].id) == (
         EvidenceIntegrityStatus.VERIFIED.value, 1,
     )
     # Source grows with a malformed line inside the NEW owned span.
@@ -230,13 +230,13 @@ def test_failed_recapture_never_masked_by_old_verified_rows(tmp_path):
         json.dumps(record("A"), ensure_ascii=False), "{corrupt",
         json.dumps(record("E"), ensure_ascii=False),
     ])
-    service.finish_capture(task)
-    # The dataset marker is authoritative: parse_error, even though the old
-    # verified EvidenceVersion row still exists.
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
-        EvidenceIntegrityStatus.PARSE_ERROR.value, 1,
+    recaptured = service.finish_capture(task)
+    # The new ResultFile's marker is authoritative: its malformed owned
+    # range is parse_error even though ResultFile A keeps verified history.
+    assert evidence_repo(service).dataset_status(recaptured.files[0].id) == (
+        EvidenceIntegrityStatus.PARSE_ERROR.value, 0,
     )
-    rows = evidence_repo(service).list_for_dataset(task.id, "contents")
+    rows = evidence_repo(service).list_versions(result.files[0].id)
     assert len(rows) == 1
     assert rows[0].snapshot()["content"] == "Body A"
     assert rows[0].integrity_status == EvidenceIntegrityStatus.VERIFIED.value
@@ -245,8 +245,8 @@ def test_failed_recapture_never_masked_by_old_verified_rows(tmp_path):
     assert stored.snapshot()["content"] == "Body A"
     # Restart: the authoritative state survives.
     restarted = SQLiteEvidenceRepository(repository.path)
-    assert restarted.dataset_status(task.id, "contents") == (
-        EvidenceIntegrityStatus.PARSE_ERROR.value, 1,
+    assert restarted.dataset_status(recaptured.files[0].id) == (
+        EvidenceIntegrityStatus.PARSE_ERROR.value, 0,
     )
     # The Result Center summary says parse_error, never verified.
     assert summary_via_api(service, repository, task, tmp_path / "data") == (
@@ -272,7 +272,7 @@ def test_corrupt_source_verification_marks_dataset_parse_error(tmp_path):
         EvidenceIntegrityStatus.MISSING.value,
     ]
     assert [item.normalized["content"] for item in page] == ["Body A", "Body B"]
-    assert evidence_repo(service).dataset_status(task.id, "contents")[0] == (
+    assert evidence_repo(service).dataset_status(result.files[0].id)[0] == (
         EvidenceIntegrityStatus.MISSING.value
     )
 
@@ -286,7 +286,7 @@ def test_source_restored_to_original_can_reverify_to_verified(tmp_path):
     service.get_records(task.id, result.files[0].id)
     # The rewritten file is shorter than the captured span: the span read
     # is truncated -> missing (byte-span semantics; never a stale verified).
-    assert evidence_repo(service).dataset_status(task.id, "contents")[0] == (
+    assert evidence_repo(service).dataset_status(result.files[0].id)[0] == (
         EvidenceIntegrityStatus.MISSING.value
     )
     # Source restored to the original content: the snapshot never changes
@@ -295,7 +295,7 @@ def test_source_restored_to_original_can_reverify_to_verified(tmp_path):
     assert service.evidence_dataset_summary(task.id, result.files[0]) == (
         EvidenceIntegrityStatus.VERIFIED.value, 1,
     )
-    stored = evidence_repo(service).list_for_dataset(task.id, "contents")[0]
+    stored = evidence_repo(service).list_versions(result.files[0].id)[0]
     assert stored.snapshot()["content"] == "Body A"
 
 
@@ -322,7 +322,7 @@ def test_summary_append_stays_verified_via_targeted_verification(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-summary-append")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-51.jsonl"
-    capture_records(service, task, [record("A"), record("B")], path)
+    result = capture_records(service, task, [record("A"), record("B")], path)
     path.write_text("".join(json.dumps(record(v)) + "\n" for v in ("A", "B", "C", "D")), encoding="utf-8")
     assert summary_via_api(service, repository, task, tmp_path / "data") == "verified"
 
@@ -338,15 +338,16 @@ def test_summary_missing_file_is_missing_without_scan(tmp_path):
     )
 
 
-def test_summary_reuses_state_when_metadata_unchanged(tmp_path, monkeypatch):
+def test_summary_verifies_owned_span_when_metadata_unchanged(tmp_path, monkeypatch):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-summary-reuse")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-53.jsonl"
-    capture_records(service, task, [record("A")], path)
+    result = capture_records(service, task, [record("A")], path)
+    owned = evidence_repo(service).list_versions(result.files[0].id)[0]
     assert summary_via_api(service, repository, task, tmp_path / "data") == "verified"
 
-    # Mutate, let the summary refresh once (metadata recorded), then call
-    # again: the second call must NOT walk the file at all.
+    # Matching metadata is not content proof: the next summary must recheck
+    # the immutable owned span, rather than trust the stored changed marker.
     path.write_text(json.dumps(record("B")) + "\n", encoding="utf-8")
     assert summary_via_api(service, repository, task, tmp_path / "data") == "changed"
     calls = []
@@ -354,26 +355,26 @@ def test_summary_reuses_state_when_metadata_unchanged(tmp_path, monkeypatch):
     real_span = readers_module.read_span_record
 
     def counting_span(path, byte_start, byte_end):
-        calls.append((str(path), byte_start))
+        calls.append((str(path), byte_start, byte_end))
         return real_span(path, byte_start, byte_end)
 
     monkeypatch.setattr(readers_module, "read_span_record", counting_span)
     assert summary_via_api(service, repository, task, tmp_path / "data") == "changed"
-    assert calls == []  # metadata matched: stat only, no span reads
+    assert calls == [(str(path), owned.source_byte_start, owned.source_byte_end)]
 
 
 def test_summary_targeted_verification_never_parses_appended_tail(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-summary-bounded")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-54.jsonl"
-    capture_records(service, task, [record("A"), record("B")], path)
+    result = capture_records(service, task, [record("A"), record("B")], path)
     # Append thousands of MALFORMED lines beyond the owned range: the summary
     # refresh must verify the owned records without ever parsing the tail
     # (parsing it would fail the walk).
     lines = [json.dumps(record("A")), json.dumps(record("B"))] + ["{broken"] * 5000
     path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
     assert summary_via_api(service, repository, task, tmp_path / "data") == "verified"
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
+    assert evidence_repo(service).dataset_status(result.files[0].id) == (
         EvidenceIntegrityStatus.VERIFIED.value, 2,
     )
 
@@ -407,7 +408,7 @@ def test_missing_evidence_row_fails_closed_never_raw_fallback(tmp_path):
     assert page[1].raw == {}
     assert page[1].evidence is None
     # The whole dataset is honest about the inconsistency.
-    assert evidence_repo(service).dataset_status(task.id, "contents")[0] == (
+    assert evidence_repo(service).dataset_status(result.files[0].id)[0] == (
         EvidenceIntegrityStatus.UNVERIFIABLE.value
     )
     # Search must not surface raw B either.
@@ -584,7 +585,7 @@ def test_crafted_duplicate_suffix_collision_is_impossible(tmp_path):
     ]
     result = capture_records(service, task, records, path)
 
-    rows = evidence_repo(service).list_for_dataset(task.id, "contents")
+    rows = evidence_repo(service).list_versions(result.files[0].id)
     ids = [row.evidence_id for row in rows]
     assert len(ids) == len(set(ids)) == 3
     capture_id = result.files[0].id
@@ -606,22 +607,22 @@ def test_duplicate_identity_stable_across_restart_and_recapture(tmp_path):
     records[10] = record("dup", desc="second dup")
     first = capture_records(service, task, records, path)
 
-    def identities(repo):
+    def identities(repo, dataset_id):
         return {
             row.record_ordinal: row.evidence_id
-            for row in repo.list_for_dataset(task.id, "contents")
+            for row in repo.list_versions(dataset_id)
         }
 
     capture_id = first.files[0].id
     expected_3 = evidence_id_of("xhs", "contents", "dup", 3, capture_id=capture_id)
     expected_10 = evidence_id_of("xhs", "contents", "dup", 10, capture_id=capture_id)
-    assert identities(evidence_repo(service))[3] == expected_3
-    assert identities(evidence_repo(service))[10] == expected_10
+    assert identities(evidence_repo(service), capture_id)[3] == expected_3
+    assert identities(evidence_repo(service), capture_id)[10] == expected_10
 
     # Restart on the same database: identical.
     restarted = SQLiteEvidenceRepository(repository.path)
-    assert identities(restarted)[3] == expected_3
-    assert identities(restarted)[10] == expected_10
+    assert identities(restarted, capture_id)[3] == expected_3
+    assert identities(restarted, capture_id)[10] == expected_10
 
     # Pagination shows the same identities on every page.
     page_a, total = service.get_records(task.id, first.files[0].id, offset=0, limit=4)
@@ -636,11 +637,13 @@ def test_duplicate_identity_stable_across_restart_and_recapture(tmp_path):
         "".join(json.dumps(item) + "\n" for item in records) + json.dumps(record("extra")) + "\n",
         encoding="utf-8",
     )
-    service.finish_capture(task)
-    after = identities(evidence_repo(service))
+    second = service.finish_capture(task)
+    after = identities(evidence_repo(service), capture_id)
     assert after[3] == expected_3 and after[10] == expected_10
-    assert len(after) == 12
-    assert len(set(after.values())) == 12
+    assert len(after) == 11
+    appended = identities(evidence_repo(service), second.files[0].id)
+    assert set(appended) == {11}
+    assert appended[11] not in after.values()
 
 
 def test_recapture_seeds_duplicate_detection_from_persistent_rows(tmp_path):
@@ -660,19 +663,24 @@ def test_recapture_seeds_duplicate_detection_from_persistent_rows(tmp_path):
         json.dumps(record("xyz")) + "\n" + json.dumps(record("other")) + "\n" + json.dumps(record("dup")) + "\n",
         encoding="utf-8",
     )
-    service.finish_capture(task)
+    second = service.finish_capture(task)
 
-    rows = {row.record_ordinal: row for row in evidence_repo(service).list_for_dataset(task.id, "contents")}
+    rows = {
+        row.record_ordinal: row
+        for row in evidence_repo(service).list_versions(first.files[0].id)
+    }
     # The stored identity of ordinal 0 is immutable; the new dup occurrence
     # derives its own occurrence digest deterministically from (source,
     # captureId, absolute ordinal) - no registry to reset.  The appended
     # ordinal was indexed as a NEW result file (new captureId), so its
     # identity uses that file's id.
     assert rows[0].evidence_id == evidence_id_of("xhs", "contents", "dup", 0, capture_id=capture_id)
-    assert rows[2].evidence_id == evidence_id_of(
-        "xhs", "contents", "dup", 2, capture_id=rows[2].dataset_id
+    appended = evidence_repo(service).list_versions(second.files[0].id)
+    assert [row.record_ordinal for row in appended] == [2]
+    assert appended[0].evidence_id == evidence_id_of(
+        "xhs", "contents", "dup", 2, capture_id=second.files[0].id
     )
-    ids = [row.evidence_id for row in rows.values()]
+    ids = [row.evidence_id for row in [*rows.values(), *appended]]
     assert len(ids) == len(set(ids)) == 3
 
 
@@ -683,11 +691,11 @@ def test_cross_engine_same_source_identity_unchanged(tmp_path):
     path_a = engine_root / "data" / "bili" / "jsonl" / "search_videos_2026-10-61.jsonl"
     path_b = engine_root / "data" / "bili" / "jsonl" / "search_videos_2026-10-62.jsonl"
     raw = {"video_id": "BV-shared-second", "title": "Shared", "nickname": "Author"}
-    capture_records(service, task_a, [raw], path_a)
-    capture_records(service, task_b, [raw], path_b)
+    result_a = capture_records(service, task_a, [raw], path_a)
+    result_b = capture_records(service, task_b, [raw], path_b)
 
-    row_a = evidence_repo(service).list_for_dataset(task_a.id, "contents")[0]
-    row_b = evidence_repo(service).list_for_dataset(task_b.id, "contents")[0]
+    row_a = evidence_repo(service).list_versions(result_a.files[0].id)[0]
+    row_b = evidence_repo(service).list_versions(result_b.files[0].id)[0]
     # Same logical SOURCE identity across engines; OccurrenceIdentity is
     # capture-local (captureId is part of the digest), so the evidence IDs
     # differ across captures while the source identity is shared.
@@ -706,11 +714,15 @@ def test_dataset_status_is_marker_authoritative(tmp_path):
     service, repository, engine_root = make_result_service(tmp_path)
     task = make_task(repository, tmp_path, task_id="task-marker-authority")
     path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-63.jsonl"
-    capture_records(service, task, [record("A")], path)
+    result = capture_records(service, task, [record("A")], path)
     # Even with a verified row present, the marker decides.
     evidence_repo(service).upsert_dataset_marker(
-        task.id, "contents", "dataset-x", EvidenceIntegrityStatus.PARSE_ERROR.value, "2026-10-07T00:00:00+00:00"
+        result.files[0].id,
+        task_id=task.id,
+        dataset_type="contents",
+        status=EvidenceIntegrityStatus.PARSE_ERROR.value,
+        captured_at="2026-10-07T00:00:00+00:00",
     )
-    assert evidence_repo(service).dataset_status(task.id, "contents") == (
+    assert evidence_repo(service).dataset_status(result.files[0].id) == (
         EvidenceIntegrityStatus.PARSE_ERROR.value, 1,
     )

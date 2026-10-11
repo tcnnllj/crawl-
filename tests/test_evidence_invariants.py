@@ -209,36 +209,24 @@ class TestInvariant2ClassificationIrreversible:
         stored = service.repository.get_for_task(task.id).files[0]
         assert stored.evidence_mode != "legacy"  # never demoted by metadata failure
 
-    def test_v14_migration_backfills_managed_from_evidence_rows(self, tmp_path):
+    def test_v15_migration_backfills_managed_from_evidence_rows(self, tmp_path):
         """A v13-era database with evidence rows classifies those ResultFiles
         managed even when the marker is gone."""
-        repository = SQLiteTaskRepository(tmp_path / "app.db")
-        task = make_task(repository, tmp_path, task_id="inv2-backfill")
-        path = tmp_path / "engine" / "data" / "xhs" / "jsonl" / "search_contents_2026-10-03.jsonl"
-        service, _, engine_root = make_result_service(tmp_path)
-        # Capture via a fresh service on the same DB, then delete the marker
-        # and simulate a pre-v14 schema (drop evidence_mode column) before
-        # re-migrating.
-        from backend.result_service import ResultService
-        from backend.result_repository import SQLiteResultRepository
+        from scripts.n09_refactor_e2e import materialize_historical_schema, seed_authentic_historical_database
 
-        service2 = ResultService(
-            SQLiteResultRepository(repository.path), repository, engine_root, tmp_path / "data"
-        )
-        result = capture_records(service2, task, [record("A")], path)
-        with sqlite3.connect(repository.path) as connection:
-            connection.execute("DELETE FROM evidence_datasets WHERE task_id=?", (task.id,))
-            connection.execute(
-                "ALTER TABLE result_files DROP COLUMN evidence_mode"
-            )
-            connection.execute("PRAGMA user_version = 13")
-        migrated = SQLiteTaskRepository(repository.path)
-        with sqlite3.connect(repository.path) as connection:
+        path = tmp_path / "app.db"
+        materialize_historical_schema(path, 13)
+        fixture = seed_authentic_historical_database(path, 13)
+        exact = fixture["exact"]
+        with sqlite3.connect(path) as connection:
+            connection.execute("DELETE FROM evidence_datasets WHERE task_id=?", (exact["taskId"],))
+        migrated = SQLiteTaskRepository(path)
+        with sqlite3.connect(path) as connection:
             row = connection.execute(
-                "SELECT evidence_mode FROM result_files WHERE id=?", (result.files[0].id,)
+                "SELECT evidence_mode FROM result_files WHERE id=?", (exact["datasetId"],)
             ).fetchone()
         assert row[0] == "managed"
-        assert migrated.SCHEMA_VERSION == 14
+        assert migrated.SCHEMA_VERSION == 15
 
 
 # ------------------------------------------------------------- invariants 3+4
@@ -252,7 +240,7 @@ class TestInvariants3And4ImmutableHistory:
         path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-04.jsonl"
         result = capture_records(service, task, [record("A")], path)
         repo = evidence_repo(service)
-        before = repo.list_for_dataset(task.id, "contents")[0]
+        before = repo.list_versions(result.files[0].id)[0]
         frozen = (
             before.snapshot_json, before.content_hash, before.dataset_id,
             before.captured_at, before.integrity_status, before.evidence_id,
@@ -297,7 +285,7 @@ class TestInvariants3And4ImmutableHistory:
         task = make_task(repository, tmp_path, task_id="inv34-restart")
         path = engine_root / "data" / "xhs" / "jsonl" / "search_contents_2026-10-05.jsonl"
         result = capture_records(service, task, [record("A")], path)
-        before = evidence_repo(service).list_for_dataset(task.id, "contents")[0]
+        before = evidence_repo(service).list_versions(result.files[0].id)[0]
         frozen = (before.snapshot_json, before.content_hash, before.evidence_id)
 
         # Restart: a fresh service + repositories on the same database.
@@ -313,7 +301,7 @@ class TestInvariants3And4ImmutableHistory:
 
         # Re-capture of the same source: same fingerprint, no new row.
         capture_records(service, task, [record("A")], path)
-        rows = evidence_repo(service).list_for_dataset(task.id, "contents")
+        rows = evidence_repo(service).list_versions(result.files[0].id)
         assert len(rows) == 1
         assert (rows[0].snapshot_json, rows[0].content_hash, rows[0].evidence_id) == frozen
 
@@ -457,11 +445,11 @@ class TestInvariant8CrossEngineStable:
         path_a = engine_root / "data" / "bili" / "jsonl" / "search_videos_inv8a.jsonl"
         path_b = engine_root / "data" / "bili" / "jsonl" / "search_videos_inv8b.jsonl"
         raw = {"video_id": "BV-inv8", "title": "Shared", "nickname": "Author"}
-        capture_records(service, task_a, [raw], path_a)
-        capture_records(service, task_b, [raw], path_b)
+        result_a = capture_records(service, task_a, [raw], path_a)
+        result_b = capture_records(service, task_b, [raw], path_b)
 
-        row_a = evidence_repo(service).list_for_dataset(task_a.id, "contents")[0]
-        row_b = evidence_repo(service).list_for_dataset(task_b.id, "contents")[0]
+        row_a = evidence_repo(service).list_versions(result_a.files[0].id)[0]
+        row_b = evidence_repo(service).list_versions(result_b.files[0].id)[0]
         # SourceIdentity is shared (engine/task/dataset UUID are not part of
         # it); OccurrenceIdentity and provenance are capture-local.
         assert row_a.logical_identity == row_b.logical_identity
@@ -496,7 +484,7 @@ class TestInvariant9OneSafeSerializer:
         rows, _ = service.get_records(task.id, result.files[0].id)
         assert "SECRET_INV9" not in json.dumps(rows[0].raw, ensure_ascii=False)
         assert "SECRET_INV9" not in json.dumps(rows[0].normalized, ensure_ascii=False)
-        snapshot = evidence_repo(service).list_for_dataset(task.id, "contents")[0].snapshot()
+        snapshot = evidence_repo(service).list_versions(result.files[0].id)[0].snapshot()
         assert "SECRET_INV9" not in json.dumps(snapshot, ensure_ascii=False)
         # The bounded capture serializer IS the one serializer.
         projection = sanitize_record({"big": CountingMapping(250_000)})
@@ -604,5 +592,5 @@ class TestInvariant11SecretDoesNotPersist:
             ).fetchall():
                 assert blob is not None and sentinel not in blob
         # The snapshot itself is redacted.
-        snapshot = evidence_repo(service).list_for_dataset(task.id, "contents")[0].snapshot()
+        snapshot = evidence_repo(service).list_versions(result.files[0].id)[0].snapshot()
         assert sentinel not in json.dumps(snapshot, ensure_ascii=False)
