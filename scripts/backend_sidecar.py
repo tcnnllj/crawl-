@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import os
 import sys
 from pathlib import Path
@@ -18,10 +17,16 @@ def main() -> None:
         engine_root = Path(os.environ["MEDIACRAWLER_ENGINE_ROOT"]).resolve()
         sys.path.insert(0, str(engine_root))
         sys.argv = ["main.py", *sys.argv[2:]]
-        from main import main as run_crawler
+        from main import main as run_crawler, async_cleanup
+        from tools.app_runner import run
 
-        asyncio.run(run_crawler())
+        run(run_crawler, async_cleanup)
         return
+
+    if len(sys.argv) > 1 and sys.argv[1] == "web-crawl":
+        from backend.crawl4ai_worker import main as run_web
+
+        raise SystemExit(run_web(sys.argv[2:]))
 
     from backend.api import main as run_backend
 

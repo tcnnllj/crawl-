@@ -82,10 +82,7 @@ impl BackendRuntime {
 
         let launch = if cfg!(debug_assertions) {
             let product_root = find_development_root().ok_or("无法解析开发产品目录。")?;
-            let engine_root = product_root
-                .parent()
-                .ok_or("无法解析开发爬虫目录。")?
-                .join("MediaCrawler-main");
+            let engine_root = product_root.join("vendor").join("mediacrawler");
             BackendLaunch {
                 executable: product_root.join(".venv").join(if cfg!(windows) {
                     "Scripts/python.exe"

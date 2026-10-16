@@ -1,0 +1,1333 @@
+[
+  {
+    "body": {
+      "activeTaskId": null,
+      "apiVersion": "1",
+      "researchWorkerHealth": {
+        "lastErrorCode": null,
+        "lastErrorMessage": null,
+        "status": "running"
+      },
+      "scheduler": "running",
+      "schedulerHealth": {
+        "lastErrorCode": null,
+        "lastErrorMessage": null,
+        "status": "running"
+      },
+      "service": "mediacrawler-desktop",
+      "status": "ok"
+    },
+    "method": "GET",
+    "path": "/api/health",
+    "status": 200
+  },
+  {
+    "body": [
+      {
+        "adapterVersion": "1",
+        "capabilities": [
+          {
+            "media": false,
+            "operation": "detail",
+            "platform": "web",
+            "requiresAccount": false,
+            "supportsCancel": true
+          }
+        ],
+        "channel": "stable",
+        "description": "公开静态网页正文；无需登录，不运行页面脚本。",
+        "displayName": "Crawl4AI",
+        "enabled": true,
+        "engineId": "crawl4ai",
+        "health": "healthy",
+        "installationStatus": "installed",
+        "installationType": "bundled",
+        "installedVersion": "0.9.4",
+        "lastErrorCode": null,
+        "lastErrorMessage": null,
+        "legalReviewRequired": false,
+        "licenseSpdx": "Apache-2.0",
+        "supportedArchitecture": [],
+        "supportedOs": [],
+        "trustedSource": "https://github.com/unclecode/crawl4ai"
+      },
+      {
+        "adapterVersion": "1",
+        "capabilities": [
+          {
+            "media": false,
+            "operation": "search",
+            "platform": "xhs",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "detail",
+            "platform": "xhs",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "creator",
+            "platform": "xhs",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "account",
+            "platform": "xhs",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "search",
+            "platform": "bili",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "detail",
+            "platform": "bili",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "account",
+            "platform": "bili",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "search",
+            "platform": "dy",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "detail",
+            "platform": "dy",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "account",
+            "platform": "dy",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "search",
+            "platform": "ks",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "detail",
+            "platform": "ks",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "account",
+            "platform": "ks",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "search",
+            "platform": "wb",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "detail",
+            "platform": "wb",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "account",
+            "platform": "wb",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "search",
+            "platform": "tieba",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "detail",
+            "platform": "tieba",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "creator",
+            "platform": "tieba",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "account",
+            "platform": "tieba",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "search",
+            "platform": "zhihu",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "detail",
+            "platform": "zhihu",
+            "requiresAccount": true,
+            "supportsCancel": true
+          },
+          {
+            "media": false,
+            "operation": "account",
+            "platform": "zhihu",
+            "requiresAccount": true,
+            "supportsCancel": true
+          }
+        ],
+        "channel": "stable",
+        "description": "Bundled audited MediaCrawler runtime.",
+        "displayName": "MediaCrawler",
+        "enabled": true,
+        "engineId": "mediacrawler",
+        "health": "healthy",
+        "installationStatus": "installed",
+        "installationType": "bundled",
+        "installedVersion": "sha256:7df226ac3688e857e34f35d9986ef4c4797c9897cce352206205e0a4d9af2c3e",
+        "lastErrorCode": null,
+        "lastErrorMessage": null,
+        "legalReviewRequired": false,
+        "licenseSpdx": null,
+        "supportedArchitecture": [],
+        "supportedOs": [],
+        "trustedSource": "bundled://mediacrawler"
+      },
+      {
+        "adapterVersion": "2",
+        "capabilities": [
+          {
+            "media": false,
+            "operation": "detail",
+            "platform": "bili",
+            "requiresAccount": false,
+            "supportsCancel": true
+          }
+        ],
+        "channel": "stable",
+        "description": "Optional account-free Bilibili detail metadata engine.",
+        "displayName": "yt-dlp",
+        "enabled": false,
+        "engineId": "yt-dlp",
+        "health": "unknown",
+        "installationStatus": "not_installed",
+        "installationType": "optional",
+        "installedVersion": null,
+        "lastErrorCode": null,
+        "lastErrorMessage": null,
+        "legalReviewRequired": false,
+        "licenseSpdx": "Unlicense",
+        "supportedArchitecture": [
+          "x86_64"
+        ],
+        "supportedOs": [
+          "windows"
+        ],
+        "trustedSource": "https://pypi.org/project/yt-dlp/"
+      }
+    ],
+    "method": "GET",
+    "path": "/api/engines",
+    "status": 200
+  },
+  {
+    "body": [
+      {
+        "browserModes": [
+          "managed"
+        ],
+        "capabilities": {
+          "comments": false,
+          "creator": false,
+          "detail": true,
+          "media": false,
+          "search": false,
+          "subComments": false
+        },
+        "crawlerTypes": [
+          "detail"
+        ],
+        "defaults": {
+          "comments": false,
+          "headless": false,
+          "maxItems": 10,
+          "subComments": false
+        },
+        "id": "web",
+        "inputs": {
+          "detail": "公开网页 URL（每行一个，最多 10 个）"
+        },
+        "limits": {
+          "maxItems": 10,
+          "minItems": 1
+        },
+        "loginMethods": [],
+        "name": "公开网页",
+        "result": {
+          "datasets": [
+            "contents"
+          ],
+          "formats": [
+            "jsonl"
+          ]
+        }
+      },
+      {
+        "browserModes": [
+          "managed",
+          "existing"
+        ],
+        "capabilities": {
+          "comments": true,
+          "creator": true,
+          "detail": true,
+          "media": false,
+          "search": true,
+          "subComments": true
+        },
+        "crawlerTypes": [
+          "search",
+          "detail",
+          "creator"
+        ],
+        "defaults": {
+          "comments": false,
+          "headless": false,
+          "maxItems": 3,
+          "subComments": false
+        },
+        "id": "xhs",
+        "inputs": {
+          "creator": "作者 ID / 作者主页链接",
+          "detail": "内容 ID / 内容链接",
+          "search": "关键词"
+        },
+        "limits": {
+          "maxItems": 10000,
+          "minItems": 1
+        },
+        "loginMethods": [
+          "qrcode"
+        ],
+        "name": "小红书",
+        "result": {
+          "datasets": [
+            "contents",
+            "comments",
+            "creators"
+          ],
+          "formats": [
+            "jsonl",
+            "json",
+            "csv",
+            "excel"
+          ]
+        }
+      },
+      {
+        "browserModes": [
+          "managed",
+          "existing"
+        ],
+        "capabilities": {
+          "comments": true,
+          "creator": false,
+          "detail": true,
+          "media": false,
+          "search": true,
+          "subComments": true
+        },
+        "crawlerTypes": [
+          "search",
+          "detail"
+        ],
+        "defaults": {
+          "comments": false,
+          "headless": false,
+          "maxItems": 20,
+          "subComments": false
+        },
+        "id": "bili",
+        "inputs": {
+          "detail": "视频 BV 号 / 视频链接",
+          "search": "关键词"
+        },
+        "limits": {
+          "maxItems": 10000,
+          "minItems": 20
+        },
+        "loginMethods": [
+          "qrcode"
+        ],
+        "name": "哔哩哔哩",
+        "result": {
+          "datasets": [
+            "contents",
+            "comments"
+          ],
+          "formats": [
+            "jsonl",
+            "json",
+            "csv",
+            "excel"
+          ]
+        }
+      },
+      {
+        "browserModes": [
+          "managed",
+          "existing"
+        ],
+        "capabilities": {
+          "comments": true,
+          "creator": false,
+          "detail": true,
+          "media": false,
+          "search": true,
+          "subComments": true
+        },
+        "crawlerTypes": [
+          "search",
+          "detail"
+        ],
+        "defaults": {
+          "comments": false,
+          "headless": false,
+          "maxItems": 10,
+          "subComments": false
+        },
+        "id": "dy",
+        "inputs": {
+          "detail": "视频 ID / 视频链接",
+          "search": "关键词"
+        },
+        "limits": {
+          "maxItems": 10000,
+          "minItems": 10
+        },
+        "loginMethods": [
+          "qrcode"
+        ],
+        "name": "抖音",
+        "result": {
+          "datasets": [
+            "contents",
+            "comments"
+          ],
+          "formats": [
+            "jsonl",
+            "json",
+            "csv",
+            "excel"
+          ]
+        }
+      },
+      {
+        "browserModes": [
+          "managed",
+          "existing"
+        ],
+        "capabilities": {
+          "comments": true,
+          "creator": false,
+          "detail": true,
+          "media": false,
+          "search": true,
+          "subComments": true
+        },
+        "crawlerTypes": [
+          "search",
+          "detail"
+        ],
+        "defaults": {
+          "comments": false,
+          "headless": false,
+          "maxItems": 20,
+          "subComments": false
+        },
+        "id": "ks",
+        "inputs": {
+          "detail": "视频 ID / 视频链接",
+          "search": "关键词"
+        },
+        "limits": {
+          "maxItems": 10000,
+          "minItems": 20
+        },
+        "loginMethods": [
+          "qrcode"
+        ],
+        "name": "快手",
+        "result": {
+          "datasets": [
+            "contents",
+            "comments"
+          ],
+          "formats": [
+            "jsonl",
+            "json",
+            "csv",
+            "excel"
+          ]
+        }
+      },
+      {
+        "browserModes": [
+          "managed",
+          "existing"
+        ],
+        "capabilities": {
+          "comments": true,
+          "creator": false,
+          "detail": true,
+          "media": false,
+          "search": true,
+          "subComments": true
+        },
+        "crawlerTypes": [
+          "search",
+          "detail"
+        ],
+        "defaults": {
+          "comments": false,
+          "headless": false,
+          "maxItems": 10,
+          "subComments": false
+        },
+        "id": "wb",
+        "inputs": {
+          "detail": "微博 ID",
+          "search": "关键词"
+        },
+        "limits": {
+          "maxItems": 10000,
+          "minItems": 10
+        },
+        "loginMethods": [
+          "qrcode"
+        ],
+        "name": "微博",
+        "result": {
+          "datasets": [
+            "contents",
+            "comments"
+          ],
+          "formats": [
+            "jsonl",
+            "json",
+            "csv",
+            "excel"
+          ]
+        }
+      },
+      {
+        "browserModes": [
+          "managed",
+          "existing"
+        ],
+        "capabilities": {
+          "comments": true,
+          "creator": true,
+          "detail": true,
+          "media": false,
+          "search": true,
+          "subComments": true
+        },
+        "crawlerTypes": [
+          "search",
+          "detail",
+          "creator"
+        ],
+        "defaults": {
+          "comments": false,
+          "headless": false,
+          "maxItems": 10,
+          "subComments": false
+        },
+        "id": "tieba",
+        "inputs": {
+          "creator": "作者 portrait ID / 主页链接",
+          "detail": "帖子 ID / 帖子链接",
+          "search": "关键词"
+        },
+        "limits": {
+          "maxItems": 10000,
+          "minItems": 10
+        },
+        "loginMethods": [
+          "qrcode"
+        ],
+        "name": "百度贴吧",
+        "result": {
+          "datasets": [
+            "contents",
+            "comments",
+            "creators"
+          ],
+          "formats": [
+            "jsonl",
+            "json",
+            "csv",
+            "excel"
+          ]
+        }
+      },
+      {
+        "browserModes": [
+          "managed",
+          "existing"
+        ],
+        "capabilities": {
+          "comments": true,
+          "creator": false,
+          "detail": true,
+          "media": false,
+          "search": true,
+          "subComments": true
+        },
+        "crawlerTypes": [
+          "search",
+          "detail"
+        ],
+        "defaults": {
+          "comments": false,
+          "headless": false,
+          "maxItems": 20,
+          "subComments": false
+        },
+        "id": "zhihu",
+        "inputs": {
+          "detail": "回答 / 文章 / 视频链接",
+          "search": "关键词"
+        },
+        "limits": {
+          "maxItems": 10000,
+          "minItems": 20
+        },
+        "loginMethods": [
+          "qrcode"
+        ],
+        "name": "知乎",
+        "result": {
+          "datasets": [
+            "contents",
+            "comments"
+          ],
+          "formats": [
+            "jsonl",
+            "json",
+            "csv",
+            "excel"
+          ]
+        }
+      }
+    ],
+    "method": "GET",
+    "path": "/api/platforms",
+    "status": 200
+  },
+  {
+    "body": [],
+    "method": "GET",
+    "path": "/api/tasks",
+    "status": 200
+  },
+  {
+    "body": [],
+    "method": "GET",
+    "path": "/api/tasks",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": null,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": null,
+      "status": "pending"
+    },
+    "method": "POST",
+    "path": "/api/tasks",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": null,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": null,
+      "status": "queued"
+    },
+    "method": "POST",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6/start",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": null,
+      "errorMessage": null,
+      "exitCode": null,
+      "finishedAt": null,
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "running"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "createdAt": "2026-10-16T01:54:08.889162Z",
+      "engineId": "crawl4ai",
+      "engineVersion": "0.9.4",
+      "errorCode": "ENGINE_PARTIAL_RESULT",
+      "errorMessage": "部分网页采集失败；已成功的正文保留在结果中。",
+      "exitCode": 2,
+      "finishedAt": "2026-10-16T01:54:11.780897Z",
+      "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+      "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+      "pid": 7688,
+      "platform": "web",
+      "platformName": "公开网页",
+      "startedAt": "2026-10-16T01:54:09.024419Z",
+      "status": "failed"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6",
+    "status": 200
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "datasets": [
+        {
+          "evidenceErrorCode": null,
+          "evidenceMode": "managed",
+          "evidenceStatus": "verified",
+          "evidenceVersions": 1,
+          "format": "jsonl",
+          "id": "dataset_6f4074c21b9c466188c03890bbb1068b",
+          "parseErrors": 0,
+          "recordCount": 1,
+          "type": "contents"
+        }
+      ],
+      "discoveredAt": "2026-10-16T01:54:11.868177Z",
+      "errorMessage": null,
+      "id": "result_88a779f856ae46148fdcd452dc288a6d",
+      "platform": "web",
+      "platformName": "公开网页",
+      "recordCount": 1,
+      "status": "partial",
+      "taskId": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "taskStatus": "failed"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6/results",
+    "status": 200
+  },
+  {
+    "body": {
+      "datasetId": "dataset_6f4074c21b9c466188c03890bbb1068b",
+      "evidenceErrorCode": null,
+      "evidenceStatus": "verified",
+      "items": [
+        {
+          "evidence": {
+            "evidenceId": "occ:23f84551fec54cecd1eb06705c6512743691f44cc26c5d6c7d69b94da700a141",
+            "evidenceVersionId": "evidencev_288d88e9692e41d58cbff9daea90796f",
+            "integrityStatus": "verified",
+            "logicalIdentity": "web:contents:905bd7377f7899c2f0fd456bd79a4f88c3d32c3a53f6e5bf6adcad86796cdf81",
+            "provenance": {
+              "capturedAt": "2026-10-16T01:54:11.871176+00:00",
+              "datasetId": "dataset_6f4074c21b9c466188c03890bbb1068b",
+              "datasetType": "contents",
+              "engineId": "crawl4ai",
+              "engineVersion": "0.9.4",
+              "operation": "detail",
+              "recordOrdinal": 0,
+              "taskId": "task_715451ccfcae438eaaaaeb27fac721d6"
+            }
+          },
+          "normalized": {
+            "author": null,
+            "content": "This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.",
+            "dataset": "contents",
+            "id": "0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7",
+            "metrics": {},
+            "platform": "web",
+            "publishTime": null,
+            "raw_sanitized": {
+              "collected_at": "2026-10-16T01:54:11.524621+00:00",
+              "collection_method": "public_static_html",
+              "content": "This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.",
+              "engine_id": "crawl4ai",
+              "engine_version": "0.9.4",
+              "id": "0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7",
+              "operation": "detail",
+              "platform": "web",
+              "task_id": "task_715451ccfcae438eaaaaeb27fac721d6",
+              "title": "Example Domain",
+              "url": "https://example.com/"
+            },
+            "source_url": "https://example.com/",
+            "timestamp": null,
+            "title": "Example Domain",
+            "url": "https://example.com/"
+          },
+          "raw": {
+            "collected_at": "2026-10-16T01:54:11.524621+00:00",
+            "collection_method": "public_static_html",
+            "content": "This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.",
+            "engine_id": "crawl4ai",
+            "engine_version": "0.9.4",
+            "id": "0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7",
+            "operation": "detail",
+            "platform": "web",
+            "task_id": "task_715451ccfcae438eaaaaeb27fac721d6",
+            "title": "Example Domain",
+            "url": "https://example.com/"
+          }
+        }
+      ],
+      "limit": 50,
+      "offset": 0,
+      "total": 1
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6/results/dataset_6f4074c21b9c466188c03890bbb1068b/records",
+    "status": 200
+  },
+  {
+    "body": {
+      "lines": [
+        "2026-10-16T01:54:10.322544+00:00 STDERR requests\\__init__.py:113: RequestsDependencyWarning: urllib3 (2.7.0) or chardet (7.6.0)/charset_normalizer (3.5.1) doesn't match a supported version!",
+        "2026-10-16T01:54:11.538785+00:00 STDOUT WEB_RECORD 1",
+        "2026-10-16T01:54:11.557640+00:00 STDOUT WEB_PAGE_FAILED 2 WEB_URL_REJECTED",
+        "2026-10-16T01:54:11.577166+00:00 STDOUT WEB_FAILED ENGINE_PARTIAL_RESULT"
+      ],
+      "taskId": "task_715451ccfcae438eaaaaeb27fac721d6"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6/logs",
+    "status": 200
+  },
+  {
+    "body": [
+      {
+        "crawlerType": "detail",
+        "createdAt": "2026-10-16T01:54:08.889162Z",
+        "engineId": "crawl4ai",
+        "engineVersion": "0.9.4",
+        "errorCode": "ENGINE_PARTIAL_RESULT",
+        "errorMessage": "部分网页采集失败；已成功的正文保留在结果中。",
+        "exitCode": 2,
+        "finishedAt": "2026-10-16T01:54:11.780897Z",
+        "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+        "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+        "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+        "pid": 7688,
+        "platform": "web",
+        "platformName": "公开网页",
+        "startedAt": "2026-10-16T01:54:09.024419Z",
+        "status": "failed"
+      }
+    ],
+    "method": "GET",
+    "path": "/api/tasks",
+    "status": 200
+  },
+  {
+    "body": {
+      "status": "stopping"
+    },
+    "method": "POST",
+    "path": "/api/shutdown",
+    "status": 202
+  },
+  {
+    "body": {
+      "crawlerType": "detail",
+      "datasets": [
+        {
+          "evidenceErrorCode": null,
+          "evidenceMode": "managed",
+          "evidenceStatus": "verified",
+          "evidenceVersions": 1,
+          "format": "jsonl",
+          "id": "dataset_6f4074c21b9c466188c03890bbb1068b",
+          "parseErrors": 0,
+          "recordCount": 1,
+          "type": "contents"
+        }
+      ],
+      "discoveredAt": "2026-10-16T01:54:11.868177Z",
+      "errorMessage": null,
+      "id": "result_88a779f856ae46148fdcd452dc288a6d",
+      "platform": "web",
+      "platformName": "公开网页",
+      "recordCount": 1,
+      "status": "partial",
+      "taskId": "task_715451ccfcae438eaaaaeb27fac721d6",
+      "taskStatus": "failed"
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6/results",
+    "status": 200
+  },
+  {
+    "body": {
+      "datasetId": "dataset_6f4074c21b9c466188c03890bbb1068b",
+      "evidenceErrorCode": null,
+      "evidenceStatus": "verified",
+      "items": [
+        {
+          "evidence": {
+            "evidenceId": "occ:23f84551fec54cecd1eb06705c6512743691f44cc26c5d6c7d69b94da700a141",
+            "evidenceVersionId": "evidencev_288d88e9692e41d58cbff9daea90796f",
+            "integrityStatus": "verified",
+            "logicalIdentity": "web:contents:905bd7377f7899c2f0fd456bd79a4f88c3d32c3a53f6e5bf6adcad86796cdf81",
+            "provenance": {
+              "capturedAt": "2026-10-16T01:54:11.871176+00:00",
+              "datasetId": "dataset_6f4074c21b9c466188c03890bbb1068b",
+              "datasetType": "contents",
+              "engineId": "crawl4ai",
+              "engineVersion": "0.9.4",
+              "operation": "detail",
+              "recordOrdinal": 0,
+              "taskId": "task_715451ccfcae438eaaaaeb27fac721d6"
+            }
+          },
+          "normalized": {
+            "author": null,
+            "content": "This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.",
+            "dataset": "contents",
+            "id": "0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7",
+            "metrics": {},
+            "platform": "web",
+            "publishTime": null,
+            "raw_sanitized": {
+              "collected_at": "2026-10-16T01:54:11.524621+00:00",
+              "collection_method": "public_static_html",
+              "content": "This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.",
+              "engine_id": "crawl4ai",
+              "engine_version": "0.9.4",
+              "id": "0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7",
+              "operation": "detail",
+              "platform": "web",
+              "task_id": "task_715451ccfcae438eaaaaeb27fac721d6",
+              "title": "Example Domain",
+              "url": "https://example.com/"
+            },
+            "source_url": "https://example.com/",
+            "timestamp": null,
+            "title": "Example Domain",
+            "url": "https://example.com/"
+          },
+          "raw": {
+            "collected_at": "2026-10-16T01:54:11.524621+00:00",
+            "collection_method": "public_static_html",
+            "content": "This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.",
+            "engine_id": "crawl4ai",
+            "engine_version": "0.9.4",
+            "id": "0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7",
+            "operation": "detail",
+            "platform": "web",
+            "task_id": "task_715451ccfcae438eaaaaeb27fac721d6",
+            "title": "Example Domain",
+            "url": "https://example.com/"
+          }
+        }
+      ],
+      "limit": 50,
+      "offset": 0,
+      "total": 1
+    },
+    "method": "GET",
+    "path": "/api/tasks/task_715451ccfcae438eaaaaeb27fac721d6/results/dataset_6f4074c21b9c466188c03890bbb1068b/records",
+    "status": 200
+  },
+  {
+    "body": [
+      {
+        "crawlerType": "detail",
+        "createdAt": "2026-10-16T01:54:08.889162Z",
+        "engineId": "crawl4ai",
+        "engineVersion": "0.9.4",
+        "errorCode": "ENGINE_PARTIAL_RESULT",
+        "errorMessage": "部分网页采集失败；已成功的正文保留在结果中。",
+        "exitCode": 2,
+        "finishedAt": "2026-10-16T01:54:11.780897Z",
+        "id": "task_715451ccfcae438eaaaaeb27fac721d6",
+        "input": "https://example.com/\nhttp://127.0.0.1:55262/private",
+        "outputDirectory": "<isolated>\\app\\MediaCrawlerDesktop\\tasks\\task_715451ccfcae438eaaaaeb27fac721d6",
+        "pid": 7688,
+        "platform": "web",
+        "platformName": "公开网页",
+        "startedAt": "2026-10-16T01:54:09.024419Z",
+        "status": "failed"
+      }
+    ],
+    "method": "GET",
+    "path": "/api/tasks",
+    "status": 200
+  },
+  {
+    "body": {
+      "status": "stopping"
+    },
+    "method": "POST",
+    "path": "/api/shutdown",
+    "status": 202
+  }
+]

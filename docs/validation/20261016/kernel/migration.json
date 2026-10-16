@@ -1,0 +1,12 @@
+{
+  "historicalSourceSha256": "029c63f669696f9a5f123ab63f8e3ea4a014a3a181baa26d0faf82df7787bc68",
+  "originalSha256": "adce81a2237fb41292ad1aa30154c9ca7ba1f4baf7a52930f048a16719b1d557",
+  "backupSha256": "adce81a2237fb41292ad1aa30154c9ca7ba1f4baf7a52930f048a16719b1d557",
+  "rollbackSha256": "adce81a2237fb41292ad1aa30154c9ca7ba1f4baf7a52930f048a16719b1d557",
+  "restoredSha256": "adce81a2237fb41292ad1aa30154c9ca7ba1f4baf7a52930f048a16719b1d557",
+  "interruptedAfterPriorDDL": true,
+  "upgradedVersion": 16,
+  "legacyRowPreserved": true,
+  "foreignKeyViolations": [],
+  "passed": true
+}

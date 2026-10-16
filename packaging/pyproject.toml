@@ -1,7 +1,7 @@
 [project]
 name = "mediacrawler-packaging"
 version = "1.0.0"
-requires-python = "==3.11.*"
+requires-python = "==3.12.*"
 dependencies = [
     "mediacrawler",
     "mediacrawler-desktop",
@@ -12,5 +12,5 @@ dependencies = [
 package = false
 
 [tool.uv.sources]
-mediacrawler = { path = "../../MediaCrawler-main", package = false }
+mediacrawler = { path = "../vendor/mediacrawler", package = false }
 mediacrawler-desktop = { path = "..", package = false }

@@ -29,7 +29,6 @@ import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, StatusTag, Task
 import type { AccountStatus, AgentRunResponse, AiCapability, AiCapabilitySnapshot, AiConnection, AiConnectionInput, AiModelConnectionResult, AiModelProvider, AiProviderPreset, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, EngineCatalogEntry, EngineCapability, EngineDefinition, EngineHealth, EngineInstallationStatus, EngineOperation, EvidenceStatus, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
 import { aiCapabilities, ApiError, engineIsBuiltIn, engineIsInstallable, engineIsOptional, engineIsUninstallable, engineLifecycleBusy, engineUpdateAvailable, isEvidenceMode, isEvidenceStatus } from "./task";
 import { useTaskApi, type TaskApiClient } from "./taskApi";
-import { ResearchPane } from "./researchPane";
 
 const aiCapabilityLabels: Record<AiCapability, string> = {
   TEXT: "文本",
@@ -101,7 +100,7 @@ export function NewTaskPage() {
     form.setFieldsValue({
       platform: id,
       crawlerType: nextType,
-      loginType: next.loginMethods[0],
+      loginType: next.loginMethods[0] ?? "qrcode",
       maxItems: clampMaxItems(
         next,
         nextType,
@@ -110,7 +109,7 @@ export function NewTaskPage() {
       comments: settings.advanced.commentsDefault && next.capabilities.comments,
       subComments: next.defaults.subComments,
       headless: next.defaults.headless,
-      browserMode: settings.browser.mode,
+      browserMode: next.browserModes.includes(settings.browser.mode) ? settings.browser.mode : next.browserModes[0],
       saveOption: next.result.formats[0],
     });
   };
@@ -161,9 +160,10 @@ export function NewTaskPage() {
             <Col span={12}><Form.Item name="crawlerType" label="采集模式" rules={[{ required: true }]}><Select onSelect={selectCrawlerType} options={crawlerOptions.filter((item) => platform?.crawlerTypes.includes(item.value))} /></Form.Item></Col>
           </Row>
           <Form.Item name="input" label={label} rules={[{ required: true, whitespace: true, message: `请输入${label}` }]}>
-            <Input placeholder={`请输入${label}`} maxLength={8192} allowClear />
+            <Input.TextArea placeholder={`请输入${label}`} maxLength={8192} autoSize={{ minRows: 2, maxRows: 8 }} allowClear />
           </Form.Item>
-          <Form.Item name="loginType" label="登录方式"><Select options={platform?.loginMethods.map((value) => ({ value, label: loginTypeLabel(value) }))} /></Form.Item>
+          {platform?.id === "web" && <Alert className="status-alert" type="info" showIcon title="公开网页正文" description="每行一个公开网页 URL，无需登录。首轮仅采集页面直接返回的正文；不执行网页脚本，登录墙和空页面会报告失败。" />}
+          {!!platform?.loginMethods.length && <Form.Item name="loginType" label="登录方式" extra="先在账号管理中登录一次；后续任务自动复用有效会话。"><Select options={platform.loginMethods.map((value) => ({ value, label: loginTypeLabel(value) }))} /></Form.Item>}
           <Form.Item name="browserMode" hidden><Input /></Form.Item>
           <Collapse ghost items={[{ key: "advanced", label: "高级选项", forceRender: true, children: (
             <Row gutter={16}>
@@ -171,7 +171,7 @@ export function NewTaskPage() {
               <Col span={12}><Form.Item name="saveOption" label="保存格式"><Select options={platform?.result.formats.map((value) => ({ value, label: value.toUpperCase() }))} /></Form.Item></Col>
               {platform?.capabilities.comments && <Col span={8}><Form.Item name="comments" label="采集评论" valuePropName="checked"><Switch /></Form.Item></Col>}
               {platform?.capabilities.subComments && <Col span={8}><Form.Item name="subComments" label="采集二级评论" valuePropName="checked" rules={[{ validator: (_, value) => value && !comments ? Promise.reject(new Error("采集二级评论需要同时采集评论")) : Promise.resolve() }]}><Switch disabled={!comments} /></Form.Item></Col>}
-              <Col span={8}><Form.Item name="headless" label="无头模式" valuePropName="checked"><Switch /></Form.Item></Col>
+              {!!platform?.loginMethods.length && <Col span={8}><Form.Item name="headless" label="无头模式" valuePropName="checked"><Switch /></Form.Item></Col>}
             </Row>
           ) }]} />
           <Button type="primary" htmlType="submit" icon={<PlusOutlined />} size="large">创建任务</Button>
@@ -300,6 +300,7 @@ export function TaskDetailPage() {
     )}>
       {task.status === "waiting_login" && <Alert className="status-alert" type="warning" showIcon title="等待登录" description={`请在已打开的浏览器中完成${task.platformName}登录。登录完成后任务会自动继续。`} />}
       {task.status === "failed" && <Alert className="status-alert" type="error" showIcon title={errorText(task).title} description={errorText(task).detail} />}
+      {task.errorCode === "ACCOUNT_LOGIN_REQUIRED" && <Button className="status-alert" onClick={() => navigate("/accounts")}>前往账号管理</Button>}
       <Card>
         <Tabs items={[
           { key: "overview", label: "概览", children: <TaskOverview task={task} /> },
@@ -436,7 +437,7 @@ export function AccountsPage() {
   if (loading) return <LoadingBlock />;
   if (error) return <ErrorBlock message={error} />;
   return <Page title="账号管理" subtitle="验证和维护采集任务复用的平台登录会话">
-    <Alert className="status-alert" type="info" showIcon title="登录在独立浏览器窗口中完成" description="这里只保存会话状态与验证时间，不保存 Cookie、令牌或密码。" />
+    <Alert className="status-alert" type="info" showIcon title="登录一次，后续采集复用会话" description="登录完成后会话保存在本应用的独立浏览器目录，退出应用后仍保留。重启后“未知”表示尚未验证；平台使会话失效时才需要重新登录。" />
     <Row gutter={[16, 16]}>
       {accounts.map((account) => <Col xs={24} lg={12} key={account.platform}>
         <Card title={account.platformName} extra={accountStatusTag(account.status)}>
@@ -1297,8 +1298,8 @@ export function AiWorkspacePage() {
   const available = availableAiConnections(connections);
   const activeConnection = defaultAiConnection(connections);
   if (loading) return <LoadingBlock />;
-  return <Page title="AI 工作区" subtitle="创建可保存的研究，或运行一次性 AI 请求">
-    <ResearchPane />
+  return <Page title="AI 工作区" subtitle="运行兼容的一次性 Agent 请求">
+    <Button className="status-alert" onClick={() => navigate("/research")}>前往研究工作台</Button>
     {loadError && <Alert className="status-alert" type="error" showIcon title="AI 连接加载失败" description={loadError} action={<Button size="small" onClick={() => void refreshConnections().catch((reason) => setLoadError(safeAiError(reason)))}>重试</Button>} />}
     <Card>
       {!available.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请先配置 API 连接">
@@ -1639,6 +1640,7 @@ function loginTypeLabel(value: CreateTaskRequest["loginType"]): string {
 
 function errorText(task: Task): { title: string; detail: string | null } {
   const known: Record<string, { title: string; detail: string }> = {
+    ACCOUNT_LOGIN_REQUIRED: { title: `${task.platformName}需要登录`, detail: "请在账号管理中登录，然后新建采集任务。有效会话会自动复用。" },
     AUTH_REQUIRED: { title: `需要登录${task.platformName}`, detail: "请在浏览器中完成登录后重试。" },
     AUTH_EXPIRED: { title: `${task.platformName}登录已失效`, detail: "请重新登录后重试。" },
     NETWORK_ERROR: { title: "网络连接异常", detail: "请检查网络或代理设置。" },

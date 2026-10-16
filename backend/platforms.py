@@ -109,6 +109,15 @@ class PlatformAdapter:
             raise PydanticCustomError(
                 "unsupported_capability", f"{definition.id} does not support sub-comments"
             )
+        if definition.id == "web":
+            from .crawl4ai_worker import WebCrawlError, parse_urls
+
+            if request.cookies or request.proxy_mode != "none" or request.browser_mode != "managed":
+                raise PydanticCustomError("unsupported_capability", "web only supports public URLs without cookies or proxies")
+            try:
+                parse_urls(request.input, request.max_items)
+            except WebCrawlError as exc:
+                raise PydanticCustomError("invalid_web_url", exc.code) from None
 
     def create_task(self, request: Any) -> Any:
         self.validate_request(request)
@@ -255,6 +264,22 @@ _COMMENT_FIELDS = {
 
 
 _ADAPTERS = {
+    "web": PlatformAdapter(
+        definition=PlatformDefinition(
+            id="web", display_name="公开网页", crawler_types=("detail",),
+            login_methods=(), runtime_login_methods=("qrcode",), browser_modes=("managed",),
+            input_labels={"detail": "公开网页 URL（每行一个，最多 10 个）"},
+            comments=False, sub_comments=False, media=False,
+            default_max_items=10, search_min_items=1, max_items=10,
+            result_datasets=("contents",), result_formats=("jsonl",),
+        ),
+        output_markers=("WEB_RECORD ",), waiting_login_markers=(), running_markers=(),
+        auth_failure_markers=(), content_fields={
+            "id": ("id",), "title": ("title",), "content": ("content",),
+            "url": ("url",), "publishTime": ("published_at",),
+        }, comment_fields={}, dataset_aliases={"contents": "contents"},
+        managed_profile="", account_logged_in_markers=(), account_logged_out_markers=(),
+    ),
     "xhs": PlatformAdapter(
         definition=PlatformDefinition(
             id="xhs",

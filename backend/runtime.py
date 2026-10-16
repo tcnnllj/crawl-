@@ -47,7 +47,7 @@ class RuntimeResolver:
     @property
     def engine_root(self) -> Path:
         return Path(
-            os.environ.get("MEDIACRAWLER_ENGINE_ROOT", self.product_root.parent / "MediaCrawler-main")
+            os.environ.get("MEDIACRAWLER_ENGINE_ROOT", self.product_root / "vendor" / "mediacrawler")
         ).resolve()
 
     @property
@@ -92,7 +92,7 @@ class RuntimeResolver:
 
     @property
     def work_root(self) -> Path:
-        default = self.data_root / "browser_profiles" if self.packaged else self.engine_root
+        default = self.data_root / "browser_profiles"
         return Path(os.path.abspath(os.environ.get("MEDIACRAWLER_CRAWLER_WORK_ROOT", default)))
 
     def resolve(self) -> RuntimeSpec:
@@ -132,6 +132,8 @@ class RuntimeResolver:
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "PYTHONUNBUFFERED": "1",
                 "NO_PROXY": no_proxy,
+                "MEDIACRAWLER_BROWSER_DATA_ROOT": str(work_root / "browser_data"),
+                "MEDIACRAWLER_ACCOUNT_MODE": "crawl",
             },
             packaged=self.packaged,
             data_root=data_root,

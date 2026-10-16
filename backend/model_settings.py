@@ -550,11 +550,11 @@ class ModelSettingsService:
         self._invalidate_capabilities(profile_id)
         return deleted
 
-    def resolve_model_config(self, profile_id: str) -> ModelConfig:
+    def resolve_model_config(self, profile_id: str, role: ModelRole = "TOOL_AGENT") -> ModelConfig:
         profile = self.get_profile(profile_id)
         if not profile.enabled:
             raise ModelSettingsError("MODEL_PROFILE_DISABLED")
-        resolved = self.resolve_model(profile_id, "TOOL_AGENT")
+        resolved = self.resolve_model(profile_id, role)
         secret = self._secret_for(profile)
         try:
             return ModelConfig(

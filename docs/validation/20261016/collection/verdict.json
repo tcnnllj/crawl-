@@ -1,0 +1,227 @@
+{
+  "command": [
+    ".venv/Scripts/python.exe",
+    "scripts/collection_e2e.py",
+    "--ui"
+  ],
+  "sourceSha256": {
+    "backend/account.py": "b2a3286f5a3c965a318ff25353814702080c54dee689cb731df27ac6aebe18a5",
+    "backend/agent_runtime.py": "a167ce769782fe8753f03de7c8cbed6b645169ce1e9f686f7f3fcf0cddbe10fd",
+    "backend/analysis_service.py": "fabc084f2074833e818ff869aa1e0a5a163533eba392c4d9d0b51b31afc65e01",
+    "backend/api.py": "639efb23a4c45cc224337c87a4dddb1f489958d0f0477eea73707e5387037b79",
+    "backend/capability_probe.py": "d1fed76a9b1f1011be01ca74f697c00611e1b2267225443b603a5a9dc1c5714b",
+    "backend/contract.py": "f86a08e88c66dda6029c873afc5b59039a6e1506170a48dfc1c99819bf4aa41b",
+    "backend/crawl4ai_worker.py": "a1f14f92f81011f83dc1c8c99f01ba979e1fc75371a82ae3fd34586ce981e157",
+    "backend/credential_store.py": "52f2ae5802123eaeba72154dade3321d2c653d886cfd79a2cafd9591612a1a15",
+    "backend/engine.py": "208ee391b7374d05478727764d5495bf07f0e48646524d9d9b48f29e97aa74c3",
+    "backend/events.py": "717d6e75eed2a7e02c4f2560b4ede559a27a0d94bc09595467e2c33b172cde66",
+    "backend/evidence.py": "e3c0d27c4e0d03943fdd62f01d1e1f61bed01c7cf144461be0765557a615c5b7",
+    "backend/evidence_capture.py": "fe94a2b9bcbc164f829c8159bd8d7f0d03dc45b29cea0bb00b3a87760621a553",
+    "backend/evidence_identity.py": "28320533057a9b4074ac1c9ad711a02f95c223241f0ed58556ceee4904c5c3ca",
+    "backend/evidence_read.py": "b7f066013f9819381f5e8f1e4272fa1d226314957640c1897529858100c30600",
+    "backend/evidence_repository.py": "0241c11767954dc9c0a7a3c5ad99ea3aeb9fce5f909ddcd86b32529f093b2ffb",
+    "backend/evidence_verify.py": "0b80e8b03793d3acc70f3b3deee22d049ba79507b360792131f45924d1d0da4c",
+    "backend/jsonl_records.py": "eb7005f8f59a2e25e318c698cf903efdfe13e9926f2cd4e8782a11d72891adf5",
+    "backend/legacy_reader.py": "c191adcb210780477a2f68521ea9bb2de71e756ee6dab8dd11418bea1655cf4c",
+    "backend/locator_policy.py": "7881149650803b1275fd20fa1fa3e69bcc0ea2017207c2d366dc4bafc7f293a2",
+    "backend/model_adapter.py": "cc748d8f6912fdf0fcef7c432358d03d536e6fd83475f17dfc2785d293071080",
+    "backend/model_capabilities.py": "79546d7a7aaf78350b429a4697be62286006f824effeb7f8f6f186f18a42ee10",
+    "backend/model_catalog.py": "335af11f5f9c523a8a136ef2086c621a0e671f2ee3966ebdbc0ab57c8735a48a",
+    "backend/model_router.py": "4a03dc22c1b16e001c30ce16021d800adc2fff47874f1a700591c91161c217a8",
+    "backend/model_settings.py": "d40768dd03dbb165c3e1cc2aa6fee52c085b128b75a07452a096a3dfabe46d43",
+    "backend/model_settings_types.py": "226e1772502aab85270f1bcfce74822f18d4af668b85eccf311d58c90d76e9c1",
+    "backend/path_safety.py": "e2cb499870f8d60bdc8c844023739f121f985118296c1f9c93e9b9cc81aac540",
+    "backend/platforms.py": "33849162a8b694c7c358b3b9f58e22548f3a99824e32de3888ddfb1049adda3c",
+    "backend/record_readers.py": "1597ea13f3819232159399adbfaedde69d8ff41fc68b3d0ff3df67adebaa3aa1",
+    "backend/redactor.py": "1714e1e8a6d5ee7b9b686ddd2e13c9e559a041cb1b9b20d5fe26679f5e87f147",
+    "backend/research.py": "c22ddde0e0641ecacb720e710e577955dbafbee4e095b0a5b35492f063829068",
+    "backend/research_kernel.py": "8d5de9542fe50608206a73227ffd4f00d6cc3919c86cb07a577fe59d61d27daa",
+    "backend/research_repository_kernel.py": "8f84162c27b22c9f01eb2eb27a0425b2065717e7f471e03245d589c0d80d53e5",
+    "backend/result.py": "a15580b77d9d75762a0cfc7e8eee886cd3a17bae8a308609511c8e061f301a5b",
+    "backend/result_discovery.py": "781789de26b4da8c6afa96614fa64e358fff57888b1f2d777cad50e1582012b5",
+    "backend/result_repository.py": "0949320f349f8544f9b0352b8599efaf13392daba7425062afdbec2dbf300043",
+    "backend/result_service.py": "e3ef7f71cb04bc3bb67e6bf5d47ae5f7b5772e357b6eff6cc5cc791475d8d555",
+    "backend/runtime.py": "7995e3f47ec0e8eb838cc12eea1cfe404e12da5353858a65d57a9602e94582f6",
+    "backend/safe_serializer.py": "6236e0b4ceaf2c1c5e71e6fea496ff7b9911df99b09e5c4205c02e9575ff22de",
+    "backend/schema_manager.py": "11e424cab51d15e17b5bac44b419979145b0e3747bb5cdc9cccb3c0899c5b24d",
+    "backend/settings.py": "48710d8ee86ab1922f1ca5db5b874303fe8c57ba08e2e0d2cd376356ad48d36c",
+    "backend/task.py": "80ed51354781c0b257e1c452fef31fe6e52e3fe6cab8fa343ee95a3bbe78e637",
+    "backend/task_repository.py": "66dfb092bee2647f693663f1d8e9d0f543c63e3a34796e25861fba93cabb4f1c",
+    "backend/task_service.py": "84cd110dc12e41777b4c46eb0f8401ceb248c1c2823f86ca134897d388279e5d",
+    "backend/tool_registry.py": "70f98bea04311dad2db4b909966836d54fc093ec8ae80ca2527d3748127a82e4",
+    "backend/web_crawl.py": "94317c6bf5c8ce40d240f1305e96a42b7fc46f3738202d2fa89bbafa8c170492",
+    "backend/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "scripts/backend_sidecar.py": "af4b497a2d208e62d7ab9fa0a84a91b3ac6a05a58dfdceeebe7948bf1515bd8e",
+    "scripts/collection_acceptance.py": "8491366bee23d36e2b9f5b0cb154a5285c56fde504f867d6d769a61fc8c71467",
+    "scripts/collection_e2e.py": "429b2fa0f7de3d18d1f6d2faa3bc0f9979ac67747209f9a748f5b6caae340b28",
+    "scripts/collection_e2e_fixture.py": "31fd807d4ae224b3973ad08ddabd4f6c4d52e389592771fdb40f8e41cd021c07",
+    "scripts/kernel_acceptance.py": "7003295059fdd18d406e1406f5117bff9e59f791d056871c5641ed4cd2e33ab5",
+    "scripts/kernel_e2e.py": "db31a63b7e11ae6e3d309cc6a91c30baa84050db0a2f37763817482fa4275767",
+    "scripts/kernel_e2e_fixture.py": "9c8f4bae1a160a89b164d615aa87de274d1f7c9268b2a83e3e4d1c7babed2cf5",
+    "scripts/n07_e2e.py": "d58a9f18a5e24125bf06757acd9d6b82cc614995103d79317d2cb0dbcb26b030",
+    "scripts/n08_e2e.py": "0f1cbf9a61fc0c490b5bd19f7363d5e9bd526814cc8a85b20195fb89158d675e",
+    "scripts/n09_e2e.py": "8cf60c655cecc69b0829d2a17362df12ba79ddba6aa0fc3e71835ecd463378eb",
+    "scripts/n09_refactor_e2e.py": "239719f1d091a8373c26aa06ee3e81ff20835cca61143a3e29448d9978178053",
+    "scripts/n09_rf_final_e2e.py": "af80436ef1998cbcf20e0b8d6b8e8662fb64f43265cb1a42841413827da2cdc1",
+    "scripts/r04_repro_baseline.py": "45b3900e24639171e21c6fce2ccc17c3e1c1aea90c959ea35540a70c59934e6d",
+    "vendor/mediacrawler/tools/app_runner.py": "3a6ef63c0fbbef4467685888b66db89d7bcfde390557deb0d21f0a87791a33d5",
+    "vendor/mediacrawler/tools/async_file_writer.py": "8f830df9d93ac7870a14225102572925d11a8f5f9198f54c37bcafa3e914eff3",
+    "vendor/mediacrawler/tools/browser_launcher.py": "d0b081ed84a2d14f1c5ff98f91e4177384c5bf6438652099153b3b00db5d7877",
+    "vendor/mediacrawler/tools/cdp_browser.py": "2532e26aaa52eb6f89506641dab3a581bb7cd99dba74ebc045cb35970e80143d",
+    "vendor/mediacrawler/tools/crawler_util.py": "a14cfe26b96e6cd108ec53046bf5b4e888521ad2fdcb45f2099de2655015a714",
+    "vendor/mediacrawler/tools/easing.py": "8415e41e0e43c3fc12378f5a707a0a1ba5ba4fd5bc15a5adb27401e2c9b394d6",
+    "vendor/mediacrawler/tools/file_header_manager.py": "017445a2f3d7c7015717442d96229879835398af0ad43160d22e840ba733f782",
+    "vendor/mediacrawler/tools/httpx_util.py": "95d6617b37cb014622b3d14b3d0d147f007d798f9baf68a1d0631e744ffd422a",
+    "vendor/mediacrawler/tools/managed_session.py": "bee5df3056db5642437434674e1e613250c54f27dc1cefaa513a260fa0195ec2",
+    "vendor/mediacrawler/tools/slider_util.py": "6ac7645b51226ce83a9451cd42385c9ce546ee485ce51b8116411fda8e291488",
+    "vendor/mediacrawler/tools/time_util.py": "4a6db9d0e94d7cf806a7c968ec63b6ac8ab627ffc47fd8d76d71e0762ba84295",
+    "vendor/mediacrawler/tools/user_hash.py": "b9ae21b0f7a7366e890ed484c654fb79e7fa5e49c9d6155f3966b34dd8dc63ba",
+    "vendor/mediacrawler/tools/utils.py": "7dfce29e71c55119900e2184d5b44622d76d8e47df29caaea3977bfea188d920",
+    "vendor/mediacrawler/tools/words.py": "9a28857d74dd20106b887643681e0cfc8bcaf2e624f89122cefd8eea71819123",
+    "vendor/mediacrawler/tools/__init__.py": "d8a6bab7de6bccb2dc66423f570dfa7ab7be40a7135ee6658d1c9100b75e99ee"
+  },
+  "databaseSha256": "8d5a252e3b92ea21de32e42b8da8b0df2ce099fa8e303cd392eabab43dae74eb",
+  "processes": [
+    {
+      "pid": 21516,
+      "kind": "backend"
+    },
+    {
+      "pid": 10808,
+      "kind": "backend"
+    },
+    {
+      "pid": 524,
+      "kind": "backend"
+    }
+  ],
+  "cases": {
+    "C-01": {
+      "status": "PASS",
+      "observed": {
+        "engineId": "crawl4ai"
+      }
+    },
+    "C-02": {
+      "status": "PASS",
+      "observed": {
+        "taskStatus": "completed",
+        "count": 2,
+        "dynamicCode": "WEB_BODY_UNAVAILABLE"
+      }
+    },
+    "C-03": {
+      "status": "PASS",
+      "observed": {
+        "invalidInputRejected": [
+          true,
+          true,
+          true
+        ],
+        "directCode": "WEB_URL_REJECTED",
+        "redirectCode": "WEB_URL_REJECTED",
+        "largeCode": "WEB_CONTENT_TOO_LARGE",
+        "typeCode": "WEB_CONTENT_UNSUPPORTED"
+      }
+    },
+    "C-04": {
+      "status": "PASS",
+      "observed": {
+        "taskStatus": "failed",
+        "errorCode": "ENGINE_PARTIAL_RESULT",
+        "resultStatus": "partial",
+        "count": 1
+      }
+    },
+    "C-05": {
+      "status": "PASS",
+      "observed": {
+        "taskIds": [
+          "task_0614a3a7936842768881187efa1d536b",
+          "task_564ed9c844d842b5b83d9bc49dc6c5f8"
+        ],
+        "firstFinished": "2026-10-14T04:56:32.097247Z",
+        "secondStarted": "2026-10-14T04:56:32.256305Z"
+      }
+    },
+    "C-06": {
+      "status": "PASS",
+      "observed": {
+        "immutableManifestEqual": true
+      }
+    },
+    "C-07": {
+      "status": "PASS",
+      "observed": {
+        "accountStatus": "error",
+        "childExit": 17
+      }
+    },
+    "C-08": {
+      "status": "PASS",
+      "observed": {
+        "accountStatuses": [
+          "logged_in",
+          "logged_in"
+        ],
+        "taskStatuses": [
+          "completed",
+          "completed",
+          "completed"
+        ],
+        "interactiveLogins": 1,
+        "backendPids": [
+          21516,
+          10808
+        ]
+      }
+    },
+    "C-09": {
+      "status": "PASS",
+      "observed": {
+        "verifyStatus": "expired",
+        "taskCode": "ACCOUNT_LOGIN_REQUIRED",
+        "observedAccount": "expired",
+        "automaticLoginCount": 0,
+        "explicitReloginStatus": "logged_in"
+      }
+    },
+    "C-10": {
+      "status": "PASS",
+      "observed": {
+        "profilesSeparate": true,
+        "logoutWhileBusyHttp": 409,
+        "selectedProfileRemoved": true,
+        "otherProfilePresent": true,
+        "otherVerified": "logged_in"
+      }
+    },
+    "C-11": {
+      "status": "PASS",
+      "observed": {
+        "accountStatus": "error",
+        "childExit": 0,
+        "savedMarker": false,
+        "browserCloseFailureStatus": "error"
+      }
+    },
+    "C-12": {
+      "status": "PASS",
+      "observed": {
+        "scannedFiles": 6,
+        "leaks": [],
+        "profilesExcludedFromArtifacts": true
+      }
+    },
+    "C-13": {
+      "status": "PASS",
+      "observed": {
+        "selectedTask": "task_564ed9c844d842b5b83d9bc49dc6c5f8",
+        "screenshot": "ui-result-after-restart.png",
+        "transport": "real HTTP with fixture-only Tauri invoke bridge",
+        "reloadAfterBackendRestart": true
+      }
+    }
+  },
+  "scope": "Real backend HTTP, SQLite, ProcessManager, actual Crawl4AI static extraction and Chromium persistent-profile fixture. No real platform accounts; browser UI only if --ui."
+}

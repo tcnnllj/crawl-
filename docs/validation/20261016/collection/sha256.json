@@ -1,0 +1,12 @@
+{
+  "contract-at-run.md": "2c9fcf2155e1b581655a711726703d1852cfd9d6e1ae982e7c56c74d67d234a4",
+  "http-trace-summary.json": "9af9b987c75f4b63be5da3065cf2ad581bfa27f812c0f8264041d8575f6c5993",
+  "original-artifact-sha256.json": "22a9be6e541762fc49eb541e3700c437ecc0aa8dc749f8e3911bc72434b107bb",
+  "provenance.json": "d2ae6a578800b5b488a7625c80b2c8d4a65d2014fdac42a6d43419b9116e2c7b",
+  "README.md": "60359579ba49aa4d69b3f198ee9b9d1b1e092b514b6476e0fca230922dfb4a94",
+  "red-baseline-verdict.json": "2ef77d54ba1559d2011d6f2d19c1139ec7e85b96dbe7176b57bdef70a81a6a72",
+  "result-evidence-manifest.json": "0a2fae6555c0a92970dc6a65a1a3c06566013815466b747f1a7ecd332308dc6f",
+  "site-requests.json": "1f7a2aa3cebc4b3f4ce1a7b462123a4d05bbe904709c26a0ebfb181caf3029ed",
+  "ui-result-after-restart.png": "352f81136e1b291fd1450f02d87116ac955e45badf0c9417646b60b20aaedbbe",
+  "verdict.json": "df167d92681e55254ac33fed4244ea7b66381200aea552ace4a35e9ac04ea2f6"
+}

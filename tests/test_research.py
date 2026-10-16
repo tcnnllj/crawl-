@@ -432,8 +432,7 @@ def test_server_context_owns_tasks_and_cannot_cancel_another_research(tmp_path):
     asyncio.run(scenario())
 
 
-# Failure modes were recorded in the N08 remediation backend-failure-modes.md
-# before these API E2E regressions and before any production remediation edits.
+# Failure modes were recorded before these API E2E regressions and production edits.
 class ResearchEngineFixture:
     """External-engine fixture; all Research/Task/Registry/SQLite code stays real."""
 

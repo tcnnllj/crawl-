@@ -1,0 +1,214 @@
+[
+  {
+    "taskId": "task_cdb4c1800bf44a35a370dc187e2bc59c",
+    "resultId": "result_ad56a43a00154420bbbc5ced29c17b99",
+    "datasets": [
+      {
+        "id": "dataset_8289ed708f184a5780408fb9422fff37",
+        "type": "contents",
+        "format": "jsonl",
+        "recordCount": 2,
+        "parseErrors": 0,
+        "evidenceStatus": "verified",
+        "evidenceVersions": 2,
+        "evidenceMode": "managed",
+        "evidenceErrorCode": null
+      }
+    ],
+    "recordsSha256": "2c66cbd357404835c39046394aa15c97915a2807e6d67538122269463786e4b4",
+    "evidence": [
+      {
+        "evidenceId": "occ:ce8c13e0810bbeff91c57b7ac3d91857ec072a47bd0ff070f87adc6eda2bbf40",
+        "evidenceVersionId": "evidencev_aacf2a72bb2e416695b76d8beb5bf9ba",
+        "integrityStatus": "verified",
+        "logicalIdentity": "web:contents:50ea7ffcdee4d0ccb7bcf818a3667080be37cbfdab74a996eab60b9736fbf91b",
+        "provenance": {
+          "taskId": "task_cdb4c1800bf44a35a370dc187e2bc59c",
+          "datasetId": "dataset_8289ed708f184a5780408fb9422fff37",
+          "datasetType": "contents",
+          "recordOrdinal": 0,
+          "engineId": "crawl4ai",
+          "engineVersion": "0.9.4",
+          "operation": "detail",
+          "capturedAt": "2026-10-14T04:56:18.756680+00:00"
+        }
+      },
+      {
+        "evidenceId": "occ:912e44f74f89296e22acd3752fdfedc862df7f361dcb5034423454749be20958",
+        "evidenceVersionId": "evidencev_2ce0cd8ba5d24d86b7cdd78f273d134d",
+        "integrityStatus": "verified",
+        "logicalIdentity": "web:contents:bc36c54250189fc562337fdfd75b69e33e5a2b56c6fd068c9cdfb0d70915d52c",
+        "provenance": {
+          "taskId": "task_cdb4c1800bf44a35a370dc187e2bc59c",
+          "datasetId": "dataset_8289ed708f184a5780408fb9422fff37",
+          "datasetType": "contents",
+          "recordOrdinal": 1,
+          "engineId": "crawl4ai",
+          "engineVersion": "0.9.4",
+          "operation": "detail",
+          "capturedAt": "2026-10-14T04:56:18.756680+00:00"
+        }
+      }
+    ]
+  },
+  {
+    "taskId": "task_35fc4b7fef7f46aea1899a1232258b48",
+    "resultId": "result_7fcd634fdf25455980ffd04ccc7622df",
+    "datasets": [
+      {
+        "id": "dataset_81552e3608fc46b5bdaa9c100720ac5b",
+        "type": "contents",
+        "format": "jsonl",
+        "recordCount": 1,
+        "parseErrors": 0,
+        "evidenceStatus": "verified",
+        "evidenceVersions": 1,
+        "evidenceMode": "managed",
+        "evidenceErrorCode": null
+      }
+    ],
+    "recordsSha256": "5b21cd820dd3f10c5341b78957be8bd7c674c6df89e16911aca0892d20a3a6c4",
+    "evidence": [
+      {
+        "evidenceId": "occ:b2341c755d45d83545a6e91f032c661ff9971083e8ce43135456764a02c0282c",
+        "evidenceVersionId": "evidencev_31103da9374c45deba5f2b2cb9186999",
+        "integrityStatus": "verified",
+        "logicalIdentity": "web:contents:50ea7ffcdee4d0ccb7bcf818a3667080be37cbfdab74a996eab60b9736fbf91b",
+        "provenance": {
+          "taskId": "task_35fc4b7fef7f46aea1899a1232258b48",
+          "datasetId": "dataset_81552e3608fc46b5bdaa9c100720ac5b",
+          "datasetType": "contents",
+          "recordOrdinal": 0,
+          "engineId": "crawl4ai",
+          "engineVersion": "0.9.4",
+          "operation": "detail",
+          "capturedAt": "2026-10-14T04:56:28.876566+00:00"
+        }
+      }
+    ]
+  },
+  {
+    "taskId": "task_0614a3a7936842768881187efa1d536b",
+    "resultId": "result_656c82fd69ec45b2b0d599ccc8f0764c",
+    "datasets": [
+      {
+        "id": "dataset_38aa115a0c71482eb00703406979b9cb",
+        "type": "contents",
+        "format": "jsonl",
+        "recordCount": 1,
+        "parseErrors": 0,
+        "evidenceStatus": "verified",
+        "evidenceVersions": 1,
+        "evidenceMode": "managed",
+        "evidenceErrorCode": null
+      }
+    ],
+    "recordsSha256": "58736964585c6a4edc9541fd6cd72c7f1be6083bd1deb22216771b28ca7925a6",
+    "evidence": [
+      {
+        "evidenceId": "occ:266d5dbdbbd1c7652e8d8b59f938ab6e7b455592c0df8d878e3d8883196767e7",
+        "evidenceVersionId": "evidencev_732d6772465f413882535fd5da484761",
+        "integrityStatus": "verified",
+        "logicalIdentity": "web:contents:d88633601caf3afa32b9504296da580354ea0d6dce95ef96a334a88e51f91699",
+        "provenance": {
+          "taskId": "task_0614a3a7936842768881187efa1d536b",
+          "datasetId": "dataset_38aa115a0c71482eb00703406979b9cb",
+          "datasetType": "contents",
+          "recordOrdinal": 0,
+          "engineId": "crawl4ai",
+          "engineVersion": "0.9.4",
+          "operation": "detail",
+          "capturedAt": "2026-10-14T04:56:32.209336+00:00"
+        }
+      }
+    ]
+  },
+  {
+    "taskId": "task_564ed9c844d842b5b83d9bc49dc6c5f8",
+    "resultId": "result_d81051ab7a2246409c06ffeb957ebf51",
+    "datasets": [
+      {
+        "id": "dataset_f02982a9c6ef48fcb25c12aeeb278e0d",
+        "type": "contents",
+        "format": "jsonl",
+        "recordCount": 1,
+        "parseErrors": 0,
+        "evidenceStatus": "verified",
+        "evidenceVersions": 1,
+        "evidenceMode": "managed",
+        "evidenceErrorCode": null
+      }
+    ],
+    "recordsSha256": "fddb544c1f0b2af4f225a3725e3f23d2647f3259b5823680c6fa765ada63ab5a",
+    "evidence": [
+      {
+        "evidenceId": "occ:a726eafa4040a72e270322a96a098113be8234a37c451677af1b7040bf943134",
+        "evidenceVersionId": "evidencev_ce7c258d75a64cdb92b9386e3df55954",
+        "integrityStatus": "verified",
+        "logicalIdentity": "web:contents:bc36c54250189fc562337fdfd75b69e33e5a2b56c6fd068c9cdfb0d70915d52c",
+        "provenance": {
+          "taskId": "task_564ed9c844d842b5b83d9bc49dc6c5f8",
+          "datasetId": "dataset_f02982a9c6ef48fcb25c12aeeb278e0d",
+          "datasetType": "contents",
+          "recordOrdinal": 0,
+          "engineId": "crawl4ai",
+          "engineVersion": "0.9.4",
+          "operation": "detail",
+          "capturedAt": "2026-10-14T04:56:33.766485+00:00"
+        }
+      }
+    ]
+  },
+  {
+    "taskId": "task_cdb4c1800bf44a35a370dc187e2bc59c",
+    "resultId": "result_ad56a43a00154420bbbc5ced29c17b99",
+    "datasets": [
+      {
+        "id": "dataset_8289ed708f184a5780408fb9422fff37",
+        "type": "contents",
+        "format": "jsonl",
+        "recordCount": 2,
+        "parseErrors": 0,
+        "evidenceStatus": "verified",
+        "evidenceVersions": 2,
+        "evidenceMode": "managed",
+        "evidenceErrorCode": null
+      }
+    ],
+    "recordsSha256": "2c66cbd357404835c39046394aa15c97915a2807e6d67538122269463786e4b4",
+    "evidence": [
+      {
+        "evidenceId": "occ:ce8c13e0810bbeff91c57b7ac3d91857ec072a47bd0ff070f87adc6eda2bbf40",
+        "evidenceVersionId": "evidencev_aacf2a72bb2e416695b76d8beb5bf9ba",
+        "integrityStatus": "verified",
+        "logicalIdentity": "web:contents:50ea7ffcdee4d0ccb7bcf818a3667080be37cbfdab74a996eab60b9736fbf91b",
+        "provenance": {
+          "taskId": "task_cdb4c1800bf44a35a370dc187e2bc59c",
+          "datasetId": "dataset_8289ed708f184a5780408fb9422fff37",
+          "datasetType": "contents",
+          "recordOrdinal": 0,
+          "engineId": "crawl4ai",
+          "engineVersion": "0.9.4",
+          "operation": "detail",
+          "capturedAt": "2026-10-14T04:56:18.756680+00:00"
+        }
+      },
+      {
+        "evidenceId": "occ:912e44f74f89296e22acd3752fdfedc862df7f361dcb5034423454749be20958",
+        "evidenceVersionId": "evidencev_2ce0cd8ba5d24d86b7cdd78f273d134d",
+        "integrityStatus": "verified",
+        "logicalIdentity": "web:contents:bc36c54250189fc562337fdfd75b69e33e5a2b56c6fd068c9cdfb0d70915d52c",
+        "provenance": {
+          "taskId": "task_cdb4c1800bf44a35a370dc187e2bc59c",
+          "datasetId": "dataset_8289ed708f184a5780408fb9422fff37",
+          "datasetType": "contents",
+          "recordOrdinal": 1,
+          "engineId": "crawl4ai",
+          "engineVersion": "0.9.4",
+          "operation": "detail",
+          "capturedAt": "2026-10-14T04:56:18.756680+00:00"
+        }
+      }
+    ]
+  }
+]

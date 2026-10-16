@@ -1,0 +1,242 @@
+[
+  {
+    "path": "/alpha",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/beta",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/js-only",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/redirect-private",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/large",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/not-html",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/alpha",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/login-wall",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/missing",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/slow-alpha",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/beta",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/tieba",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/tieba",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/tieba",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/xhs",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/xhs",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/bili",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/bili",
+    "hadCookie": false,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/bili",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/xhs",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account/bili",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/bili",
+    "hadCookie": true,
+    "hadAuthorization": false
+  },
+  {
+    "path": "/account-status/bili",
+    "hadCookie": true,
+    "hadAuthorization": false
+  }
+]

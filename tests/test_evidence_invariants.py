@@ -1,8 +1,7 @@
 """N09-RF architecture invariant suite.
 
-Organized by INVARIANT, not by bug number.  These tests encode the ten
-irreversible architecture invariants of the Evidence refactor (see
-docs/N09_EVIDENCE_ARCHITECTURE_REFACTOR.md); a regression in any of them is
+Organized by INVARIANT, not by bug number. These tests encode the Evidence
+architecture invariants (see docs/EVIDENCE.md); a regression in any of them is
 an architecture break, not an isolated bug.
 
 Invariants:

@@ -629,7 +629,7 @@ def build_service(
         # Make the ordinary lifecycle suite deterministic even if the caller
         # has desktop runtime variables in its environment.
         os.environ.pop("MEDIACRAWLER_RUNTIME_MODE", None)
-        os.environ["MEDIACRAWLER_ENGINE_ROOT"] = str(product_root.parent / "MediaCrawler-main")
+        os.environ["MEDIACRAWLER_ENGINE_ROOT"] = str(product_root / "vendor" / "mediacrawler")
         os.environ.pop("MEDIACRAWLER_CRAWLER_EXECUTABLE", None)
         os.environ.pop("MEDIACRAWLER_CRAWLER_WORK_ROOT", None)
     (app_data / "results").mkdir(parents=True, exist_ok=True)

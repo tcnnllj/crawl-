@@ -93,21 +93,52 @@ class ResultService:
         self.repository = repository
         self.task_repository = task_repository
         self.engine_root = Path(os.path.abspath(engine_root))
-        self.data_root = Path(os.path.abspath(data_root))
-        self.result_root = Path(os.path.abspath(result_root or self.engine_root / "data"))
+        self.registry = RecordReaderRegistry()
+        self.discovery = ResultDiscoveryService(
+            self.registry, result_root or self.engine_root / "data", data_root
+        )
         self.evidence_repository = evidence_repository or SQLiteEvidenceRepository(
             getattr(task_repository, "path", Path(self.data_root) / "app.db")
         )
-        self.registry = RecordReaderRegistry()
-        self.discovery = ResultDiscoveryService(self.registry, self.result_root, self.data_root)
-        self.data_roots = self.discovery.data_roots
-        self.result_roots = self.discovery.result_roots
         self.capture_service = EvidenceCaptureService(self.evidence_repository, self.registry)
         self.read_service = EvidenceReadService(self.evidence_repository)
         self.verification_service = EvidenceVerificationService(self.evidence_repository, self.registry)
         self.legacy_reader = LegacyResultReader(self.registry)
         self._captures: dict[str, dict[Path, FileState] | Exception] = {}
         self._folder_opener = folder_opener or self._default_folder_opener
+
+    @property
+    def data_root(self) -> Path:
+        return self.discovery.data_root
+
+    @data_root.setter
+    def data_root(self, path: Path) -> None:
+        self.discovery.add_data_root(path)
+
+    @property
+    def result_root(self) -> Path:
+        return self.discovery.result_root
+
+    @result_root.setter
+    def result_root(self, path: Path) -> None:
+        self.discovery.result_root = Path(os.path.abspath(path))
+        self.discovery.add_result_root(path)
+
+    @property
+    def data_roots(self) -> set[Path]:
+        return self.discovery.data_roots
+
+    @data_roots.setter
+    def data_roots(self, paths: set[Path]) -> None:
+        self.discovery.data_roots = {Path(os.path.abspath(path)) for path in paths}
+
+    @property
+    def result_roots(self) -> set[Path]:
+        return self.discovery.result_roots
+
+    @result_roots.setter
+    def result_roots(self, paths: set[Path]) -> None:
+        self.discovery.result_roots = {Path(os.path.abspath(path)) for path in paths}
 
     def add_data_root(self, path: Path) -> None:
         self.discovery.add_data_root(path)

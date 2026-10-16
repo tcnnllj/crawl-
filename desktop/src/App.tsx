@@ -12,6 +12,7 @@ import { App as AntApp, ConfigProvider, Layout, Menu, theme as antTheme, Typogra
 import { useEffect, useRef, useState } from "react";
 import { HashRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { DesktopRuntime } from "./desktopRuntime";
+import { ResearchPane } from "./researchPane";
 import { AccountsPage, AiWorkspacePage, DashboardPage, NewTaskPage, ResultsPage, SettingsPage, TaskDetailPage, TasksPage } from "./pages";
 import type { AppSettings } from "./task";
 import type { TaskApiClient } from "./taskApi";
@@ -64,6 +65,7 @@ function AppShell({ settings, onSettingsSaved }: { settings: AppSettings | null;
         <Layout.Content className="content">
           <Routes>
             <Route path="/" element={<DashboardPage />} />
+            <Route path="/research" element={<ResearchPane />} />
             <Route path="/new" element={<NewTaskPage />} />
             <Route path="/tasks" element={<TasksPage />} />
             <Route path="/tasks/:id" element={<TaskDetailPage />} />
@@ -80,6 +82,7 @@ function AppShell({ settings, onSettingsSaved }: { settings: AppSettings | null;
 
 const navItems = [
   { key: "/", icon: <HomeOutlined />, label: "工作台" },
+  { key: "/research", icon: <RobotOutlined />, label: "研究" },
   { key: "/new", icon: <PlusCircleOutlined />, label: "新建任务" },
   { key: "/tasks", icon: <UnorderedListOutlined />, label: "任务" },
   { key: "/results", icon: <BarChartOutlined />, label: "结果中心" },

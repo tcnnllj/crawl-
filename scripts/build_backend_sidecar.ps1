@@ -10,7 +10,7 @@ $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $engineRoot = if ($EngineRoot) {
     (Resolve-Path -LiteralPath $EngineRoot).Path
 } else {
-    (Resolve-Path -LiteralPath (Join-Path $repoRoot "..\MediaCrawler-main")).Path
+    (Resolve-Path -LiteralPath (Join-Path $repoRoot "vendor\mediacrawler")).Path
 }
 $packagingProject = Join-Path $repoRoot "packaging"
 $packagingEnvironment = Join-Path $repoRoot "build\packaging-venv"
@@ -74,15 +74,15 @@ if ($kuaishouGraphqlFiles.Count -ne 7 -or @($kuaishouGraphqlFiles | Where-Object
 
 $approvedHashes = [ordered]@{
     "cmd_arg\arg.py" = "5FF0F357CF6A05DD26DA8683290EFE7489C16972B27F8B3F0B9872C436E434BB"
-    "tools\cdp_browser.py" = "7281DF1EEDC60E1E59A69B7C1A27EFB47A12BAF921B9CEF6C72531240FA138E1"
-    "media_platform\xhs\core.py" = "899385C34CE5C302F3494C3CFB0240CC9B44937746190202B797C00D293A8B0E"
+    "tools\cdp_browser.py" = "2532E26AAA52EB6F89506641DAB3A581BB7CD99DBA74EBC045CB35970E80143D"
+    "media_platform\xhs\core.py" = "0F2C24AB3F4ABB5A6469420A6268A0C67D2C054339D8E06E1811DE06CA53451D"
     "tests\test_api_limits.py" = "67F06187C839F25B6E92D720540E144BA23AC84D08A9DF26DE761242D3D4A78B"
     "tests\test_cdp_browser.py" = "440EC0F127B09115E6289EB71DAB5F5668BBC92334928155416720A58EA97E00"
     "tests\test_xhs_core_access_error.py" = "8B5F7D9CC07D9A9FFEBCF45EBC9285E4A82A45E45843F3AC30D8B8D3ACBF0671"
     "media_platform\tieba\client.py" = "DB8F4FB68E738448F4E387DF21FFD59A1E4CFCD009775FBC52A4F58A4A5D5136"
     "tests\test_tieba_client_pagination.py" = "05B77717A0316F05D9FB532C320E39C6398123D781AE277CFBFCF586EC334232"
     "media_platform\zhihu\client.py" = "1275C6D1E96BEC63EF42A62EB6906B868C295DBB2FE0943768CB3AE251FA9D6F"
-    "media_platform\zhihu\core.py" = "B70ECFF7DF6738A345D6CE131E2A9816D87890433FA3D7B593338462E26619BD"
+    "media_platform\zhihu\core.py" = "8CF118572F2E7C5549AED85FD47AE4CABFB21F33870C182F8A741492A798EC41"
     "media_platform\kuaishou\graphql.py" = "40B395185FE72BC08F2C6EDBF35F2B7951DD1D1A057F9686AC920F61129594C9"
     "media_platform\bilibili\login.py" = "07E8CD27EAC372AED78FD205ADA60A702D3D07393735F36E43CD121DE5CA2818"
     "tools\crawler_util.py" = "A14CFE26B96E6CD108EC53046BF5B4E888521AD2FDCB45F2099DE2655015A714"
@@ -94,7 +94,7 @@ foreach ($relativePath in $approvedHashes.Keys) {
     }
 }
 
-$approvedSourceTreeHash = "30a77952d7e195a3adf5a38bd52f2a737dea1028a76d8e88f3964bc26caabc26"
+$approvedSourceTreeHash = "7df226ac3688e857e34f35d9986ef4c4797c9897cce352206205e0a4d9af2c3e"
 $excludedSourceDirectories = @(
     ".git", ".playwright-browsers", ".pytest_cache", ".venv", "__pycache__",
     "browser_data", "build", "data", "dist", "node_modules"
@@ -116,7 +116,7 @@ if ($VerifyOnly) {
 
 $productExcludedDirectories = @(
     ".git", ".pytest_cache", ".venv", "__pycache__", "binaries", "build", "dist",
-    "node_modules", "target"
+    "node_modules", "target", "data", "artifacts", "browser_data", "browser_profiles"
 )
 $productSource = Get-SourceTreeDigest $repoRoot $productExcludedDirectories
 $allowedBuildDirectories = @($packagingEnvironment, $workRoot, $backendDist, $engineStage)
@@ -163,6 +163,8 @@ try {
         --hidden-import main `
         --add-data "$kuaishouGraphql;media_platform/kuaishou/graphql" `
         --collect-all playwright `
+        --collect-all crawl4ai `
+        --collect-all tzdata `
         $entry
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller build failed with exit code $LASTEXITCODE."
@@ -192,6 +194,10 @@ $packages = @($parsedPackages | Sort-Object name | ForEach-Object {
 })
 $resources = @(
     [ordered]@{
+        path = "engine/crawl4ai-LICENSE.txt"
+        sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $repoRoot "runtime\crawl4ai-LICENSE.txt")).Hash.ToLowerInvariant()
+    }
+    [ordered]@{
         path = "engine/LICENSE"
         sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $engineRoot "LICENSE")).Hash.ToLowerInvariant()
     }
@@ -214,7 +220,8 @@ $approvedFiles = @($approvedHashes.GetEnumerator() | ForEach-Object {
 })
 $manifest = [ordered]@{
     schemaVersion = 2
-    source = "MediaCrawler-main"
+    source = "vendor/mediacrawler"
+    version = "sha256:$treeHash"
     sourceFileCount = $sourceFiles.Count
     sourceTreeSha256 = $treeHash
     productSourceFileCount = $productSource.Files.Count
@@ -225,7 +232,7 @@ $manifest = [ordered]@{
     packages = $packages
     resources = $resources
     platformConfiguration = "embedded in backend sidecar"
-    approvedPatch = "XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 + KUAISHOU_GRAPHQL_001 + BILI_LOGIN_001 + QR_IMAGE_SRC_001"
+    approvedPatch = "XHS_BROWSER_001 + TIEBA_SEARCH_001 + ZHIHU_LOG_001 + KUAISHOU_GRAPHQL_001 + BILI_LOGIN_001 + QR_IMAGE_SRC_001 + MANAGED_SESSION_001"
     approvedFiles = $approvedFiles
 }
 
@@ -237,6 +244,7 @@ foreach ($stage in $engineStages) {
     Reset-BuildDirectory $stage @($engineStages)
     New-Item -ItemType Directory -Force -Path (Join-Path $stage "libs") | Out-Null
     Copy-Item -LiteralPath (Join-Path $engineRoot "LICENSE") -Destination (Join-Path $stage "LICENSE") -Force
+    Copy-Item -LiteralPath (Join-Path $repoRoot "runtime\crawl4ai-LICENSE.txt") -Destination (Join-Path $stage "crawl4ai-LICENSE.txt") -Force
     Get-ChildItem -LiteralPath (Join-Path $engineRoot "libs") -File | Copy-Item -Destination (Join-Path $stage "libs") -Force
     $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $stage "runtime-manifest.json") -Encoding utf8
 }

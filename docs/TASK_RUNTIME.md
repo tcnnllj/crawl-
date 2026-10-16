@@ -1,5 +1,7 @@
 # Task Runtime
 
+[架构入口](ARCHITECTURE.md)
+
 ## Task and run
 
 `CrawlerTask` is the persisted collection intent and history. `CrawlerRun` remains an in-memory process handle. Task code calls the registry-backed engine adapter and never subprocesses, shell commands, or CLI flags directly. New tasks freeze nullable-safe `engine_id`/`engine_version` provenance at selection time; old tasks remain unattributed and are never assigned a fabricated version. A task may have nullable `research_id` and `operation_fingerprint`: both are set together only when ResearchService creates it through its server-side context. Existing/manual tasks remain unowned (`research_id=null`) and are never retroactively adopted.
@@ -13,15 +15,17 @@ PENDING → QUEUED → STARTING → WAITING_LOGIN|RUNNING → COMPLETED|FAILED
 STARTING|WAITING_LOGIN|RUNNING → STOPPING → CANCELLED
 ```
 
-`WAITING_LOGIN` is active in the real QR login flow. Platform runtime parsers move tasks into it only from stable platform markers, then back to `RUNNING` when login is confirmed. Terminal states cannot restart, and stopping one is an idempotent no-op.
+`WAITING_LOGIN` remains a compatible parser state. Managed collection now reuses the platform profile and fails with `ACCOUNT_LOGIN_REQUIRED` when login is absent or expired; interactive login is an explicit Account Center operation. Terminal states cannot restart, and stopping one is an idempotent no-op.
+
+`ProcessManager` launches product-owned argv directly, drains stdout and stderr separately, and stops only the owned PID tree; it never terminates processes by name. It waits before killing remaining descendants. Lines over 64 KiB are omitted rather than persisted as partially redacted text. A child detached before tree discovery may escape cleanup. Process runs remain in memory while TaskService persists task state and redacted logs.
 
 ## Persistence
 
-`SQLiteTaskRepository` uses short standard-library `sqlite3` connections and atomic transactions. SQLite is authoritative, uses `PRAGMA user_version=10`, and stays at the startup database path (development default: `data/app.db`). v10 adds Research tables plus nullable `research_id` / `operation_fingerprint` columns and indexes while retaining old task rows. N06 stores engine provenance in the additive `task_engine_provenance` side table so legacy positional task rows remain readable. Settings resolves writable task storage to an owned `MediaCrawlerDesktop` child; trusted roots bind a registered `owner_id` to the marker root ID. `<effective-data-root>/tasks/<task-id>/task.json` is only a redacted diagnostic snapshot. Ownership and migration rules are in [SDD](../SDD.md).
+`SQLiteTaskRepository` uses short standard-library `sqlite3` connections and atomic transactions. SQLite is authoritative and stays at the startup database path (development default: `data/app.db`). Research tables preserve run/attempt state and task ownership; an additive engine-provenance table retains selected engine identity/version without fabricating attribution for older rows. Settings resolves writable task storage to an owned `MediaCrawlerDesktop` child; trusted roots bind a registered `owner_id` to the marker root ID. `<effective-data-root>/tasks/<task-id>/task.json` is only a redacted diagnostic snapshot. Ownership and historical result boundaries are described in [Evidence](EVIDENCE.md).
 
-For Research-created tasks, the repository preserves ownership immutably: a task cannot be reassigned to another Research or changed into/out of Research ownership. A deterministic fingerprint is derived from the Research ID, tool name and validated explicit operation before TaskService applies mutable defaults; the `(research_id, operation_fingerprint)` uniqueness boundary returns the existing task on replay. This is collection idempotency, not a second task state machine. ResearchService may list/stop only its owned nonterminal tasks through TaskService; TaskService/Scheduler remain authoritative for validation, defaults, task transitions, account locking and process control.
+For Research-created tasks, the repository preserves ownership immutably: a task cannot be reassigned to another Research or changed into/out of Research ownership. The `(research_id, operation_fingerprint)` uniqueness boundary returns the existing task on replay. Legacy Agent fingerprints retain their existing semantics. Explicit Kernel plans freeze the complete validated request, resolved defaults, time range and allowed engines before collection; their fingerprints include the Research and plan identities, and TaskService does not apply newer defaults again. ResearchService may list/stop only its owned nonterminal tasks through TaskService; TaskService/Scheduler remain authoritative for validation, task transitions, account locking and process control.
 
-Runtime-only credentials, including cookies, stay in current service memory. SQLite and snapshots store `***` plus `requiresRuntimeSecret`; queued or restarted tasks that need missing runtime secrets fail with `MISSING_RUNTIME_SECRET`.
+Runtime-only credentials, including cookies, stay in current service memory. SQLite and snapshots store `***` plus `requiresRuntimeSecret`; queued or restarted tasks with missing runtime secrets are rejected with `MISSING_RUNTIME_SECRET`.
 
 ## Scheduler and results
 

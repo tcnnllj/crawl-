@@ -9,3 +9,11 @@ desktop/src-tauri/binaries/*.exe
 data/
 artifacts/
 *.log
+browser_data/
+browser_profiles/
+.playwright-browsers/
+
+# Reviewed acceptance artifacts are part of the source delivery.
+!docs/validation/*/build/
+!docs/validation/*/build/**
+!docs/validation/*/packaged/*.log

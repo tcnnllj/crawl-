@@ -5,7 +5,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from .result import ResultFile, ResultNotFoundError, ResultStatus, TaskResult
+from .result import ResultDiscoveryError, ResultFile, ResultNotFoundError, ResultStatus, TaskResult
 from .locator_policy import LocatorPersistencePolicy
 
 
@@ -22,18 +22,39 @@ class SQLiteResultRepository:
 
     def save(self, result: TaskResult) -> None:
         with self._lock, self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             # Preserve the irreversible evidence_mode of rows that already
             # exist (LEGACY_CLASSIFICATION_IS_IRREVERSIBLE): a re-save must
             # never flip a managed row back to legacy just because the
             # in-memory object defaulted differently.
-            existing_modes = {
-                row["id"]: row["evidence_mode"]
+            existing = {
+                row["id"]: row
                 for row in connection.execute(
-                    "SELECT id, evidence_mode FROM result_files WHERE task_id=?",
+                    "SELECT * FROM result_files WHERE task_id=?",
                     (result.task_id,),
                 ).fetchall()
             }
-            connection.execute("DELETE FROM result_files WHERE task_id=?", (result.task_id,))
+            incoming = {file.id: file for file in result.files}
+            if len(incoming) != len(result.files) or any(
+                file.task_id != result.task_id or file.result_id != result.id for file in result.files
+            ):
+                raise ResultDiscoveryError("ResultFile ownership does not match its result")
+            bound_ids = {row[0] for row in connection.execute(
+                "SELECT dataset_id FROM research_evidence_bindings WHERE task_id=?", (result.task_id,)
+            )}
+            for dataset_id in bound_ids:
+                old, file = existing.get(dataset_id), incoming.get(dataset_id)
+                if old is None or file is None or any((
+                    old["result_id"] != result.id, old["dataset_type"] != file.dataset_type,
+                    old["format"] != file.format, old["path"] != LocatorPersistencePolicy.persist(file.path),
+                    old["size"] != file.size, old["modified_at"] != file.modified_at.isoformat(),
+                    old["start_record"] != file.start_record, old["record_count"] != file.record_count,
+                    old["parse_errors"] != file.parse_errors,
+                )):
+                    raise ResultDiscoveryError("A research-bound ResultFile cannot be replaced")
+            connection.executemany(
+                "DELETE FROM result_files WHERE id=?", [(value,) for value in existing.keys() - incoming.keys()]
+            )
             connection.execute(
                 """INSERT INTO task_results
                    (id, task_id, platform, crawler_type, task_status, status, discovered_at, error_message)
@@ -53,11 +74,16 @@ class SQLiteResultRepository:
                     result.error_message,
                 ),
             )
-            connection.executemany(
+            saved = connection.executemany(
                 """INSERT INTO result_files
                    (id, result_id, task_id, dataset_type, format, path, size, modified_at,
                     start_record, record_count, parse_errors, evidence_mode)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     dataset_type=excluded.dataset_type, format=excluded.format, path=excluded.path,
+                     size=excluded.size, modified_at=excluded.modified_at, start_record=excluded.start_record,
+                     record_count=excluded.record_count, parse_errors=excluded.parse_errors
+                   WHERE result_files.task_id=excluded.task_id AND result_files.result_id=excluded.result_id""",
                 [
                     (
                         file.id,
@@ -71,11 +97,13 @@ class SQLiteResultRepository:
                         file.start_record,
                         file.record_count,
                         file.parse_errors,
-                        existing_modes.get(file.id, file.evidence_mode),
+                        existing[file.id]["evidence_mode"] if file.id in existing else file.evidence_mode,
                     )
                     for file in result.files
                 ],
             )
+            if saved.rowcount != len(result.files):
+                raise ResultDiscoveryError("ResultFile identity belongs to another result")
 
     def set_evidence_mode(self, dataset_id: str, mode: str) -> None:
         """Only legacy -> managed flips are legal (never the reverse)."""

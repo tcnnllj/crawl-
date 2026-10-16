@@ -96,7 +96,6 @@ class SQLiteAccountRepository:
 class AccountService:
     VERIFY_TIMEOUT = 75
     LOGIN_TIMEOUT = 150
-    LOGIN_SETTLE_SECONDS = 6
 
     def __init__(
         self,
@@ -115,6 +114,8 @@ class AccountService:
         self._sessions: dict[str, PlatformSession] = {}
         self._prior: dict[str, AccountStatus] = {}
         for definition in list_platforms():
+            if not definition.login_methods:
+                continue
             stored = repository.get(definition.id)
             self._prior[definition.id] = stored.status if stored else AccountStatus.UNKNOWN
             self._sessions[definition.id] = PlatformSession(
@@ -143,6 +144,13 @@ class AccountService:
 
     async def login(self, platform: str) -> PlatformSession:
         return await self._begin(platform, "login")
+
+    def observe_login_required(self, platform: str) -> None:
+        if platform in self._sessions:
+            self._set(
+                platform, AccountStatus.EXPIRED, "ACCOUNT_LOGIN_REQUIRED",
+                "登录状态不可用，请重新登录。", verified=True,
+            )
 
     async def relogin(self, platform: str) -> PlatformSession:
         return await self._begin(platform, "login", reset=True)
@@ -173,19 +181,18 @@ class AccountService:
             self._busy = True
             queue: asyncio.Queue[str] = asyncio.Queue()
             parser = get_platform_adapter(platform).runtime_parser()
-            adapter = get_platform_adapter(platform)
 
             def log_sink(line: LogLine) -> None:
-                text = line.text
-                if any(marker in text for marker in adapter.account_logged_in_markers):
-                    queue.put_nowait("logged_in")
-                elif any(marker in text for marker in adapter.account_logged_out_markers):
-                    queue.put_nowait("logged_out")
+                text = line.text.strip()
+                if text == "MEDIACRAWLER_SESSION_SAVED":
+                    queue.put_nowait("saved")
+                elif text == "ACCOUNT_LOGIN_REQUIRED":
+                    queue.put_nowait("login_required")
                 elif event := parser.feed(text):
                     queue.put_nowait(event)
 
             try:
-                run = await self.engine.start_account(platform, log_sink, reset)
+                run = await self.engine.start_account(platform, log_sink, reset, mode=mode)
             except CrawlerAlreadyRunningError as exc:
                 self._busy = False
                 raise AccountOperationError("ACCOUNT_BUSY", "Crawler is currently busy.", 409) from exc
@@ -219,7 +226,7 @@ class AccountService:
         event_task = asyncio.create_task(queue.get())
         timeout = self.VERIFY_TIMEOUT if mode == "verify" else self.LOGIN_TIMEOUT
         deadline = asyncio.get_running_loop().time() + timeout
-        login_confirmed = False
+        seen: set[str] = set()
         try:
             while True:
                 remaining = deadline - asyncio.get_running_loop().time()
@@ -241,34 +248,30 @@ class AccountService:
                     continue
                 if event_task in done:
                     event = event_task.result()
-                    if event == "logged_in":
-                        await asyncio.wait(
-                            {wait_task}, timeout=self.LOGIN_SETTLE_SECONDS
-                        )
-                        self._set(platform, AccountStatus.LOGGED_IN, verified=True)
-                        if not wait_task.done():
-                            await self._stop(run_id)
-                            await asyncio.gather(wait_task, return_exceptions=True)
-                        return
-                    if event == "running":
-                        login_confirmed = True
-                    if event in {"logged_out", "waiting_login"}:
-                        if mode == "verify":
-                            status = (
-                                AccountStatus.EXPIRED
-                                if self._prior[platform] in {AccountStatus.LOGGED_IN, AccountStatus.EXPIRED}
-                                else AccountStatus.LOGGED_OUT
-                            )
-                            self._set(platform, status, verified=True)
-                            await self._stop(run_id)
-                            return
+                    seen.add(event)
+                    if event == "waiting_login" and mode == "login":
                         self._set(platform, AccountStatus.WAITING_LOGIN)
                     event_task = asyncio.create_task(queue.get())
                 if wait_task in done:
                     result = wait_task.result()
                     if self._shutting_down:
                         return
-                    if login_confirmed:
+                    # ProcessManager.wait drains stdout before returning; queued
+                    # final markers must be read even when exit wins this race.
+                    while not queue.empty():
+                        seen.add(queue.get_nowait())
+                    if event_task.done():
+                        seen.add(event_task.result())
+                    if "login_required" in seen:
+                        status = (
+                            AccountStatus.EXPIRED
+                            if self._prior[platform] in {AccountStatus.LOGGED_IN, AccountStatus.EXPIRED}
+                            else AccountStatus.LOGGED_OUT
+                        )
+                        self._set(platform, status, "ACCOUNT_LOGIN_REQUIRED",
+                                  "登录状态不可用，请重新登录。", verified=True)
+                        return
+                    if "saved" in seen and result.success and not result.was_terminated and not result.was_killed:
                         self._set(platform, AccountStatus.LOGGED_IN, verified=True)
                         return
                     code = "ACCOUNT_PROCESS_FAILED" if result.exit_code else "ACCOUNT_STATUS_UNKNOWN"
@@ -290,6 +293,9 @@ class AccountService:
             self._run_id = None
             self._busy = False
             self._operation = None
+            forget = getattr(self.engine, "forget_run", None)
+            if forget:
+                forget(run_id)
 
     async def _stop(self, run_id: str) -> None:
         try:

@@ -1,0 +1,228 @@
+2026-10-16 09:54:06 matplotlib.font_manager INFO (font_manager.py:1847) - generated new fontManager
+
+                                                                               
+
+ Usage: main.py [OPTIONS] COMMAND [ARGS]...                                    
+
+                                                                               
+
+ MediaCrawler 命令行入口                                                       
+
+                                                                               
+
+┌─ Options ───────────────────────────────────────────────────────────────────┐
+
+│ --help          Show this message and exit.                                 │
+
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ Basic Configuration ───────────────────────────────────────────────────────┐
+
+│ --platform                    <xhs|dy|ks|bili|wb|ti  Media platform         │
+
+│                               eba|zhihu>             selection              │
+
+│                                                      (xhs=XiaoHongShu |     │
+
+│                                                      dy=Douyin |            │
+
+│                                                      ks=Kuaishou |          │
+
+│                                                      bili=Bilibili |        │
+
+│                                                      wb=Weibo | tieba=Baidu │
+
+│                                                      Tieba | zhihu=Zhihu)   │
+
+│                                                      [default: xhs]         │
+
+│ --type                        <search|detail|creato  Crawler type           │
+
+│                               r>                     (search=Search |       │
+
+│                                                      detail=Detail |        │
+
+│                                                      creator=Creator)       │
+
+│                                                      [default: search]      │
+
+│ --start                       <int>                  Starting page number   │
+
+│                                                      [default: 1]           │
+
+│ --keywords                    <str>                  Enter keywords,        │
+
+│                                                      multiple keywords      │
+
+│                                                      separated by commas    │
+
+│                                                      [default:              │
+
+│                                                      编程副业,编程兼职]     │
+
+│ --specified_id                <str>                  Post/video ID list in  │
+
+│                                                      detail mode, multiple  │
+
+│                                                      IDs separated by       │
+
+│                                                      commas (supports full  │
+
+│                                                      URL or ID)             │
+
+│ --creator_id                  <str>                  Creator ID list in     │
+
+│                                                      creator mode, multiple │
+
+│                                                      IDs separated by       │
+
+│                                                      commas (supports full  │
+
+│                                                      URL or ID)             │
+
+│ --crawler_max_notes_c…        <int>                  Maximum number of      │
+
+│                                                      videos/posts to crawl  │
+
+│                                                      [default: 15]          │
+
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ Account Configuration ─────────────────────────────────────────────────────┐
+
+│ --lt             <qrcode|phone|cookie>  Login type (qrcode=QR Code |        │
+
+│                                         phone=Phone | cookie=Cookie)        │
+
+│                                         [default: qrcode]                   │
+
+│ --cookies        <str>                  Cookie value used for Cookie login  │
+
+│                                         method                              │
+
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ Comment Configuration ─────────────────────────────────────────────────────┐
+
+│ --get_comment                         <str>  Whether to crawl first-level   │
+
+│                                              comments, supports             │
+
+│                                              yes/true/t/y/1 or              │
+
+│                                              no/false/f/n/0                 │
+
+│                                              [default: True]                │
+
+│ --get_sub_comment                     <str>  Whether to crawl second-level  │
+
+│                                              comments, supports             │
+
+│                                              yes/true/t/y/1 or              │
+
+│                                              no/false/f/n/0                 │
+
+│                                              [default: False]               │
+
+│ --max_comments_count_singleno…        <int>  Maximum number of first-level  │
+
+│                                              comments to crawl per          │
+
+│                                              post/video                     │
+
+│                                              [default: 10]                  │
+
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ Runtime Configuration ─────────────────────────────────────────────────────┐
+
+│ --headless                    <str>  Whether to enable headless mode        │
+
+│                                      (applies to both Playwright and CDP),  │
+
+│                                      supports yes/true/t/y/1 or             │
+
+│                                      no/false/f/n/0                         │
+
+│                                      [default: False]                       │
+
+│ --cdp_connect_existing        <str>  Connect to an existing CDP browser     │
+
+│                                      instead of launching a managed browser │
+
+│                                      [default: True]                        │
+
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ Storage Configuration ─────────────────────────────────────────────────────┐
+
+│ --save_data_option        <csv|db|json|jsonl|sqli  Data save option         │
+
+│                           te|mongodb|excel|postgr  (csv=CSV file | db=MySQL │
+
+│                           es>                      database | json=JSON     │
+
+│                                                    file | jsonl=JSONL file  │
+
+│                                                    | sqlite=SQLite database │
+
+│                                                    | mongodb=MongoDB        │
+
+│                                                    database | excel=Excel   │
+
+│                                                    file |                   │
+
+│                                                    postgres=PostgreSQL      │
+
+│                                                    database)                │
+
+│                                                    [default: jsonl]         │
+
+│ --init_db                 <sqlite|mysql|postgres>  Initialize database      │
+
+│                                                    table structure (sqlite  │
+
+│                                                    | mysql | postgres)      │
+
+│ --save_data_path          <str>                    Data save path, default  │
+
+│                                                    is empty and will save   │
+
+│                                                    to data folder           │
+
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ Performance Configuration ─────────────────────────────────────────────────┐
+
+│ --max_concurrency_num        <int>  Maximum number of concurrent crawlers   │
+
+│                                     [default: 1]                            │
+
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ Proxy Configuration ───────────────────────────────────────────────────────┐
+
+│ --enable_ip_proxy               <str>  Whether to enable IP proxy, supports │
+
+│                                        yes/true/t/y/1 or no/false/f/n/0     │
+
+│                                        [default: False]                     │
+
+│ --ip_proxy_pool_count           <int>  IP proxy pool count [default: 2]     │
+
+│ --ip_proxy_provider_name        <str>  IP proxy provider name (kuaidaili |  │
+
+│                                        wandouhttp | static)                 │
+
+│                                        [default: kuaidaili]                 │
+
+│ --static_proxy_url              <str>  Static proxy URL, for example        │
+
+│                                        http://user:password@host:port       │
+
+└─────────────────────────────────────────────────────────────────────────────┘
+
+
+
+requests\__init__.py:113: RequestsDependencyWarning: urllib3 (2.7.0) or chardet (7.6.0)/charset_normalizer (3.5.1) doesn't match a supported version!
+

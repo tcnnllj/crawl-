@@ -1,0 +1,13 @@
+{
+  "sourceArtifact": "data/research-mvp-e2e/20261016T015538Z-a3edf33b",
+  "archivedOn": "2026-10-16",
+  "contractSha256": "3340c29336aa93c05adb2c412e9475053113da1221e4fcf50748e76e54abcd1e",
+  "sourceChangesSinceRun": [
+    {
+      "file": "scripts/n07_e2e.py",
+      "atRunSha256": "d58a9f18a5e24125bf06757acd9d6b82cc614995103d79317d2cb0dbcb26b030",
+      "currentSha256": "0d0fe68d6f0a7d352381c97094160a5bbb88505997210413f793c648571c4b4c"
+    }
+  ],
+  "notes": "Original verdict and original-artifact-sha256 are unchanged. Summary trace replaces full responses with canonical JSON hashes; complete trace remains in the local source artifact. No SQLite database or browser profile is included."
+}

@@ -1,0 +1,60 @@
+[
+  {
+    "datasets": [
+      {
+        "evidenceErrorCode": null,
+        "evidenceMode": "managed",
+        "evidenceStatus": "verified",
+        "evidenceVersions": 1,
+        "format": "jsonl",
+        "id": "dataset_6f4074c21b9c466188c03890bbb1068b",
+        "parseErrors": 0,
+        "recordCount": 1,
+        "type": "contents"
+      }
+    ],
+    "evidence": [
+      {
+        "capturedAt": "2026-10-16T01:54:11.871176+00:00",
+        "contentHash": "7887072db66e5f342cfae1ca9b0072724d6b58a6e35c976103fdb32a46868e18",
+        "datasetId": "dataset_6f4074c21b9c466188c03890bbb1068b",
+        "ordinal": 0,
+        "snapshotSha256": "745c74cb15e4360adc1c3e3605bcd8ae9c6fb85af0d22b58f1bdd12c71d49943",
+        "versionId": "evidencev_288d88e9692e41d58cbff9daea90796f"
+      }
+    ],
+    "foreignKeyErrors": [],
+    "recordsSha256": "0d6cdf6146fc156caefa612d15f0de7c988ac693e277f17847e40762bb4b3699",
+    "resultId": "result_88a779f856ae46148fdcd452dc288a6d",
+    "taskId": "task_715451ccfcae438eaaaaeb27fac721d6"
+  },
+  {
+    "datasets": [
+      {
+        "evidenceErrorCode": null,
+        "evidenceMode": "managed",
+        "evidenceStatus": "verified",
+        "evidenceVersions": 1,
+        "format": "jsonl",
+        "id": "dataset_6f4074c21b9c466188c03890bbb1068b",
+        "parseErrors": 0,
+        "recordCount": 1,
+        "type": "contents"
+      }
+    ],
+    "evidence": [
+      {
+        "capturedAt": "2026-10-16T01:54:11.871176+00:00",
+        "contentHash": "7887072db66e5f342cfae1ca9b0072724d6b58a6e35c976103fdb32a46868e18",
+        "datasetId": "dataset_6f4074c21b9c466188c03890bbb1068b",
+        "ordinal": 0,
+        "snapshotSha256": "745c74cb15e4360adc1c3e3605bcd8ae9c6fb85af0d22b58f1bdd12c71d49943",
+        "versionId": "evidencev_288d88e9692e41d58cbff9daea90796f"
+      }
+    ],
+    "foreignKeyErrors": [],
+    "recordsSha256": "0d6cdf6146fc156caefa612d15f0de7c988ac693e277f17847e40762bb4b3699",
+    "resultId": "result_88a779f856ae46148fdcd452dc288a6d",
+    "taskId": "task_715451ccfcae438eaaaaeb27fac721d6"
+  }
+]

@@ -97,9 +97,15 @@ class CrawlerGateway:
         return await self.manager.start(self._spec(build_help_command()))
 
     async def start_account(
-        self, platform: str, log_sink: Callable[[LogLine], None] | None = None
+        self, platform: str, log_sink: Callable[[LogLine], None] | None = None,
+        *, mode: str = "login",
     ) -> ProcessHandle:
-        return await self.manager.start(self._spec(build_account_command(platform), log_sink))
+        if mode not in {"login", "verify"}:
+            raise ValueError("invalid account operation")
+        spec = self._spec(build_account_command(platform), log_sink)
+        env = dict(spec.env or {})
+        env["MEDIACRAWLER_ACCOUNT_MODE"] = mode
+        return await self.manager.start(replace(spec, env=env))
 
     def clear_account_profile(self, platform: str) -> bool:
         runtime = self.resolver.resolve()
@@ -160,6 +166,7 @@ class MediaCrawlerCliEngine:
         platform: str,
         log_sink: Callable[[LogLine], None] | None = None,
         reset: bool = False,
+        *, mode: str = "login",
     ) -> CrawlerRun:
         async with self._start_lock:
             if self._active_id and self.is_running(self._active_id):
@@ -167,7 +174,7 @@ class MediaCrawlerCliEngine:
             if reset:
                 await asyncio.to_thread(self.gateway.clear_account_profile, platform)
             run_id = uuid4().hex
-            process = await self.gateway.start_account(platform, log_sink)
+            process = await self.gateway.start_account(platform, log_sink, mode=mode)
             run = CrawlerRun(run_id, process, RunStatus.RUNNING)
             self._runs[run_id] = run
             self._active_id = run_id
@@ -370,8 +377,9 @@ def _platform_capabilities() -> tuple[EngineCapability, ...]:
     from .platforms import list_platforms
 
     return tuple(
-        EngineCapability(item.id, operation, media=item.media)
+        EngineCapability(item.id, operation, media=item.media, requires_account=True)
         for item in list_platforms()
+        if item.login_methods
         for operation in (*item.crawler_types, "account")
     )
 
@@ -401,10 +409,13 @@ class MediaCrawlerAdapter:
     def supports(self, platform: str, operation: str) -> bool:
         from .platforms import get_platform_adapter
 
-        if operation == "account":
-            return hasattr(self.engine, "start_account")
         try:
-            return operation in get_platform_adapter(platform).definition.crawler_types
+            definition = get_platform_adapter(platform).definition
+            if not definition.login_methods:
+                return False
+            if operation == "account":
+                return hasattr(self.engine, "start_account")
+            return operation in definition.crawler_types
         except ValueError:
             return False
 
@@ -430,10 +441,14 @@ class MediaCrawlerAdapter:
     def map_outcome(
         self, run_id: str, config, parser: PlatformRuntimeParser, result: ProcessResult
     ) -> EngineOutcome:
+        if any(line.text.strip() == "ACCOUNT_LOGIN_REQUIRED" for line in self.engine.get_logs(run_id)):
+            return EngineOutcome(CrawlerFailure(
+                "ACCOUNT_LOGIN_REQUIRED", "登录状态不可用，请在账号中心登录后新建采集任务。"
+            ))
         return EngineOutcome(get_platform_adapter(config.platform).map_failure(parser, result.exit_code))
 
-    async def start_account(self, platform: str, log_sink=None, reset: bool = False):
-        return await self.engine.start_account(platform, log_sink, reset)
+    async def start_account(self, platform: str, log_sink=None, reset: bool = False, *, mode: str = "login"):
+        return await self.engine.start_account(platform, log_sink, reset, mode=mode)
 
     async def clear_account_profile(self, platform: str) -> bool:
         return await self.engine.clear_account_profile(platform)
@@ -461,10 +476,13 @@ class LegacyEngineAdapter:
     def supports(self, platform: str, operation: str) -> bool:
         from .platforms import get_platform_adapter
 
-        if operation == "account":
-            return hasattr(self.engine, "start_account")
         try:
-            return operation in get_platform_adapter(platform).definition.crawler_types
+            definition = get_platform_adapter(platform).definition
+            if not definition.login_methods:
+                return False
+            if operation == "account":
+                return hasattr(self.engine, "start_account")
+            return operation in definition.crawler_types
         except ValueError:
             return False
 
@@ -488,8 +506,8 @@ class LegacyEngineAdapter:
     ) -> EngineOutcome:
         return EngineOutcome(get_platform_adapter(config.platform).map_failure(parser, result.exit_code))
 
-    async def start_account(self, platform: str, log_sink=None, reset: bool = False):
-        return await self.engine.start_account(platform, log_sink, reset)
+    async def start_account(self, platform: str, log_sink=None, reset: bool = False, *, mode: str = "login"):
+        return await self.engine.start_account(platform, log_sink, reset, mode=mode)
 
     async def clear_account_profile(self, platform: str) -> bool:
         return await self.engine.clear_account_profile(platform)
@@ -589,7 +607,7 @@ class EngineRegistry:
                 enabled=enabled,
                 health=EngineHealth.UNKNOWN,
                 capabilities=tuple(
-                    item for item in _platform_capabilities()
+                    item for item in getattr(adapter, "capabilities", _platform_capabilities())
                     if adapter.supports(item.platform, item.operation)
                 ),
                 adapter_version=adapter.adapter_version,
@@ -779,13 +797,13 @@ class RegistryTaskEngine:
         finally:
             self.forget_run(run_id)
 
-    async def start_account(self, platform: str, log_sink=None, reset: bool = False):
+    async def start_account(self, platform: str, log_sink=None, reset: bool = False, *, mode: str = "login"):
         selection = self.registry.select(platform, "account")
         adapter = self.registry.adapter(selection.engine_id)
         start_account = getattr(adapter, "start_account", None)
         if start_account is None:
             raise EngineSelectionError("Selected engine cannot manage accounts.", "ENGINE_ACCOUNT_UNSUPPORTED")
-        run = await start_account(platform, log_sink, reset)
+        run = await start_account(platform, log_sink, reset, mode=mode)
         self._runs[run.id] = adapter
         return run
 

@@ -157,6 +157,7 @@ export type ResearchState = "queued" | "running" | "paused" | "completed" | "par
 export type ResearchPhase = "planning" | "collecting" | "reporting" | "budget_reached";
 
 export interface ResearchCreateRequest {
+  mode?: "legacy" | "explicit";
   question: string;
   depth: ResearchDepth;
   connectionId?: string;
@@ -227,6 +228,7 @@ export interface ResearchAttempt {
 }
 
 export interface Research {
+  mode?: "legacy" | "explicit";
   researchId: string;
   question: string;
   depth: ResearchDepth;
@@ -271,6 +273,41 @@ export interface ResearchPage {
   offset: number;
   limit: number;
   total: number;
+}
+
+export type ResearchAction = "plan" | "collect" | "bind" | "analyze";
+export interface ResearchActionInput {
+  idempotencyKey?: string;
+  evidenceVersionIds?: string[];
+}
+export interface ResearchKernelDetail {
+  plan: {
+    planId: string;
+    researchId: string;
+    timeAnchor: string;
+    timeRange: { start: string; end: string; timeZone: string } | null;
+    allowedEngineIds: string[];
+    operations: { operationId: string; request: CreateTaskRequest; fingerprint: string }[];
+    createdAt: string;
+  } | null;
+  bindings: { evidenceVersionId: string; taskId: string; datasetId: string }[];
+  modelRuns: {
+    modelRunId: string;
+    purpose: "planning" | "analysis";
+    status: "running" | "completed" | "failed" | "interrupted";
+    manifestHash: string;
+    errorCode: string | null;
+    usage: { input_tokens?: number | null; output_tokens?: number | null; total_tokens?: number | null };
+  }[];
+  report: {
+    reportId: string;
+    researchId: string;
+    modelRunId: string;
+    markdown: string;
+    contentHash: string;
+    citations: { evidenceVersionId: string; taskId: string; datasetId: string; contentHash: string }[];
+    createdAt: string;
+  } | null;
 }
 
 export const engineInstallationStatuses = ["not_installed", "installing", "installed", "updating", "uninstalling", "failed"] as const;

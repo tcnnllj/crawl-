@@ -26,6 +26,8 @@ Schema history:
   on ``evidence_versions``.
 - v15: ResultFile-scoped Evidence namespace (versions, capture manifests and
   dataset state), with conservative quarantine of ambiguous v11--v14 rows.
+- v16: Persistent explicit/legacy ResearchRun mode, subordinate plans, exact
+  evidence bindings, single-call model ledger and immutable reports.
 """
 from __future__ import annotations
 
@@ -36,7 +38,56 @@ from pathlib import Path
 
 from .locator_policy import LocatorPersistencePolicy
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
+
+# Explicit research is an execution mode of the existing root. These are
+# subordinate assets; historical evidence is referenced, never copied here.
+RESEARCH_KERNEL_DDL = (
+    """CREATE TABLE research_plans (
+        id TEXT PRIMARY KEY,
+        research_id TEXT NOT NULL UNIQUE REFERENCES research_runs(id) ON DELETE CASCADE,
+        model_run_id TEXT NOT NULL UNIQUE REFERENCES model_runs(id) ON DELETE RESTRICT,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE research_evidence_bindings (
+        research_id TEXT NOT NULL REFERENCES research_runs(id) ON DELETE CASCADE,
+        evidence_version_id TEXT NOT NULL UNIQUE
+            REFERENCES evidence_versions(evidence_version_id) ON DELETE RESTRICT,
+        task_id TEXT NOT NULL REFERENCES crawler_tasks(id) ON DELETE RESTRICT,
+        dataset_id TEXT NOT NULL REFERENCES result_files(id) ON DELETE RESTRICT,
+        bound_at TEXT NOT NULL,
+        PRIMARY KEY (research_id, evidence_version_id)
+    )""",
+    """CREATE TABLE model_runs (
+        id TEXT PRIMARY KEY,
+        research_id TEXT NOT NULL REFERENCES research_runs(id) ON DELETE CASCADE,
+        purpose TEXT NOT NULL CHECK (purpose IN ('planning', 'analysis')),
+        status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed', 'interrupted')),
+        idempotency_key TEXT NOT NULL,
+        request_fingerprint TEXT NOT NULL,
+        manifest_json TEXT NOT NULL,
+        manifest_finalized INTEGER NOT NULL DEFAULT 0 CHECK (manifest_finalized IN (0, 1)),
+        manifest_hash TEXT NOT NULL,
+        bound_version_ids_json TEXT NOT NULL,
+        route_json TEXT NOT NULL,
+        usage_json TEXT NOT NULL DEFAULT '{}',
+        result_id TEXT,
+        error_code TEXT,
+        created_at TEXT NOT NULL,
+        finished_at TEXT,
+        UNIQUE (research_id, purpose, idempotency_key)
+    )""",
+    "CREATE UNIQUE INDEX idx_model_runs_active ON model_runs(research_id) WHERE status='running'",
+    "CREATE INDEX idx_model_runs_research ON model_runs(research_id, created_at)",
+    """CREATE TABLE research_reports (
+        id TEXT PRIMARY KEY,
+        research_id TEXT NOT NULL UNIQUE REFERENCES research_runs(id) ON DELETE CASCADE,
+        model_run_id TEXT NOT NULL UNIQUE REFERENCES model_runs(id) ON DELETE RESTRICT,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+)
 
 EVIDENCE_TABLE_DDL = (
     """CREATE TABLE IF NOT EXISTS evidence_versions (
@@ -872,8 +923,16 @@ def _migrate(connection: sqlite3.Connection) -> None:
         for name in ("engine_id", "engine_version"):
             if name not in attempt_columns:
                 connection.execute(f"ALTER TABLE research_attempts ADD COLUMN {name} TEXT")
+    if version < 16 and "research_runs" in table_names:
+        if "mode" not in research_columns:
+            connection.execute(
+                "ALTER TABLE research_runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'legacy' "
+                "CHECK (mode IN ('legacy', 'explicit'))"
+            )
+        for statement in RESEARCH_KERNEL_DDL:
+            connection.execute(statement)
     _protect_persisted_locators(connection)
-    connection.execute("PRAGMA user_version = 15")
+    connection.execute("PRAGMA user_version = 16")
     connection.commit()
 
 

@@ -1,0 +1,6438 @@
+[
+  {
+    "index": 1,
+    "scenario": "valid",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "R1 Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:39.532597+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 593.859
+  },
+  {
+    "index": 2,
+    "scenario": "valid",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "R2 Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:43.927504+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 598.187
+  },
+  {
+    "index": 3,
+    "scenario": "valid",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_1fbd208a6c1b4309a47b0e12641d9772",
+        "evidencev_329f5d6905a448778369a6ca10bc9f0f",
+        "evidencev_4ae44d621b5a44d489716e26a4eb292a",
+        "evidencev_4e1d033b8528410f8842bbf36bce1750",
+        "evidencev_5d4c792a6d414e4ca515d5091409b41c",
+        "evidencev_84be0baf0abe4cea957f8169712432f5",
+        "evidencev_c396f02e11aa41ec9a38aa19cb7fc53d",
+        "evidencev_f37d4bb79d404148b15a05b4a8a25230"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_25b76df774254aadbb434555089699f9"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_1782f1e9663844fe85a1d98cd2aa0039"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_4ae44d621b5a44d489716e26a4eb292a",
+        "evidencev_4e1d033b8528410f8842bbf36bce1750",
+        "evidencev_c396f02e11aa41ec9a38aa19cb7fc53d",
+        "evidencev_f37d4bb79d404148b15a05b4a8a25230"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_1fbd208a6c1b4309a47b0e12641d9772",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_329f5d6905a448778369a6ca10bc9f0f",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_5d4c792a6d414e4ca515d5091409b41c",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_84be0baf0abe4cea957f8169712432f5",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_00589677ebc5432b916c3fefa93495f9",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "R1 Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_6e7b61ccf4c04a32864c038ceadb83ea",
+          "evidenceVersionId": "evidencev_4ae44d621b5a44d489716e26a4eb292a",
+          "observation": {
+            "integrityStatus": "missing",
+            "observedAt": "2026-10-16T01:55:48.240277+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_25b76df774254aadbb434555089699f9"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_3bf0be8a44b64136b72566739dda00b9",
+          "evidenceVersionId": "evidencev_4e1d033b8528410f8842bbf36bce1750",
+          "observation": {
+            "integrityStatus": "missing",
+            "observedAt": "2026-10-16T01:55:48.275222+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_25b76df774254aadbb434555089699f9"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_fa119e9598f0406baf8407fca0ce6a54",
+          "evidenceVersionId": "evidencev_c396f02e11aa41ec9a38aa19cb7fc53d",
+          "observation": {
+            "integrityStatus": "changed",
+            "observedAt": "2026-10-16T01:55:48.275222+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_1782f1e9663844fe85a1d98cd2aa0039"
+        },
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_ec41bacc825a4286aafd51763c86f023",
+          "evidenceVersionId": "evidencev_f37d4bb79d404148b15a05b4a8a25230",
+          "observation": {
+            "integrityStatus": "changed",
+            "observedAt": "2026-10-16T01:55:48.298904+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_1782f1e9663844fe85a1d98cd2aa0039"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:39.532597+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 602.531
+  },
+  {
+    "index": 4,
+    "scenario": "invalid-json",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Invalid invalid-json Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:49.675484+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 603.953
+  },
+  {
+    "index": 5,
+    "scenario": "invalid-shape",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Invalid invalid-shape Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:49.768631+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 604.031
+  },
+  {
+    "index": 6,
+    "scenario": "unknown-field",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Invalid unknown-field Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:49.809858+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 604.078
+  },
+  {
+    "index": 7,
+    "scenario": "out-of-range",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Invalid out-of-range Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:49.876137+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 604.125
+  },
+  {
+    "index": 8,
+    "scenario": "unknown-platform",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Invalid unknown-platform Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:49.911199+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 604.187
+  },
+  {
+    "index": 9,
+    "scenario": "unknown-filter",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Invalid unknown-filter Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:49.975134+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 604.234
+  },
+  {
+    "index": 10,
+    "scenario": "unsafe-path",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Invalid unsafe-path Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.025369+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 604.281
+  },
+  {
+    "index": 11,
+    "scenario": "tools",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Invalid tools Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.076728+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 604.328
+  },
+  {
+    "index": 12,
+    "scenario": "truncated",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Invalid truncated Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.125195+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 604.39
+  },
+  {
+    "index": 13,
+    "scenario": "oversized",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Invalid oversized Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.175328+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 604.453
+  },
+  {
+    "index": 14,
+    "scenario": "unknown-citation",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_3d330028048846c8adb0c16b9a0580a4",
+        "evidencev_5d2a8ceaf76e4146b8bb19398c537d34",
+        "evidencev_8aa34c8cae1f466a80d8c6738536010e",
+        "evidencev_a2bb889ba82546cb961edd72a09b17db",
+        "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+        "evidencev_ce5b82dd86364980a5414835d0a0149e",
+        "evidencev_e4e365559d0941338b230d78094fa261",
+        "evidencev_f6f60feb7b4c4975bfa08916ba57247f"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+        "evidencev_ce5b82dd86364980a5414835d0a0149e",
+        "evidencev_e4e365559d0941338b230d78094fa261",
+        "evidencev_f6f60feb7b4c4975bfa08916ba57247f"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_3d330028048846c8adb0c16b9a0580a4",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_5d2a8ceaf76e4146b8bb19398c537d34",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_8aa34c8cae1f466a80d8c6738536010e",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_a2bb889ba82546cb961edd72a09b17db",
+          "reason": "OUTSIDE_TIME_RANGE"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_949f787ccc254e64ae215d06cf534481",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "R2 Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "1aea98183d1b80a065e7b16d596f98e0b8dc9def617a9db0ab1c8fd9138dacd8",
+          "datasetId": "dataset_f5776eddfd7c4bf1bd8d6fc243ee6722",
+          "evidenceVersionId": "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:50.441844+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "contentHash": "1aea98183d1b80a065e7b16d596f98e0b8dc9def617a9db0ab1c8fd9138dacd8",
+          "datasetId": "dataset_0c6510037672463582c8be1748d105ba",
+          "evidenceVersionId": "evidencev_ce5b82dd86364980a5414835d0a0149e",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:50.441844+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        },
+        {
+          "contentHash": "35b8e86f2743885131e62add36bfd4035509b0d8a4b8a15d9f61348a5ebde9f0",
+          "datasetId": "dataset_876ea0389c8847f289b3ee7b1b80eb44",
+          "evidenceVersionId": "evidencev_e4e365559d0941338b230d78094fa261",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:50.466413+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "contentHash": "35b8e86f2743885131e62add36bfd4035509b0d8a4b8a15d9f61348a5ebde9f0",
+          "datasetId": "dataset_234e5a404646408faab095351ae1038d",
+          "evidenceVersionId": "evidencev_f6f60feb7b4c4975bfa08916ba57247f",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:50.490381+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:43.927504+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 604.718
+  },
+  {
+    "index": 15,
+    "scenario": "valid",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Invalid analysis branches Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.520467+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 604.781
+  },
+  {
+    "index": 16,
+    "scenario": "invalid-json",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_3cd93481ae864df4997af7354457189d",
+        "evidencev_3fd9407512304301a9326cb7ced19f53",
+        "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_9fda546bda17481da42569d13e93b428",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_3cd93481ae864df4997af7354457189d",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_3fd9407512304301a9326cb7ced19f53",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_9fda546bda17481da42569d13e93b428",
+          "reason": "OUTSIDE_TIME_RANGE"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_7c4585a5f05540c2a067ca1f10758d6c",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "Invalid analysis branches Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_a1cee927f34a419d8a8e58897609ac92",
+          "evidenceVersionId": "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:53.616227+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        },
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_7f2019a8d3a14780917239b6b53ec14d",
+          "evidenceVersionId": "evidencev_b0102bd0004043b1858d77785a748ad5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:53.642614+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_095e7606d42448059789bb1925ac283f",
+          "evidenceVersionId": "evidencev_d25b4869bca74f408e03d2e233da22a4",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:53.642614+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_8ce8d50c7a99484ca906a7572bc42d05",
+          "evidenceVersionId": "evidencev_f72eb93cbd0a4a44a72e356a374adab1",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:53.642614+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.520467+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 607.875
+  },
+  {
+    "index": 17,
+    "scenario": "invalid-shape",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_3cd93481ae864df4997af7354457189d",
+        "evidencev_3fd9407512304301a9326cb7ced19f53",
+        "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_9fda546bda17481da42569d13e93b428",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_3cd93481ae864df4997af7354457189d",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_3fd9407512304301a9326cb7ced19f53",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_9fda546bda17481da42569d13e93b428",
+          "reason": "OUTSIDE_TIME_RANGE"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_7c4585a5f05540c2a067ca1f10758d6c",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "Invalid analysis branches Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_a1cee927f34a419d8a8e58897609ac92",
+          "evidenceVersionId": "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:53.878886+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        },
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_7f2019a8d3a14780917239b6b53ec14d",
+          "evidenceVersionId": "evidencev_b0102bd0004043b1858d77785a748ad5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:53.902941+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_095e7606d42448059789bb1925ac283f",
+          "evidenceVersionId": "evidencev_d25b4869bca74f408e03d2e233da22a4",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:53.903941+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_8ce8d50c7a99484ca906a7572bc42d05",
+          "evidenceVersionId": "evidencev_f72eb93cbd0a4a44a72e356a374adab1",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:53.905956+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.520467+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 608.14
+  },
+  {
+    "index": 18,
+    "scenario": "unknown-field",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_3cd93481ae864df4997af7354457189d",
+        "evidencev_3fd9407512304301a9326cb7ced19f53",
+        "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_9fda546bda17481da42569d13e93b428",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_3cd93481ae864df4997af7354457189d",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_3fd9407512304301a9326cb7ced19f53",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_9fda546bda17481da42569d13e93b428",
+          "reason": "OUTSIDE_TIME_RANGE"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_7c4585a5f05540c2a067ca1f10758d6c",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "Invalid analysis branches Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_a1cee927f34a419d8a8e58897609ac92",
+          "evidenceVersionId": "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.141632+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        },
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_7f2019a8d3a14780917239b6b53ec14d",
+          "evidenceVersionId": "evidencev_b0102bd0004043b1858d77785a748ad5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.178845+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_095e7606d42448059789bb1925ac283f",
+          "evidenceVersionId": "evidencev_d25b4869bca74f408e03d2e233da22a4",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.178845+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_8ce8d50c7a99484ca906a7572bc42d05",
+          "evidenceVersionId": "evidencev_f72eb93cbd0a4a44a72e356a374adab1",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.180852+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.520467+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 608.421
+  },
+  {
+    "index": 19,
+    "scenario": "tools",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_3cd93481ae864df4997af7354457189d",
+        "evidencev_3fd9407512304301a9326cb7ced19f53",
+        "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_9fda546bda17481da42569d13e93b428",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_3cd93481ae864df4997af7354457189d",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_3fd9407512304301a9326cb7ced19f53",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_9fda546bda17481da42569d13e93b428",
+          "reason": "OUTSIDE_TIME_RANGE"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_7c4585a5f05540c2a067ca1f10758d6c",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "Invalid analysis branches Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_a1cee927f34a419d8a8e58897609ac92",
+          "evidenceVersionId": "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.439196+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        },
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_7f2019a8d3a14780917239b6b53ec14d",
+          "evidenceVersionId": "evidencev_b0102bd0004043b1858d77785a748ad5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.463071+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_095e7606d42448059789bb1925ac283f",
+          "evidenceVersionId": "evidencev_d25b4869bca74f408e03d2e233da22a4",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.464068+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_8ce8d50c7a99484ca906a7572bc42d05",
+          "evidenceVersionId": "evidencev_f72eb93cbd0a4a44a72e356a374adab1",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.465068+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.520467+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 608.687
+  },
+  {
+    "index": 20,
+    "scenario": "truncated",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_3cd93481ae864df4997af7354457189d",
+        "evidencev_3fd9407512304301a9326cb7ced19f53",
+        "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_9fda546bda17481da42569d13e93b428",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_3cd93481ae864df4997af7354457189d",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_3fd9407512304301a9326cb7ced19f53",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_9fda546bda17481da42569d13e93b428",
+          "reason": "OUTSIDE_TIME_RANGE"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_7c4585a5f05540c2a067ca1f10758d6c",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "Invalid analysis branches Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_a1cee927f34a419d8a8e58897609ac92",
+          "evidenceVersionId": "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.698974+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        },
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_7f2019a8d3a14780917239b6b53ec14d",
+          "evidenceVersionId": "evidencev_b0102bd0004043b1858d77785a748ad5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.708395+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_095e7606d42448059789bb1925ac283f",
+          "evidenceVersionId": "evidencev_d25b4869bca74f408e03d2e233da22a4",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.708395+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_8ce8d50c7a99484ca906a7572bc42d05",
+          "evidenceVersionId": "evidencev_f72eb93cbd0a4a44a72e356a374adab1",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.724332+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.520467+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 608.953
+  },
+  {
+    "index": 21,
+    "scenario": "oversized",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_3cd93481ae864df4997af7354457189d",
+        "evidencev_3fd9407512304301a9326cb7ced19f53",
+        "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_9fda546bda17481da42569d13e93b428",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_3cd93481ae864df4997af7354457189d",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_3fd9407512304301a9326cb7ced19f53",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_9fda546bda17481da42569d13e93b428",
+          "reason": "OUTSIDE_TIME_RANGE"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_7c4585a5f05540c2a067ca1f10758d6c",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "Invalid analysis branches Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_a1cee927f34a419d8a8e58897609ac92",
+          "evidenceVersionId": "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.966076+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        },
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_7f2019a8d3a14780917239b6b53ec14d",
+          "evidenceVersionId": "evidencev_b0102bd0004043b1858d77785a748ad5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.989887+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_095e7606d42448059789bb1925ac283f",
+          "evidenceVersionId": "evidencev_d25b4869bca74f408e03d2e233da22a4",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.991165+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_8ce8d50c7a99484ca906a7572bc42d05",
+          "evidenceVersionId": "evidencev_f72eb93cbd0a4a44a72e356a374adab1",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:54.992219+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.520467+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 609.218
+  },
+  {
+    "index": 22,
+    "scenario": "unknown-citation",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_3cd93481ae864df4997af7354457189d",
+        "evidencev_3fd9407512304301a9326cb7ced19f53",
+        "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_9fda546bda17481da42569d13e93b428",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+        "evidencev_b0102bd0004043b1858d77785a748ad5",
+        "evidencev_d25b4869bca74f408e03d2e233da22a4",
+        "evidencev_f72eb93cbd0a4a44a72e356a374adab1"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_3cd93481ae864df4997af7354457189d",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_3fd9407512304301a9326cb7ced19f53",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_42167e0b8a2747a6bdd25bd9a85fbffe",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_9fda546bda17481da42569d13e93b428",
+          "reason": "OUTSIDE_TIME_RANGE"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_7c4585a5f05540c2a067ca1f10758d6c",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "Invalid analysis branches Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_a1cee927f34a419d8a8e58897609ac92",
+          "evidenceVersionId": "evidencev_8db5d639de044aa9a5a3f9ebb51f03e5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:55.245861+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        },
+        {
+          "contentHash": "d90f8a451bdfe2681c65d5e41f142aa579b0a3644fc81944aa9f4254dba8340b",
+          "datasetId": "dataset_7f2019a8d3a14780917239b6b53ec14d",
+          "evidenceVersionId": "evidencev_b0102bd0004043b1858d77785a748ad5",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:55.289316+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_095e7606d42448059789bb1925ac283f",
+          "evidenceVersionId": "evidencev_d25b4869bca74f408e03d2e233da22a4",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:55.290317+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_90196b393b5741988562eb89b77deeae"
+        },
+        {
+          "contentHash": "a579e1f231cbb689eba0ee55d6246486fe7c6815709d5eb129a80e260f739e70",
+          "datasetId": "dataset_8ce8d50c7a99484ca906a7572bc42d05",
+          "evidenceVersionId": "evidencev_f72eb93cbd0a4a44a72e356a374adab1",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:55.292318+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R1 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R1 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_2b56c7cf179e47119f41f1e6a2dacc71"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:50.520467+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 609.531
+  },
+  {
+    "index": 23,
+    "scenario": "valid",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Timeout Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:55.456151+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 609.718
+  },
+  {
+    "index": 24,
+    "scenario": "valid",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Timeout Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:55.456151+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 612.656
+  },
+  {
+    "index": 25,
+    "scenario": "valid",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_3d330028048846c8adb0c16b9a0580a4",
+        "evidencev_5d2a8ceaf76e4146b8bb19398c537d34",
+        "evidencev_8aa34c8cae1f466a80d8c6738536010e",
+        "evidencev_a2bb889ba82546cb961edd72a09b17db",
+        "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+        "evidencev_ce5b82dd86364980a5414835d0a0149e",
+        "evidencev_e4e365559d0941338b230d78094fa261",
+        "evidencev_f6f60feb7b4c4975bfa08916ba57247f"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+        "evidencev_ce5b82dd86364980a5414835d0a0149e",
+        "evidencev_e4e365559d0941338b230d78094fa261",
+        "evidencev_f6f60feb7b4c4975bfa08916ba57247f"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_3d330028048846c8adb0c16b9a0580a4",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_5d2a8ceaf76e4146b8bb19398c537d34",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_8aa34c8cae1f466a80d8c6738536010e",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_a2bb889ba82546cb961edd72a09b17db",
+          "reason": "OUTSIDE_TIME_RANGE"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_949f787ccc254e64ae215d06cf534481",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "R2 Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "1aea98183d1b80a065e7b16d596f98e0b8dc9def617a9db0ab1c8fd9138dacd8",
+          "datasetId": "dataset_f5776eddfd7c4bf1bd8d6fc243ee6722",
+          "evidenceVersionId": "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:58.675497+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "contentHash": "1aea98183d1b80a065e7b16d596f98e0b8dc9def617a9db0ab1c8fd9138dacd8",
+          "datasetId": "dataset_0c6510037672463582c8be1748d105ba",
+          "evidenceVersionId": "evidencev_ce5b82dd86364980a5414835d0a0149e",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:58.675497+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        },
+        {
+          "contentHash": "35b8e86f2743885131e62add36bfd4035509b0d8a4b8a15d9f61348a5ebde9f0",
+          "datasetId": "dataset_876ea0389c8847f289b3ee7b1b80eb44",
+          "evidenceVersionId": "evidencev_e4e365559d0941338b230d78094fa261",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:58.708057+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "contentHash": "35b8e86f2743885131e62add36bfd4035509b0d8a4b8a15d9f61348a5ebde9f0",
+          "datasetId": "dataset_234e5a404646408faab095351ae1038d",
+          "evidenceVersionId": "evidencev_f6f60feb7b4c4975bfa08916ba57247f",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:55:58.744202+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:43.927504+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 612.984
+  },
+  {
+    "index": 26,
+    "scenario": "valid",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Killed planning Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:56:01.572493+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 615.89
+  },
+  {
+    "index": 27,
+    "scenario": "valid",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_3d330028048846c8adb0c16b9a0580a4",
+        "evidencev_5d2a8ceaf76e4146b8bb19398c537d34",
+        "evidencev_8aa34c8cae1f466a80d8c6738536010e",
+        "evidencev_a2bb889ba82546cb961edd72a09b17db",
+        "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+        "evidencev_ce5b82dd86364980a5414835d0a0149e",
+        "evidencev_e4e365559d0941338b230d78094fa261",
+        "evidencev_f6f60feb7b4c4975bfa08916ba57247f"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+        "evidencev_ce5b82dd86364980a5414835d0a0149e",
+        "evidencev_e4e365559d0941338b230d78094fa261",
+        "evidencev_f6f60feb7b4c4975bfa08916ba57247f"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_3d330028048846c8adb0c16b9a0580a4",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_5d2a8ceaf76e4146b8bb19398c537d34",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_8aa34c8cae1f466a80d8c6738536010e",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_a2bb889ba82546cb961edd72a09b17db",
+          "reason": "OUTSIDE_TIME_RANGE"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_949f787ccc254e64ae215d06cf534481",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "R2 Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "1aea98183d1b80a065e7b16d596f98e0b8dc9def617a9db0ab1c8fd9138dacd8",
+          "datasetId": "dataset_f5776eddfd7c4bf1bd8d6fc243ee6722",
+          "evidenceVersionId": "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:56:02.907577+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "contentHash": "1aea98183d1b80a065e7b16d596f98e0b8dc9def617a9db0ab1c8fd9138dacd8",
+          "datasetId": "dataset_0c6510037672463582c8be1748d105ba",
+          "evidenceVersionId": "evidencev_ce5b82dd86364980a5414835d0a0149e",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:56:02.907577+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        },
+        {
+          "contentHash": "35b8e86f2743885131e62add36bfd4035509b0d8a4b8a15d9f61348a5ebde9f0",
+          "datasetId": "dataset_876ea0389c8847f289b3ee7b1b80eb44",
+          "evidenceVersionId": "evidencev_e4e365559d0941338b230d78094fa261",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:56:02.934122+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "contentHash": "35b8e86f2743885131e62add36bfd4035509b0d8a4b8a15d9f61348a5ebde9f0",
+          "datasetId": "dataset_234e5a404646408faab095351ae1038d",
+          "evidenceVersionId": "evidencev_f6f60feb7b4c4975bfa08916ba57247f",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:56:02.945484+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:43.927504+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 617.218
+  },
+  {
+    "index": 28,
+    "scenario": "valid",
+    "manifest": {
+      "purpose": "legacy",
+      "question": "Legacy Compare seasonal river evidence using exact citations."
+    },
+    "toolCount": 7,
+    "receivedAt": 618.359
+  },
+  {
+    "index": 29,
+    "scenario": "valid",
+    "manifest": {
+      "purpose": "legacy",
+      "question": "Legacy cancelled Compare seasonal river evidence using exact citations."
+    },
+    "toolCount": 7,
+    "receivedAt": 618.515
+  },
+  {
+    "index": 30,
+    "scenario": "valid",
+    "manifest": {
+      "purpose": "legacy",
+      "question": "Legacy interrupted Compare seasonal river evidence using exact citations."
+    },
+    "toolCount": 7,
+    "receivedAt": 618.625
+  },
+  {
+    "index": 31,
+    "scenario": "valid",
+    "manifest": {
+      "purpose": "legacy",
+      "question": "Legacy interrupted Compare seasonal river evidence using exact citations."
+    },
+    "toolCount": 7,
+    "receivedAt": 619.765
+  },
+  {
+    "index": 32,
+    "scenario": "valid",
+    "manifest": {
+      "boundVersionIds": [
+        "evidencev_3d330028048846c8adb0c16b9a0580a4",
+        "evidencev_5d2a8ceaf76e4146b8bb19398c537d34",
+        "evidencev_8aa34c8cae1f466a80d8c6738536010e",
+        "evidencev_a2bb889ba82546cb961edd72a09b17db",
+        "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+        "evidencev_ce5b82dd86364980a5414835d0a0149e",
+        "evidencev_e4e365559d0941338b230d78094fa261",
+        "evidencev_f6f60feb7b4c4975bfa08916ba57247f"
+      ],
+      "coverage": [
+        {
+          "boundRecords": 4,
+          "errorCode": null,
+          "platform": "xhs",
+          "selectedRecords": 2,
+          "status": "completed",
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "boundRecords": 4,
+          "errorCode": "PROCESS_CRASH",
+          "platform": "bili",
+          "selectedRecords": 2,
+          "status": "failed",
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        }
+      ],
+      "evidenceVersionIds": [
+        "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+        "evidencev_ce5b82dd86364980a5414835d0a0149e",
+        "evidencev_e4e365559d0941338b230d78094fa261",
+        "evidencev_f6f60feb7b4c4975bfa08916ba57247f"
+      ],
+      "excluded": [
+        {
+          "evidenceVersionId": "evidencev_3d330028048846c8adb0c16b9a0580a4",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_5d2a8ceaf76e4146b8bb19398c537d34",
+          "reason": "PUBLICATION_TIME_UNKNOWN"
+        },
+        {
+          "evidenceVersionId": "evidencev_8aa34c8cae1f466a80d8c6738536010e",
+          "reason": "OUTSIDE_TIME_RANGE"
+        },
+        {
+          "evidenceVersionId": "evidencev_a2bb889ba82546cb961edd72a09b17db",
+          "reason": "OUTSIDE_TIME_RANGE"
+        }
+      ],
+      "limitations": [
+        "Collected records are a bounded sample; this is not complete platform or time-range coverage.",
+        "Record projections are bounded; long fields may be shortened before analysis."
+      ],
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "planId": "plan_949f787ccc254e64ae215d06cf534481",
+      "projectionVersion": "analysis-record-v1",
+      "promptVersion": "research-analysis-v1",
+      "purpose": "analysis",
+      "question": "R2 Compare seasonal river evidence using exact citations.",
+      "records": [
+        {
+          "contentHash": "1aea98183d1b80a065e7b16d596f98e0b8dc9def617a9db0ab1c8fd9138dacd8",
+          "datasetId": "dataset_f5776eddfd7c4bf1bd8d6fc243ee6722",
+          "evidenceVersionId": "evidencev_bb0b817d188c4bb2bad360eebbd55a45",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:56:05.797162+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "contentHash": "1aea98183d1b80a065e7b16d596f98e0b8dc9def617a9db0ab1c8fd9138dacd8",
+          "datasetId": "dataset_0c6510037672463582c8be1748d105ba",
+          "evidenceVersionId": "evidencev_ce5b82dd86364980a5414835d0a0149e",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:56:05.798161+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 ALPHA river levels increased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        },
+        {
+          "contentHash": "35b8e86f2743885131e62add36bfd4035509b0d8a4b8a15d9f61348a5ebde9f0",
+          "datasetId": "dataset_876ea0389c8847f289b3ee7b1b80eb44",
+          "evidenceVersionId": "evidencev_e4e365559d0941338b230d78094fa261",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:56:05.826594+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "xhs",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_5c4b4d8738224b40bba65f905dfbc2b0"
+        },
+        {
+          "contentHash": "35b8e86f2743885131e62add36bfd4035509b0d8a4b8a15d9f61348a5ebde9f0",
+          "datasetId": "dataset_234e5a404646408faab095351ae1038d",
+          "evidenceVersionId": "evidencev_f6f60feb7b4c4975bfa08916ba57247f",
+          "observation": {
+            "integrityStatus": "verified",
+            "observedAt": "2026-10-16T01:56:05.845053+00:00"
+          },
+          "projection": {
+            "author": null,
+            "content": "R2 OMEGA river levels decreased during the sampled season.",
+            "dataset": "contents",
+            "id": "same-external-id",
+            "metrics": {},
+            "platform": "bili",
+            "source_url": "https://example.test/river",
+            "timestamp": "2026-06-15T10:00:00Z",
+            "title": "R2 seasonal comparison"
+          },
+          "publication": {
+            "publishedAt": "2026-06-15T10:00:00+00:00",
+            "timePrecision": "second"
+          },
+          "taskId": "task_0f6e5216acae43c69c467b7a1e48d967"
+        }
+      ],
+      "responseSchema": {
+        "$defs": {
+          "_Finding": {
+            "additionalProperties": false,
+            "properties": {
+              "evidenceVersionIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "title": "Evidenceversionids",
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "evidenceVersionIds"
+            ],
+            "title": "_Finding",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/$defs/_Finding"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Findings",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "summary": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "findings",
+          "limitations"
+        ],
+        "title": "_Report",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:55:43.927504+00:00",
+      "timeRange": {
+        "end": "2026-12-31T23:59:59+00:00",
+        "start": "2026-01-01T00:00:00+00:00",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "toolCount": 0,
+    "receivedAt": 620.093
+  },
+  {
+    "index": 33,
+    "scenario": "valid",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Pending window Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:56:07.996094+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 622.296
+  },
+  {
+    "index": 34,
+    "scenario": "valid",
+    "manifest": {
+      "allowedEngineIds": [
+        "mediacrawler"
+      ],
+      "capabilities": [
+        {
+          "maxItems": 200,
+          "minItems": 1,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "xhs"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "bili"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "dy"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "ks"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "wb"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 10,
+          "operations": [
+            "search",
+            "detail",
+            "creator"
+          ],
+          "platform": "tieba"
+        },
+        {
+          "maxItems": 200,
+          "minItems": 20,
+          "operations": [
+            "search",
+            "detail"
+          ],
+          "platform": "zhihu"
+        }
+      ],
+      "maxOperations": 8,
+      "parameters": {
+        "max_tokens": 4096,
+        "temperature": 0
+      },
+      "projectionVersion": "research-input-v1",
+      "promptVersion": "research-planning-v1",
+      "purpose": "planning",
+      "question": "Persisted cancellation window Compare seasonal river evidence using exact citations.",
+      "responseSchema": {
+        "$defs": {
+          "_Operation": {
+            "additionalProperties": false,
+            "properties": {
+              "crawlerType": {
+                "enum": [
+                  "search",
+                  "detail",
+                  "creator"
+                ],
+                "title": "Crawlertype",
+                "type": "string"
+              },
+              "input": {
+                "maxLength": 8192,
+                "minLength": 1,
+                "title": "Input",
+                "type": "string"
+              },
+              "maxItems": {
+                "maximum": 200,
+                "minimum": 1,
+                "title": "Maxitems",
+                "type": "integer"
+              },
+              "platform": {
+                "maxLength": 24,
+                "minLength": 1,
+                "title": "Platform",
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform",
+              "crawlerType",
+              "input",
+              "maxItems"
+            ],
+            "title": "_Operation",
+            "type": "object"
+          },
+          "_TimeRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "maxLength": 64,
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "maxLength": 64,
+                "title": "Start",
+                "type": "string"
+              },
+              "timeZone": {
+                "maxLength": 64,
+                "title": "Timezone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "title": "_TimeRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/$defs/_Operation"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "timeRange": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/_TimeRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operations",
+          "timeRange"
+        ],
+        "title": "_Plan",
+        "type": "object"
+      },
+      "timeAnchor": "2026-10-16T01:56:12.107082+00:00",
+      "timeZone": "Asia/Shanghai"
+    },
+    "toolCount": 0,
+    "receivedAt": 626.406
+  }
+]

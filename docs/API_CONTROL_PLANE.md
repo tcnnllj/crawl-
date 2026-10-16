@@ -1,216 +1,162 @@
-# Local Task Control API
+# 本地控制平面 API
 
-## Runtime and authentication
+[架构入口](ARCHITECTURE.md)
 
-`backend.api:create_app` is the composition root for `ProcessManager → CrawlerGateway → MediaCrawlerCliEngine → TaskService`. The standalone runner defaults to `127.0.0.1:8765`; `MEDIACRAWLER_API_HOST` accepts only loopback names/addresses and `MEDIACRAWLER_API_PORT` overrides the port. Health identifies the service as `mediacrawler-desktop` with API version `1`.
+本专题说明当前桌面运行方式下的控制契约。API 将研究编排、采集任务、模型连接、引擎管理与结果读取连接到产品服务层。显式 Research Kernel 使用一次规划/分析调用，不向模型开放工具；兼容 Agent 仍通过受限工具调用服务。模型均不直接控制进程、文件或数据库。
 
-Set `MEDIACRAWLER_API_TOKEN` before starting the runner. `/api/health` is public; every other HTTP endpoint requires `Authorization: Bearer <token>`. A generated in-memory token is used when the app is embedded without an explicit token, but it is intentionally not logged.
+## 运行与认证
 
-WebSocket clients offer two `Sec-WebSocket-Protocol` values: `mediacrawler` and the token. The server selects only `mediacrawler`. Tokens are never accepted in a query string.
+控制平面默认监听 `127.0.0.1:8765`。`MEDIACRAWLER_API_HOST` 仅接受回环名称或地址；`MEDIACRAWLER_API_PORT` 可覆盖端口。独立运行前设置 `MEDIACRAWLER_API_TOKEN`。嵌入式启动未传入 token 时生成仅驻留内存的 token，不写日志。
 
-## Endpoints
+`GET /api/health` 无需认证，返回服务标识 `mediacrawler-desktop`、API 版本 `1`、调度器和研究工作线程健康信息。其余 HTTP 路由要求 `Authorization: Bearer <token>`。WebSocket 客户端提交两个 `Sec-WebSocket-Protocol` 值：`mediacrawler` 和 token；服务端仅选择 `mediacrawler`，不接受查询参数中的 token。CORS 限于 Tauri 应用来源和本地 Vite 开发来源。
 
-```text
-GET    /api/health
-GET    /api/platforms
-GET    /api/engines
-GET    /api/engine-catalog
-POST   /api/engines/{engine_id}/install
-POST   /api/engines/{engine_id}/update
-POST   /api/engines/{engine_id}/uninstall
-POST   /api/engines/{engine_id}/enable
-POST   /api/engines/{engine_id}/disable
-GET    /api/accounts
-GET    /api/accounts/{platform}
-POST   /api/accounts/{platform}/verify
-POST   /api/accounts/{platform}/login
-POST   /api/accounts/{platform}/relogin
-POST   /api/accounts/{platform}/logout
-GET    /api/settings
-PUT    /api/settings
-GET    /api/ai/providers
-GET    /api/ai/connections
-POST   /api/ai/connections
-PUT    /api/ai/connections/{id}
-DELETE /api/ai/connections/{id}
-PUT    /api/ai/connections/{id}/credential
-DELETE /api/ai/connections/{id}/credential
-POST   /api/ai/connections/{id}/test
-GET    /api/ai/models
-GET    /api/ai/models/{id}
-POST   /api/ai/models
-PUT    /api/ai/models/{id}
-DELETE /api/ai/models/{id}
-PUT    /api/ai/models/{id}/credential
-DELETE /api/ai/models/{id}/credential
-POST   /api/ai/models/{id}/test
-POST   /api/ai/agent/run
-POST   /api/research
-GET    /api/research?limit=20&offset=0
-GET    /api/research/{id}
-POST   /api/research/{id}/cancel
-POST   /api/research/{id}/resume
-POST   /api/data/clear
-GET    /api/diagnostics
-POST   /api/diagnostics/report
-POST   /api/tasks
-POST   /api/tasks/{id}/start
-POST   /api/tasks/{id}/stop
-GET    /api/tasks
-GET    /api/tasks/{id}
-GET    /api/tasks/{id}/logs?limit=200
-GET    /api/results
-GET    /api/tasks/{id}/results
-GET    /api/tasks/{id}/results/{dataset}/records?offset=0&limit=50&q=
-POST   /api/tasks/{id}/results/{dataset}/export
-POST   /api/tasks/{id}/results/open-folder
-POST   /api/shutdown
-WS     /api/tasks/{id}/events
-```
+当前是本地桌面控制平面，不需要部署服务器。研究工作线程和队列运行在本地后端，并不表示已有分布式执行或远程访问能力。
 
-Task creation accepts the Phase 1 `CrawlerRequest`. Responses are explicit task projections and omit configuration and credentials. List order is newest first. Log `limit` is 1–1000; returned lines preserve `STDOUT`/`STDERR` and are redacted again at the API boundary.
+## 已有路由
 
-HTTP errors use one envelope:
+表中的参数名称与服务路由一致。查询参数仅用于分页、搜索或日志限额。
+
+### 任务、平台与账户
+
+| 方法 | 路由 | 语义 |
+| --- | --- | --- |
+| GET | `/api/health` | 服务与工作线程健康 |
+| GET | `/api/platforms` | 支持的平台及能力 |
+| POST | `/api/tasks` | 创建采集任务 |
+| POST | `/api/tasks/{task_id}/start` | 启动已有任务 |
+| POST | `/api/tasks/{task_id}/stop` | 停止指定任务 |
+| GET | `/api/tasks` | 按创建时间倒序列出任务 |
+| GET | `/api/tasks/{task_id}` | 任务安全投影 |
+| GET | `/api/tasks/{task_id}/logs` | 日志；`limit` 默认 200，范围 1–1000 |
+| WS | `/api/tasks/{task_id}/events` | 任务状态与日志事件 |
+| GET | `/api/accounts` | 平台账户状态 |
+| GET | `/api/accounts/{platform}` | 指定平台账户状态 |
+| POST | `/api/accounts/{platform}/verify` | 验证账户状态 |
+| POST | `/api/accounts/{platform}/login` | 开始登录 |
+| POST | `/api/accounts/{platform}/relogin` | 重新登录 |
+| POST | `/api/accounts/{platform}/logout` | 退出登录 |
+
+`POST /api/tasks` 接收 `CrawlerRequest` 字段及可选 `allowedEngineIds`。采集请求包含 `platform`、`crawlerType`、`input`，以及条目数、评论、存储、登录、浏览器和代理选项；`crawlerType` 为 `search`、`detail` 或 `creator`。平台适配器验证组合，TaskService 统一应用默认值、平台规则与账户占用限制。任务响应省略配置和凭据；日志保留 `STDOUT` / `STDERR` 分类并在 API 边界再次脱敏。
+
+平台会话状态与任务状态分离；后端重启后会话状态为 `unknown`，目录存在不代表已登录。账户操作和采集任务共用内置引擎的单实例锁，互相占用时拒绝执行。数据库仅保存会话状态、时间和脱敏错误，不保存 Cookie、token 或验证码；登出与重新登录只清理受信 `browser_data` 下的应用专属 profile，正在使用或无法安全确认占用时拒绝删除。
+
+### 引擎
+
+| 方法 | 路由 | 语义 |
+| --- | --- | --- |
+| GET | `/api/engines` | 已注册引擎的安装、启用、健康、版本与能力 |
+| GET | `/api/engine-catalog` | 产品控制的可选引擎目录 |
+| POST | `/api/engines/{engine_id}/install` | 安装目录指定版本 |
+| POST | `/api/engines/{engine_id}/update` | 更新至目录指定版本 |
+| POST | `/api/engines/{engine_id}/uninstall` | 卸载受信安装 |
+| POST | `/api/engines/{engine_id}/enable` | 启用可选引擎 |
+| POST | `/api/engines/{engine_id}/disable` | 禁用可选引擎 |
+
+五个变更路由只接受目录中的引擎 ID 和空 JSON 对象 `{}`，不接受路径、URL、版本、命令、凭据或环境变量。`currentVersion` 与 `installedVersion` 分别代表目录版本和安装版本；安装、启用、健康是三个独立状态。存在已绑定该引擎的非终态任务时拒绝生命周期变更。生命周期操作不注册为模型工具。具体受信目录、回滚与执行隔离契约见 [引擎生命周期](ENGINE_LIFECYCLE.md)。
+
+### 模型连接与 Agent
+
+| 方法 | 路由 | 语义 |
+| --- | --- | --- |
+| GET | `/api/ai/providers` | 提供商预设与能力声明 |
+| GET | `/api/ai/connections` | 连接状态和能力观察 |
+| POST | `/api/ai/connections` | 从预设创建连接 |
+| PUT | `/api/ai/connections/{connection_id}` | 更新连接 |
+| DELETE | `/api/ai/connections/{connection_id}` | 删除连接及其产品凭据 |
+| PUT | `/api/ai/connections/{connection_id}/credential` | 写入连接凭据 |
+| DELETE | `/api/ai/connections/{connection_id}/credential` | 删除连接凭据 |
+| POST | `/api/ai/connections/{connection_id}/test` | 有界连接与能力探测 |
+| GET | `/api/ai/models` | 兼容模型配置列表 |
+| GET | `/api/ai/models/{profile_id}` | 兼容模型配置详情 |
+| POST | `/api/ai/models` | 创建兼容模型配置 |
+| PUT | `/api/ai/models/{profile_id}` | 更新兼容模型配置 |
+| DELETE | `/api/ai/models/{profile_id}` | 删除兼容配置及凭据 |
+| PUT | `/api/ai/models/{profile_id}/credential` | 写入兼容配置凭据 |
+| DELETE | `/api/ai/models/{profile_id}/credential` | 删除兼容配置凭据 |
+| POST | `/api/ai/models/{profile_id}/test` | 兼容配置连接探测 |
+| POST | `/api/ai/agent/run` | 单次内存 Agent 执行 |
+
+普通连接创建接收 `providerPresetId`、`credential`、可选 `enabled` 和 `isDefault`。端点必须符合预设目录，再写凭据与默认连接；失败恢复原默认值并清理新连接，清理失败时保留禁用且可追踪的配置。凭据路由只返回 `credentialPresent`，不返回秘密。兼容配置的非秘密字段为 `name`、`provider`、`model`、`baseUrl`、`timeoutSeconds`、`enabled` 和 `isDefault`；`baseUrl` 为完整模型 POST 端点。已有凭据时需先删除凭据才能改变提供商或端点。删除配置先删凭据，再删配置，数据库失败时保留可重试记录。
+
+提供商目录声明不等于连接实际可用。连接投影中的 `capabilities` 包含 `TEXT`、`TOOL_CALLING`、`STRUCTURED_OUTPUT`、`VISION` 和 `AUDIO_INPUT` 的 `available` / `unknown` / `unavailable`、目录声明与验证时间。`available` 仅表示当前实际路由完成相应有界探测；文本成功不证明其他能力。观察驻留内存，凭据、配置、启用状态或路由变化会失效。这些字段不代表视频能力或本地模型已经实现。
+
+连接探测选定文本可用的 `TOOL_AGENT` 路由后，对同一实际路由最多进行五个固定的 32-token 能力探测；只使用固定文本、JSON schema、不执行的工具声明及内部微小图像/音频。响应限于 `provider`、`model`、`success`、`latencyMs`、`errorCode`；HTTP 成功仍可能携带安全的模型错误码。探测不读取用户文件，也不证明完整平台研究流程。
+
+Model Adapter 对请求与响应设置上限：非流式响应和完整流为 1 MiB，单个 SSE 事件 64 KiB，内部媒体最多四项、每项 4 MiB、合计 8 MiB，结构化载荷 64 KiB，工具参数 32 KiB。媒体不是公开路径或上传接口。流式文本跨片段脱敏，失败或取消不输出未经处理的尾部缓冲。
+
+`POST /api/ai/agent/run` 接收 `prompt`、可选 `connectionId` 或兼容 `modelProfileId`、`maxSteps`（1–20）和 `timeoutSeconds`（大于 0 且不超过 600）。显式连接必经验证，省略才使用持久默认值。每次运行创建独立的 Model Adapter、ToolRegistry 与内存 AgentRuntime，返回 `text`、`status`、`steps`、`toolCallsCount`、`errorCode` 和 `modelErrorCode`。`status` 为 `completed`、`incomplete` 或 `error`；长度截断为 `incomplete`，不自动续跑或重放工具调用。该路由无持久运行记录，与 Research 共用执行门控，重叠请求返回 `AGENT_BUSY`。
+
+### 持久 Research
+
+| 方法 | 路由 | 语义 |
+| --- | --- | --- |
+| POST | `/api/research` | 持久化研究请求并返回 HTTP 202 |
+| GET | `/api/research` | 倒序发现；`limit` 默认 20、最大 100，`offset` 非负 |
+| GET | `/api/research/{research_id}` | 安全详情、预算、任务和尝试记录 |
+| POST | `/api/research/{research_id}/cancel` | 取消研究及其未完成的所属任务 |
+| POST | `/api/research/{research_id}/resume` | 从持久检查点显式恢复 |
+| GET | `/api/research/{research_id}/kernel` | 已保存计划、精确绑定、模型调用账本和报告 |
+| POST | `/api/research/{research_id}/plan` | 一次显式文本规划并冻结合法计划 |
+| POST | `/api/research/{research_id}/collect` | 按冻结计划创建/启动任务，归并已完成任务的证据 |
+| POST | `/api/research/{research_id}/bind` | 原子绑定一批精确 EvidenceVersion |
+| POST | `/api/research/{research_id}/analyze` | 一次显式文本分析，校验并持久保存报告 |
+
+创建请求接受 `question`（1–10,000 字符）、`depth`（`standard` / `deep`）、可选 `connectionId`、可选 `allowedEngineIds`、必填 `idempotencyKey`（1–200 字符），以及 `mode`（`legacy` / `explicit`，省略时保持旧 `legacy` 语义）。先持久化再返回 `researchId`、`state`、`createdAt`；legacy 排入 Agent worker，explicit 处于等待规划状态，不自动调用模型。同键同规范请求返回同一研究；同键不同请求为 `RESEARCH_IDEMPOTENCY_CONFLICT`。桌面新建研究显式发送 `mode: "explicit"`。
+
+`plan` / `analyze` 接收 `{ "idempotencyKey": "..." }`；`collect` 接收 `{}`；`bind` 接收 `{ "evidenceVersionIds": ["..."] }`（1–100 项）。拒绝额外字段，不接受客户端提供的计划、模型路径或原始证据内容。动作响应及 kernel 详情为 `{plan, bindings, modelRuns, report}`。模型调用失败可返回 HTTP 200 和失败账本，客户端必须读取 `modelRuns[].status/errorCode`，不能只按 HTTP 判定成功。
+
+`plan` 冻结允许引擎、默认参数、绝对时间范围及操作指纹；后续设置变化不会改写任务请求。`collect` 重复调用复用所属任务，仅启动明确 pending 的任务；不会自动重采终态/未知任务。`bind` 只接受本研究所属任务或尚未归属的历史版本；混入非法或他人版本时整批回滚，历史版本首次归属后不能被另一研究认领。
+
+`analyze` 要求所属采集任务均已结束，从受控读取取得精确历史投影，冻结实际 ModelRequest、安全输入清单、哈希、路由、覆盖和当前一致性观察。模型不得调用工具。报告只能引用本次实际入模的版本；报告、成功 ModelRun 和研究完成状态在同一事务提交。成功资产只读；同键重试查询原账本，失败后用新键才会产生新调用。重启将正在执行的 ModelRun 标为 interrupted，不自动重放。
+
+研究详情包含问题、深度、独立的状态与阶段、时间、固定预算和使用量、所属任务、当前尝试、可恢复/取消标志、安全结果文本和路由信息。尝试摘要保留检查点、使用量、完成信息和未知结果标记，不包含内部提示、原始工具参数、模型原始错误、隐藏推理或完整对话。
+
+兼容 legacy 模式中，深度选择服务端有界的模型调用、工具调用、采集任务数量与截止时间。调用前预留使用量；恢复只使用剩余预算与原截止时间。达到限制保存已有工作并返回 `partial` / `budget_reached`。重启将中断中的尝试标为未知结果并暂停，不盲目重放。两种模式的取消均仅影响当前研究及其所属非终态任务。服务端操作指纹防止同一研究重建相同任务，模型不能指定或更改 `researchId`。健康降级可见于 `/api/health`。
+
+`allowedEngineIds` 的创建快照是执行边界：
+
+- 省略或兼容 `null` 时，创建时解析当前符合安装、启用、健康和非账户采集能力的引擎，保存排序后的实际 ID；无可用默认集合返回 `RESEARCH_ENGINES_UNAVAILABLE`。
+- 显式非空受信 ID 按选择保存，即使当前不可用；执行时仍在此固定集合内检查能力与可用性，不回退到集合外。
+- 显式 `[]` 返回 `RESEARCH_ALLOWED_ENGINES_EMPTY`，未知 ID 返回 `RESEARCH_ENGINE_UNKNOWN`；检查早于幂等重放、持久化与预算使用。
+- 请求指纹保留原始省略语义；注册表后来变化，同键重放仍返回原研究。重启和恢复保留集合、预算、截止时间及任务来源。
+- 历史缺失（`null`）的集合快照表示范围未知，不补造默认值；详情不可恢复，恢复或新采集返回 `RESEARCH_ENGINE_SNAPSHOT_MISSING`，已确认所属操作仍可返回原任务。显式空数组 `[]` 与历史缺失分别处理，创建时拒绝空数组。
+
+### 结果、设置与诊断
+
+| 方法 | 路由 | 语义 |
+| --- | --- | --- |
+| GET | `/api/results` | 任务结果数据集摘要 |
+| GET | `/api/tasks/{task_id}/results` | 指定任务的数据集摘要 |
+| GET | `/api/tasks/{task_id}/results/{dataset_id}/records` | `offset` / `limit` / `q` 分页搜索 |
+| POST | `/api/tasks/{task_id}/results/{dataset_id}/export` | 导出安全结果投影 |
+| POST | `/api/tasks/{task_id}/results/open-folder` | 打开经过验证的所属结果目录 |
+| GET | `/api/settings` | 非秘密设置 |
+| PUT | `/api/settings` | 持久设置与运行状态共同应用 |
+| POST | `/api/data/clear` | 清理当前产品所有的存储根 |
+| GET | `/api/diagnostics` | 允许列出的诊断字段 |
+| POST | `/api/diagnostics/report` | 生成脱敏诊断报告 |
+| POST | `/api/shutdown` | 宿主支持时请求正常后端退出 |
+
+`datasetId` 是精确的 `ResultFile.id`；任务和数据类型只是来源与筛选字段，不能合并不同文件实例。数据集返回 `evidenceStatus`、`evidenceVersions`、`evidenceMode`、`evidenceErrorCode`；记录返回 `evidence` 及其 `evidenceId`、`evidenceVersionId`、`integrityStatus`、`logicalIdentity` 和来源字段，历史未托管记录可为 `null`。分析引用可携带对应 Evidence 标识。
+
+托管结果历史内容只来自不可变快照，当前源文件只供完整性验证。摘要、记录、导出和分析共用元数据一致性与归属检查；不明归属不投影内容，缺快照不回读当前源文件，存储异常返回 `EVIDENCE_UNAVAILABLE`。文件大小和修改时间相等不证明 `verified`。未知模式/状态显示需验证，元数据错误禁用界面导出；已知验证警告可导出可证明归属的快照。直接导出也只含安全快照投影，分析在元数据损坏时拒绝输入。完整保证与限制见 [Evidence](EVIDENCE.md)，结果目录与所有权见 [结果中心](RESULT_CENTER.md)。当前无 `/api/evidence/*` 写入接口。
+
+SQLite 持久化任务、结果、研究、Evidence、引擎与会话状态及非秘密设置。模型凭据存在当前用户的 Windows Credential Manager，运行时秘密保留在内存；数据库仅保留产品生成的凭据内部引用。设置成功需数据库和运行状态均应用；失败恢复此前状态与新建存储根，补偿不完整显式返回 `SETTINGS_APPLY_FAILED`。历史存储根可用于索引读取，但递归删除要求当前产品所有的 `MediaCrawlerDesktop` 根及有效 `.mediacrawler-owner.json`；路径受信并不授予删除权。手动代理拒绝凭据。诊断允许列表省略 API token、Cookie、代理密码、会话凭据、浏览器存储、模型秘密、研究问题和完整敏感 URL。
+
+## 工具和事件边界
+
+模型工具的支持平台与输入 schema 来自注册表，默认值由 TaskService 统一处理。`get_task_status(taskId, waitSeconds?)` 仅通过 TaskService 读取，最多等待 120 秒，返回任务状态和脱敏数据集摘要；任务 ID 必须来自工具响应或用户明确提供。模型工具没有 shell、直接 SQLite、任意文件路径、进程控制或引擎生命周期能力。提供商文本和工具参数在进入响应、配置或持久化前也按当前凭据脱敏。
+
+每次 WebSocket 连接先接收 `TASK_SNAPSHOT`，随后接收 `STATUS_CHANGED`、`LOG`、`COMPLETED` 或 `FAILED`。事件均有 `type`、`taskId`、`timestamp`、`data`。SQLite 是持久状态权威，内存事件队列有界；积压客户端以 `1013` 断开，重连先读取任务再订阅。认证失败为 `4401`，任务不存在为 `4404`。当前不提供持久事件重放。
+
+## 错误与生命周期
+
+错误使用统一安全封装：
 
 ```json
 {"error":{"code":"TASK_NOT_FOUND","message":"Task not found."}}
 ```
 
-### N09-RF Evidence projection on Result routes
+主要映射为 `400 INVALID_INPUT`、`401 UNAUTHORIZED`、`404 TASK_NOT_FOUND`、`409 INVALID_TASK_STATE` 和安全 `500` 失败。模型、研究、引擎和结果使用各自稳定错误码，不序列化底层异常、凭据、提示、原始提供商错误或媒体字节。连接不可用与执行限制不会被表现为成功完成。
 
-The result endpoints remain the only Result Center API; N09-RF adds additive read-only evidence fields, no `/api/evidence/*` CRUD and no evidence write/upload path. The API `datasetId` is the exact `ResultFile.id`: in schema v15 it is the sole instance namespace for `evidence_versions`, `evidence_datasets`, and `evidence_captures`; `task_id` and `dataset_type` are provenance/filter fields only. The mode dispatch reads `result_files.evidence_mode`: managed datasets are served by EvidenceReadService (historical payload authority = the immutable EvidenceVersion snapshot; the current source file is read only by EvidenceVerificationService to verify integrity, never as content); legacy datasets are served by LegacyResultReader with `legacy_unverifiable` state; a corrupt mode value fails closed.
-
-- `GET /api/results` and `GET /api/tasks/{id}/results` datasets add `evidenceStatus` (`verified` / `changed` / `missing` / `unverifiable` / `parse_error` / `verification_required` / `legacy_unverifiable`), `evidenceVersions` (count), `evidenceMode` (legacy/managed) and `evidenceErrorCode` (safe code such as `EVIDENCE_UNAVAILABLE` / `EVIDENCE_METADATA_MISSING` / `EVIDENCE_METADATA_CORRUPT` / `EVIDENCE_LOCATOR_UNSAFE` / `EVIDENCE_MIGRATION_AMBIGUOUS` - never a silent raw fallback). Desktop shares this status contract, renders an unknown status or mode as a visible needs-verification warning, never as green `verified`, and enables export only for known mode/status with no evidence metadata error.
-- `GET /api/tasks/{id}/results/{dataset}/records` items add `evidence` = `{evidenceId, evidenceVersionId, integrityStatus, logicalIdentity, provenance{taskId,datasetId,datasetType,recordOrdinal,engineId,engineVersion,operation,capturedAt}}`, or `null` for pre-N09 legacy records; the page adds `evidenceStatus` and `evidenceErrorCode`.
-- `AnalysisResult.sources[]` may carry optional `evidenceId`, `evidenceVersionId` and `integrityStatus` anchoring the citation to an immutable version.
-
-RF-FINAL applies the same `validate_capture_manifest()` to managed record and summary projections. It verifies the ResultFile scope, capture status/schema/ID, count, owned ordinal range, version uniqueness and snapshot provenance. Contradictions yield `unverifiable + EVIDENCE_METADATA_CORRUPT`; proven correctly owned history may be displayed conservatively, but unprovable ownership fails closed. Export/Analysis do not bypass this metadata boundary. These checks detect inconsistent metadata and do not provide cryptographic protection against a database writer replacing all related tables consistently.
-
-The UI disables export for metadata errors. Direct exports retain only proved snapshot projections (unsafe ordinals are empty), and never read raw source as historical content. Analysis rejects corrupt metadata before sending input to a model. A complete raw snapshot must match its immutable content hash; overlarge JSONL verification spans degrade without reading beyond the 1 MiB cap.
-
-Indexed/capture/verification source paths are persisted through `LocatorPersistencePolicy` as safe leaf names plus an opaque parent digest. Only an existing trusted candidate directory can resolve them, with unchanged containment/reparse checks. Credential-bearing filenames receive an unresolvable blocked locator and `EVIDENCE_LOCATOR_UNSAFE`; no raw filename/secret is moved into another API or durable field, and external source files are left untouched.
-
-Dataset summaries are never stale-verified: the evidence dataset marker records the source file's size/mtime only as a freshness hint. Equal metadata never proves `verified`; every managed summary presented as `verified` has completed a BOUNDED content verification (JSONL byte spans: `seek(sourceByteStart)` + exact captured span, so appended tails are never parsed; conservative owned-range re-read for JSON/CSV; honest `verification_required` when no bounded verification exists). A managed ordinal whose EvidenceVersion is missing (or whose snapshot JSON is corrupt) projects an empty integrity record and degrades the dataset state to `unverifiable` - the raw current source is NEVER returned as historical content, and a repository fault surfaces `EVIDENCE_UNAVAILABLE` instead of degrading to the legacy read. v15 migration binds a historical row only with an exact legacy dataset ID or a single same-task/type candidate; ambiguous history remains quarantined and each live candidate is `managed + unverifiable + EVIDENCE_MIGRATION_AMBIGUOUS`. See [Evidence](EVIDENCE.md).
-
-The primary status mappings are `400 INVALID_INPUT`, `401 UNAUTHORIZED`, `404 TASK_NOT_FOUND`, `409 INVALID_TASK_STATE`, `500 TASK_START_FAILED`, `500 TASK_STOP_FAILED`, and `500 INTERNAL_ERROR`. Settings routes add stable directory/settings codes including `DIRECTORY_INVALID`, `DIRECTORY_NOT_FOUND`, `DIRECTORY_NOT_WRITABLE`, `SETTINGS_READ_FAILED`, `SETTINGS_SAVE_FAILED`, and `SETTINGS_APPLY_FAILED` (including incomplete compensation). AI routes add `404 MODEL_PROFILE_NOT_FOUND`; `409 MODEL_PROFILE_DISABLED`, `CREDENTIAL_NOT_FOUND`, `MODEL_PROFILE_CREDENTIAL_REQUIRES_RESET`, `AI_CONNECTION_REQUIRED`, `AI_CONNECTION_UNSUPPORTED`, and `AGENT_BUSY`; `400 MODEL_PROFILE_INVALID` and `MODEL_CREDENTIAL_INVALID`; `503 CREDENTIAL_UNAVAILABLE`; and safe `500` read/write/delete failures. N04 also uses stable `MODEL_*` codes for unsupported capability requests, bounded response/SSE/media/schema/tool payloads, invalid structured output, and normalized model outcomes. Research routes add `RESEARCH_NOT_FOUND` (404), `RESEARCH_IDEMPOTENCY_CONFLICT`, `RESEARCH_INVALID_STATE`, `RESEARCH_BUDGET_REACHED` and `RESEARCH_CONNECTION_UNAVAILABLE` (409), plus `RESEARCH_WORKER_DEGRADED` (503); a safe Research projection can also report interruption, cancellation, or execution failure as an error code/state without serializing an underlying exception. A successful connection-test HTTP response can still carry a safe remote model error code; no AI route serializes a prompt, provider error body, credential, media bytes, or model output from a probe. Result routes additionally use `RESULT_NOT_FOUND`, `RESULT_FILE_MISSING`, `RESULT_PARSE_ERROR`, `RESULT_EXPORT_FAILED`, and `RESULT_DISCOVERY_FAILED`; the ownership and path-safety contract is in [RESULT_CENTER.md](RESULT_CENTER.md).
-
-Settings persist only non-sensitive values in SQLite schema v15. v15 gives `evidence_versions` `UNIQUE(dataset_id, record_ordinal)`, gives `evidence_datasets` a `dataset_id` primary key, and gives `evidence_captures` a `dataset_id` unique key; it preserves unprovable v10-v14 history in a quarantine namespace rather than guessing a live ResultFile owner. This includes model-profile metadata, the optional default profile ID, trusted root `owner_id`, safe Research metadata, and the N09-RF evidence tables (`evidence_versions` immutable per-record capture rows with byte-span provenance, `evidence_verifications` mutable per-version current source observations, `evidence_datasets` per-dataset capture markers, `evidence_captures` capture manifests); it never includes an API key, token, authorization header, password, credential blob, Cookie, proxy password, raw provider error, hidden reasoning, or hidden model transcript. SafeSerializer and StructuredRedactor are the sole Evidence projection boundary: malformed URLs are replaced rather than persisted, escaped quoted values and folded credential headers are redacted, and ordinary exact-key lookalikes remain untouched. A settings update succeeds only after persisted SQLite settings and runtime state both apply; failure restores the prior DB/runtime state and newly created owned roots, or returns explicit `SETTINGS_APPLY_FAILED` if compensation is incomplete. Model API credentials are stored only as current-user generic credentials in Windows Credential Manager; SQLite keeps an internal product-owned reference such as `mediacrawler-desktop:model:<profile-id>`, never a secret. Historical `storage_roots` remain available for indexed reads, but recursive deletion requires a current owned `MediaCrawlerDesktop` root with a valid `.mediacrawler-owner.json`; trusted path containment alone is not deletion authority. Manual proxy configuration rejects credentials. Diagnostics reports are built from an explicit allowlist and omit the API token, Cookie, proxy URL/password, session credentials, browser storage, model secrets, Research question, and full sensitive URLs.
-
-## AI connection settings and local Agent
-
-All AI routes require the normal local Bearer session token. The ordinary product path is `GET /api/ai/providers` plus `/api/ai/connections`: users choose a provider preset and submit a credential. Provider responses retain legacy `knownCapabilities` and add uppercase catalog `capabilities`; both, along with catalog version and verification date, are versioned declarations rather than evidence that a particular account or routed candidate can use every capability. They do not expose model IDs, Endpoint, headers, or protocol details.
-
-Connection responses expose non-secret status fields such as `credentialPresent`, `connectionStatus`, `textCapabilityStatus`, `catalogVersion`, the internal `actualModel` for diagnostics, and `capabilities`. Each `capabilities` entry contains `connectionId`, `provider`, `actualModel`, `catalogVersion`, `capability` (`TEXT`, `TOOL_CALLING`, `STRUCTURED_OUTPUT`, `VISION`, or `AUDIO_INPUT`), `status` (`available`, `unknown`, or `unavailable`), `catalogDeclared`, `verifiedAt`, and an optional safe `errorCode`. `available` means the connection's current actual route passed the corresponding bounded probe; it is not inferred from a provider name or a successful text call. A catalog-undeclared or disabled capability is `unavailable`; a declared but unverified/failed probe is `unknown`. Snapshots are in-memory and are invalidated when the relevant connection credential, profile, enabled state, route, or deletion changes. Neither this response nor any other settings response represents video capability.
-
-`POST /api/ai/connections` accepts `providerPresetId`, `credential`, optional `enabled`, and optional `isDefault`. The server creates B as non-default, saves its credential only after the provider/Endpoint matches an allowed catalog target, then changes the SQLite default. A failure restores the old default and removes B; if cleanup itself fails, B remains disabled and traceable while the call returns `MODEL_PROFILE_SAVE_FAILED`. `PUT /api/ai/connections/{id}/credential` accepts `{"credential":"..."}` and returns only `{"credentialPresent":true}`. The server generates and verifies the credential target from its own random profile ID, so clients cannot read, write, or delete arbitrary Windows credentials. Built-in provider credentials are never tested against other providers or arbitrary endpoints; legacy Custom profiles remain compatibility-only.
-
-The legacy `/api/ai/models` routes remain for compatibility and debugging. Profile requests still accept only non-secret fields: `name`, the existing Model Adapter `provider`, `model`, optional `baseUrl`, `timeoutSeconds`, `enabled`, and optional `isDefault`. `baseUrl` is the full model POST endpoint, not an API root. A profile that has a credential cannot change provider or base URL until that credential is deleted, preventing retargeting. Deleting a profile/connection deletes its credential first (a missing credential is harmless) and only then removes its SQLite profile; if the database deletion fails, the remaining profile stays traceable with no credential and can be retried.
-
-`POST /api/ai/connections/{id}/test` and legacy `POST /api/ai/models/{id}/test` first select a text-capable `TOOL_AGENT` candidate, remember a successful same-provider fallback as the preferred route, then make at most five fixed 32-token probes for catalog-declared N04 capabilities on that one actual route. The probes use only fixed short text, a fixed JSON schema, a tool declaration that is never executed, and deterministic tiny internal image/audio artifacts. They do not read a user file, upload arbitrary media, create a task, or prove a video workflow. Agent execution uses the same router/role. The compact test response remains `provider`, `model`, `success`, `latencyMs`, and `errorCode` (the latter two can be `null`); clients refresh the connection projection to read its capability snapshots. It never includes prompt text, headers, credentials, remote error bodies, media data, or model output.
-
-The Model Adapter applies bounded request/response handling beneath these routes: 1 MiB non-streaming responses and complete streams, 64 KiB per SSE event, at most four trusted internal media items (4 MiB each, 8 MiB total), 64 KiB structured payloads, and 32 KiB tool arguments. Media is an internal byte representation with allowed image/audio MIME types, not a public path or upload contract. Streaming text is redacted across SSE fragment boundaries before it is emitted; a failure or cancellation never flushes the unsafe tail buffer. The N04 local contract gate covers this behavior; REAL MODEL and platform Agent E2E remain NOT_RUN and are not implied by a connection-test response.
-
-The exact sensitive-key classifier includes `my_token` as well as auth_token, authorization and other credential fields. Whole values are redacted across every SSE split and single-character chunks; ordinary authorizationStatus, signatureCount, tokenCount, keyCount, monkey and keyboard values remain visible. RF-FINAL adds no model/API endpoint.
-
-`POST /api/ai/agent/run` accepts `prompt`, optional `connectionId` or legacy `modelProfileId`, optional `maxSteps` (1–20), and optional `timeoutSeconds` (`0 < value ≤ 600`). An explicit ID is always validated and used; only an omitted ID resolves the persisted default. The Desktop AI Workspace sends the exact displayed usable default/fallback `connectionId`. It resolves through the internal ModelRouter into a transient `ModelConfig`, creates a fresh `ModelAdapter`, `ToolRegistry`, and in-memory `AgentRuntime` for that run, and returns only `text`, `status`, `steps`, `toolCallsCount`, `errorCode`, and `modelErrorCode`. `status` is `completed`, `incomplete`, or `error`: a normalized model length cutoff returns `incomplete` with `AGENT_MODEL_TRUNCATED` / `MODEL_OUTPUT_TRUNCATED`, never `completed`. The runtime preserves only safe partial text and does not auto-continue or replay prior tool calls. This compatibility route has no durable run record, shell, direct filesystem, direct SQLite, public media-upload, or video-processing capability; crawler work still routes through the existing TaskService/Scheduler path. It shares the one server-side Agent execution gate with Research; an overlapping compatibility request receives `409 AGENT_BUSY`.
-
-## Persistent Research API (N05 local acceptance passed)
-
-All Research routes use the normal local Bearer token. `POST /api/research` accepts only `question` (1–10,000 characters), `depth` (`standard` or `deep`), optional `connectionId`, optional `allowedEngineIds`, and an explicit `idempotencyKey` (1–200 characters). It persists the Research before putting it on the background queue and returns HTTP `202` immediately with `researchId`, `state`, and `createdAt`; it never waits for model execution, collection, or reporting. The idempotency key is paired with the canonical request: the same key and request return the same Research, while the same key with a different request returns `RESEARCH_IDEMPOTENCY_CONFLICT`.
-
-`GET /api/research` is newest-first discovery with bounded `limit` (default 20, maximum 100) and `offset`; it returns `items`, `limit`, `offset`, and `total`. `GET /api/research/{id}` returns a safe projection: question, depth, distinct state/phase, timestamps, fixed budget and usage, owned-task IDs/status summary, current attempt, resumable/cancellable flags, stop reason/safe error code, safe final or partial text when available, and resolved non-secret route metadata. It also exposes persisted attempt summaries (ordinal, safe checkpoint/usage/completion fields, route metadata and unknown-outcome marker), never credentials, raw tool arguments, raw provider errors, internal prompts, hidden reasoning, or transcripts.
-
-`standard` and `deep` select server-owned bounded totals for model calls, tool calls, collection tasks and deadline. The budget is persisted; usage is reserved at the authoritative boundary, and a resume consumes only the remaining budget and original deadline. A limit produces `partial` / `budget_reached`, preserving completed work rather than claiming completion. Research does not expose model temperatures, token limits, provider timeouts or future source configuration. N06 added optional engine selection; accepted N08 behavior freezes that allowed set at creation as described below.
-
-`POST /api/research/{id}/cancel` moves only that Research toward cancellation, cancels its active Agent work, and asks TaskService to stop its owned nonterminal tasks. Completed data and unrelated/manual/other-Research tasks remain untouched. `POST /api/research/{id}/resume` is explicit and valid only for resumable paused/partial Research; it creates a new attempt from persisted checkpoints. Startup reconciliation marks interrupted in-flight attempts as unknown outcome and pauses the Research instead of blind replay. Semantic collection fingerprints are calculated server-side before TaskService defaults; a replay returns the existing same-Research task rather than creating a duplicate. A model ToolCall cannot submit or alter `researchId`.
-
-Research executes through a background worker and the same Agent gate used by the compatibility route. `GET /api/health` exposes `researchWorkerHealth`; repository/worker failure becomes visible degraded state and causes new submissions to return `RESEARCH_WORKER_DEGRADED`, rather than silently stranding queued Research. N06 adds optional `allowedEngineIds` to Research creation; an attempt and each created task freeze the selected engine ID/version. Accepted N08 behavior adds a minimal persistent Research create/detail section to the existing AI Workspace; the compatibility Agent and manual task flow remain. R09/R14 stay open for the full N16 migration.
-
-### Allowed-engine contract (accepted N08)
-
-New omitted (or explicit null, retained for compatibility) `allowedEngineIds`
-resolves eligible registered IDs at creation and persists the actual sorted
-IDs. The server uses the existing Selector to check installation, enabled,
-health and non-account collection capability; no eligible default returns
-`RESEARCH_ENGINES_UNAVAILABLE` (409). Explicit non-empty trusted IDs are
-normalized and persisted as selected, even if unavailable now; execution
-applies current Selector eligibility within that frozen set. There is no
-fallback outside it. Explicit `[]` returns `RESEARCH_ALLOWED_ENGINES_EMPTY`
-(400), and any unknown ID returns `RESEARCH_ENGINE_UNKNOWN` (400), before
-idempotency replay, persistence, queueing or model/task budget use.
-
-The idempotency fingerprint describes the original request, not the resolved
-snapshot. A same-key omitted replay returns the original Research after
-registry changes, including when no default is currently eligible. Restart
-and explicit resume preserve the saved set, total budget/deadline and old
-task provenance. Detail exposes the saved set independently of Settings.
-
-Historical null rows stay null: scope is unknown, not a frozen default.
-Their detail is `resumable=false`; resume and new collection fail with
-`RESEARCH_ENGINE_SNAPSHOT_MISSING` (409). Already confirmed owned operation
-replay can return its original task. No new historical snapshot is invented.
-All four new codes map to fixed safe messages, never raw provider/error text.
-
-N08_IMPLEMENTATION=COMPLETE; N08_REVIEW=PASS; N08_ACCEPTED=YES; V2_6_PASS=YES.
-See [the acceptance record](N08_REMEDIATION.md). R-N08-10 remains a non-blocking
-P3 artifact-provenance-schema debt; commercial release readiness remains NO.
-
-## Engine API (N07)
-
-All Engine API routes require the normal local Bearer token.  `GET /api/engines`
-projects the registered engines and their installation, enablement, health,
-adapter-version and capability state.  `GET /api/engine-catalog` is a separate
-read-only projection of the closed optional-engine catalog, including release
-pins and its legal-review flag.  Each catalog entry also projects
-`currentVersion`, the release that `install`/`update` resolve, so a client can
-derive `updateAvailable` by comparing it with an installed engine's
-`installedVersion` without hardcoding versions.
-
-The five mutation routes accept only a catalog engine ID and an empty JSON
-object (`{}`).  They do not accept an executable path, URL, version, hash,
-shell command, cookies, proxy configuration, or environment values.  Install
-and update therefore resolve only the server-owned catalog release; uninstall
-may remove only catalog-named directories directly below the marker-owned,
-reparse-free engine root (and hash-verifies the live version before removal).
-`yt-dlp` starts
-disabled after a first install and needs the explicit authenticated `enable`
-action before selection.
-
-Lifecycle operations reject a nonterminal task already pinned to that engine,
-so an update or uninstall cannot alter the executable binding beneath pending,
-queued, starting, login-waiting, running, or stopping work.  Typical safe
-errors are `ENGINE_UNKNOWN` (404), `ENGINE_PLATFORM_UNSUPPORTED` (400),
-`ENGINE_NOT_INSTALLED` / `ENGINE_LIFECYCLE_BUSY` / active-task conflicts (409),
-and bounded `ENGINE_DOWNLOAD_*`, `ENGINE_INTEGRITY_FAILED`,
-`ENGINE_HEALTH_*`, or `ENGINE_ROOT_UNTRUSTED` failures.  These responses never
-serialize a source URL supplied by a client, filesystem path, command, or
-secret.
-
-The first catalog entry is the optional Windows-x64 `yt-dlp` public Bilibili
-detail adapter. It installs only the fixed PyPI wheel under the fixed CPython
-Embedded runtime; the catalog records the wheel's `Unlicense` expression and
-the retained runtime/wheel notice hashes. Neither payload is bundled with the
-desktop installer. `legalReviewRequired: false` is an engineering catalog
-classification, not a commercial-release approval: the exact N07 artifact set
-passed engineering redistribution review in HANDOFF, while commercial release
-remains separately blocked by upstream authorization, signing, reputation, and
-final release acceptance. A verified legacy `yt-dlp.exe`
-layout fails closed with `ENGINE_DISTRIBUTION_LEGACY_REINSTALL_REQUIRED` and
-cannot be selected. MediaCrawler remains the bundled engine. Task and Research
-history retain nullable-safe engine provenance so legacy rows are not assigned
-a false version. Lifecycle actions are not registered in `ToolRegistry`; an
-AI/model cannot install, update, uninstall, enable, or disable an engine.
-
-RF-FINAL hardens only optional-engine metadata persistence: one SafeSerializer projection limits depth 16, nodes 4096, mapping entries 512, sequence entries 1024, strings/metadata JSON to 32 KiB and final output to 64 KiB. Budget exhaustion rejects output before a file write and follows the existing safe `ENGINE_OUTPUT_ERROR` path; no partial metadata is declared complete or verified. It changes no lifecycle, Selector, runtime or installer contract. Final blocker status remains `N09_IMPLEMENTATION=REMEDIATED_PENDING_REVIEW`, `N09_REVIEW=PENDING_REVIEW`, `V2_7_PASS=NO`, `COMMERCIAL_RELEASE_READY=NO`; [the report](N09_RF_FINAL_BLOCKER_REMEDIATION.md) records the independent-review handoff.
-
-The Registry's `platform_*` schemas derive their supported platform IDs/names (and search minimums) from the existing Platform Registry, so the model is not asked to guess arbitrary sites. Tool inputs preserve unset semantics for defaults; TaskService is the single place that applies default max items, comments, browser mode, proxy, platform validation, and account-busy rejection. Its internal `get_task_status(taskId, waitSeconds?)` tool is the bounded bridge from an asynchronous task to Result Center: `taskId` must come from a platform-tool response or be explicitly supplied by the user, and an unknown ID is an invalid argument rather than a health check. It reads status only through `TaskService`, waits at most 120 seconds with cancellation-friendly polling, and exposes only the task projection plus sanitized dataset IDs/type/format/count. It neither reads SQLite directly nor controls crawler processes. Provider-controlled text and ToolCall data are scrubbed against the active configured credential before they can reach the Agent response, task configuration, or persistence.
-
-## Events and consistency
-
-Each WebSocket first receives `TASK_SNAPSHOT`, followed by `STATUS_CHANGED`, `LOG`, `COMPLETED`, or `FAILED`. Every event contains `type`, `taskId`, `timestamp`, and `data`.
-
-SQLite is authoritative. The in-memory broker uses a bounded queue per client; a client that fills its queue is disconnected with code `1013`. Reconnecting clients must fetch `GET /api/tasks/{id}` and then subscribe again. Authentication and missing-task WebSocket failures use `4401` and `4404`.
-
-## Lifecycle and limits
-
-FastAPI lifespan starts task recovery/scheduling and stops the active crawler on shutdown. The authenticated shutdown route is only wired by the local host runner and requests a normal Uvicorn exit; embedded apps without a host callback receive `SHUTDOWN_UNAVAILABLE`. CORS is restricted to the Tauri application origins and local Vite development origins. The control plane does not provide remote access, task retry, durable event replay, arbitrary filesystem paths, or raw unsanitized result export.
+应用启动恢复任务与调度，关闭时停止活动采集并关闭本地执行资源。`/api/shutdown` 仅宿主配置退出回调时可用，其他嵌入方式返回 `SHUTDOWN_UNAVAILABLE`。当前控制面不提供远程服务、任意路径读取或未脱敏原始结果导出。

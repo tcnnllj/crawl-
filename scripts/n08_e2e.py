@@ -1,7 +1,7 @@
 """Repeatable N08 Research/Engine contract proof using existing runtime services.
 
 Run from the repository root: uv run python scripts/n08_e2e.py
-Failure modes were recorded first in docs/N08_REMEDIATION.md. External model
+Failure modes were recorded before implementation. External model
 and engine adapters are synthetic; API, Research/Task services, Registry,
 Scheduler and SQLite are real. No provider/platform/installed-app claim.
 """

@@ -1,5 +1,6 @@
 import { ApiError, type AgentRunRequest, type AgentRunResponse, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type EngineCatalogEntry, type EngineDefinition, type HealthResponse, type PlatformDefinition, type PlatformSession, type Research, type ResearchCreateRequest, type ResearchCreateResponse, type ResearchPage, type ResultExport, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskEventType, type TaskLog, type TaskResult } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
+import type { ResearchKernelDetail, ResearchAction, ResearchActionInput } from "./task";
 
 type SocketLike = {
   onmessage: ((event: MessageEvent) => void) | null;
@@ -178,6 +179,16 @@ export class HttpTaskApiClient implements TaskApiClient {
 
   resumeResearch(id: string): Promise<Research> {
     return this.request(`/api/research/${encodeURIComponent(id)}/resume`, { method: "POST" });
+  }
+
+  getResearchKernel(id: string): Promise<ResearchKernelDetail> {
+    return this.request(`/api/research/${encodeURIComponent(id)}/kernel`);
+  }
+
+  researchAction(id: string, action: ResearchAction, input: ResearchActionInput = {}): Promise<unknown> {
+    return this.request(`/api/research/${encodeURIComponent(id)}/${action}`, {
+      method: "POST", body: JSON.stringify(input),
+    }, true, aiRequestTimeoutMs);
   }
 
   clearData(): Promise<DataClearSummary> {

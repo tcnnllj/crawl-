@@ -1,0 +1,34 @@
+[
+  {
+    "datasetIndex": 0,
+    "beforeSha256": "f035fecdeca966d679d0dd80d77728f40d3c8d63b923775b86fb039bf2a7f69f",
+    "afterSha256": "29b3fdf03b3652c8a14d32e4390624331e2d009da35ea672ad24a9fcd7d4f846",
+    "kind": "same-metadata-change",
+    "sameLength": true,
+    "sameMtime": true
+  },
+  {
+    "datasetIndex": 1,
+    "beforeSha256": "0169c3744c09403474ae6c22068364184b9a2f3fdb2d89345b70015efacd4c6c",
+    "afterSha256": "99a06c3cefa0386034f28b51977c88beb8f44598224160bde6754514f9b51b8d",
+    "kind": "same-metadata-change",
+    "sameLength": true,
+    "sameMtime": true
+  },
+  {
+    "datasetIndex": 2,
+    "beforeSha256": "0169c3744c09403474ae6c22068364184b9a2f3fdb2d89345b70015efacd4c6c",
+    "afterSha256": null,
+    "kind": "missing",
+    "sameLength": false,
+    "sameMtime": false
+  },
+  {
+    "datasetIndex": 3,
+    "beforeSha256": "f035fecdeca966d679d0dd80d77728f40d3c8d63b923775b86fb039bf2a7f69f",
+    "afterSha256": "021fb596db81e6d02bf3d2586ee3981fe519f275c0ac9ca76bbcf2ebb4097d96",
+    "kind": "truncated",
+    "sameLength": false,
+    "sameMtime": true
+  }
+]

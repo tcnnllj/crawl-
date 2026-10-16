@@ -20,6 +20,8 @@ from .model_settings import ModelSettingsError, ModelSettingsService
 from .task import CrawlerTask, TERMINAL_STATUSES
 from .task_service import TaskService
 from .tool_registry import ToolRegistry
+from .research_repository_kernel import ResearchKernelRepositoryMixin
+from .research_kernel import ResearchKernelActions
 
 
 MAX_RESEARCH_QUESTION_CHARS = 10_000
@@ -105,6 +107,7 @@ class ResearchRun(BaseModel):
 
     id: str = Field(alias="researchId")
     question: str
+    mode: str = "legacy"
     depth: str
     state: ResearchState
     phase: ResearchPhase
@@ -175,11 +178,13 @@ def request_fingerprint(
     depth: str,
     connection_id: str | None,
     allowed_engine_ids: tuple[str, ...] | list[str] | None = None,
+    mode: str = "legacy",
 ) -> str:
     # Fingerprint the original request, not the resolved default snapshot. Keep
     # omitted/null compatible with legacy hashes; explicit [] is rejected first.
     payload = json.dumps(
         {
+            **({"mode": mode} if mode != "legacy" else {}),
             "question": question,
             "depth": depth,
             "connectionId": connection_id,
@@ -207,7 +212,7 @@ def operation_fingerprint(research_id: str, tool_name: str, value: BaseModel) ->
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-class SQLiteResearchRepository:
+class SQLiteResearchRepository(ResearchKernelRepositoryMixin):
     """Safe Research metadata over the application-owned SQLite database."""
 
     def __init__(self, database: Path):
@@ -224,6 +229,7 @@ class SQLiteResearchRepository:
     def _run(row: sqlite3.Row) -> ResearchRun:
         return ResearchRun(
             researchId=row["id"],
+            mode=row["mode"],
             question=row["question"],
             depth=row["depth"],
             state=ResearchState(row["state"]),
@@ -293,13 +299,14 @@ class SQLiteResearchRepository:
         idempotency_key: str,
         allowed_engine_ids: tuple[str, ...] | list[str] | None = None,
         resolve_default_engines: Callable[[], tuple[str, ...]] | None = None,
+        mode: str = "legacy",
     ) -> tuple[ResearchRun, bool]:
         if allowed_engine_ids is not None and not allowed_engine_ids:
             raise ResearchError("RESEARCH_ALLOWED_ENGINES_EMPTY")
         normalized_allowed = (
             tuple(sorted(set(allowed_engine_ids))) if allowed_engine_ids is not None else None
         )
-        fingerprint = request_fingerprint(question, depth, connection_id, normalized_allowed)
+        fingerprint = request_fingerprint(question, depth, connection_id, normalized_allowed, mode)
         with self._lock, self._connect() as connection:
             existing = connection.execute(
                 "SELECT * FROM research_runs WHERE idempotency_key=?", (idempotency_key,)
@@ -318,8 +325,8 @@ class SQLiteResearchRepository:
             )
             now = datetime.now(timezone.utc)
             run = ResearchRun(
-                researchId=f"research_{uuid4().hex}", question=question, depth=depth,
-                state=ResearchState.QUEUED, phase=ResearchPhase.PLANNING,
+                researchId=f"research_{uuid4().hex}", question=question, depth=depth, mode=mode,
+                state=ResearchState.PAUSED if mode == "explicit" else ResearchState.QUEUED, phase=ResearchPhase.PLANNING,
                 createdAt=now, updatedAt=now, startedAt=None, finishedAt=None, deadlineAt=None,
                 connectionId=connection_id, budget=default_budget(depth), usage=ResearchUsage(),
                 currentAttempt=0, stopReason=None, errorCode=None, resumable=False, resultText=None,
@@ -332,8 +339,8 @@ class SQLiteResearchRepository:
                     id, question, depth, state, phase, created_at, updated_at, started_at, finished_at,
                     deadline_at, connection_id, budget_json, usage_json, current_attempt, stop_reason,
                     error_code, resumable, idempotency_key, request_fingerprint, result_text, provider,
-                    actual_model, catalog_version, route_role, allowed_engine_ids_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    actual_model, catalog_version, route_role, allowed_engine_ids_json, mode
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     run.id, run.question, run.depth, run.state.value, run.phase.value,
                     run.created_at.isoformat(), run.updated_at.isoformat(), None, None, None,
@@ -341,7 +348,7 @@ class SQLiteResearchRepository:
                     json.dumps(run.usage.model_dump(by_alias=True), sort_keys=True), 0, None, None, 0,
                     idempotency_key, fingerprint, None, None, None, None, None,
                     json.dumps(list(frozen_allowed), sort_keys=True)
-                    if frozen_allowed is not None else None,
+                    if frozen_allowed is not None else None, mode,
                 ),
             )
         return run, True
@@ -587,7 +594,7 @@ class SQLiteResearchRepository:
         recovered: list[ResearchRun] = []
         with self._lock, self._connect() as connection:
             rows = connection.execute(
-                "SELECT * FROM research_runs WHERE state='running'"
+                "SELECT * FROM research_runs WHERE mode='legacy' AND state='running'"
             ).fetchall()
             now = datetime.now(timezone.utc)
             for row in rows:
@@ -679,7 +686,7 @@ class ResearchExecutionContext:
         return task
 
 
-class ResearchService:
+class ResearchService(ResearchKernelActions):
     """One local persistent Research worker over the existing Agent and Task boundaries."""
 
     def __init__(
@@ -703,6 +710,8 @@ class ResearchService:
         self._health = "stopped"
         self._last_error_code: str | None = None
         self._last_error_message: str | None = None
+        self._kernel_admission = threading.RLock()
+        self._kernel_active: dict[str, asyncio.Task] = {}
 
     @property
     def health(self) -> dict[str, str | None]:
@@ -723,8 +732,13 @@ class ResearchService:
         self._shutting_down = False
         try:
             self.repository.reconcile_interrupted()
+            self.repository.reconcile_kernel_interrupted()
             self.repository.sync_all_collection_usage()
             for run in self.repository.list(1000, 0):
+                if run.mode == "explicit":
+                    if run.state is ResearchState.CANCELLING:
+                        await self.cancel(run.id)
+                    continue
                 if run.state is ResearchState.QUEUED:
                     self._schedule(run.id)
                 elif run.state is ResearchState.CANCELLING:
@@ -737,6 +751,11 @@ class ResearchService:
 
     async def shutdown(self) -> None:
         self._shutting_down = True
+        active_kernel = list(self._kernel_active.values())
+        for action in active_kernel:
+            action.cancel()
+        if active_kernel:
+            await asyncio.gather(*active_kernel, return_exceptions=True)
         if self._active_execution and not self._active_execution.done():
             self._active_execution.cancel()
             await asyncio.gather(self._active_execution, return_exceptions=True)
@@ -748,7 +767,10 @@ class ResearchService:
     def create(
         self, question: str, depth: str, connection_id: str | None, idempotency_key: str,
         allowed_engine_ids: tuple[str, ...] | list[str] | None = None,
+        mode: str = "legacy",
     ) -> tuple[ResearchRun, bool]:
+        if mode not in {"legacy", "explicit"}:
+            raise ResearchError("RESEARCH_MODE_INVALID")
         if allowed_engine_ids is not None:
             if not allowed_engine_ids:
                 raise ResearchError("RESEARCH_ALLOWED_ENGINES_EMPTY")
@@ -758,14 +780,15 @@ class ResearchService:
         if self._shutting_down or self.health["status"] != "running":
             raise ResearchWorkerDegradedError()
         try:
-            run, created = self.repository.create_or_get(
-                question, depth, connection_id, idempotency_key, allowed_engine_ids,
-                self._default_allowed_engine_ids,
-            )
+            with self._kernel_admission:
+                run, created = self.repository.create_or_get(
+                    question, depth, connection_id, idempotency_key, allowed_engine_ids,
+                    self._default_allowed_engine_ids, mode=mode,
+                )
         except sqlite3.Error:
             self._degrade("RESEARCH_REPOSITORY_FAILED", "Research state could not be saved.")
             raise ResearchWorkerDegradedError() from None
-        if run.state is ResearchState.QUEUED:
+        if run.mode == "legacy" and run.state is ResearchState.QUEUED:
             self._schedule(run.id)
         return run, created
 
@@ -839,32 +862,40 @@ class ResearchService:
         )
 
     def resume(self, research_id: str) -> ResearchRun:
-        run = self.repository.get(research_id)
-        if run.allowed_engine_ids is None:
-            raise ResearchError("RESEARCH_ENGINE_SNAPSHOT_MISSING")
-        if run.state not in {ResearchState.PAUSED, ResearchState.PARTIAL} or not run.resumable:
-            raise ResearchInvalidStateError()
-        if not can_resume(run):
-            return self._finish_budget(run)
-        try:
-            self._assert_connection_available(run)
-            self.model_settings.resolve_model_config(run.connection_id or "")
-        except ModelSettingsError:
-            raise ResearchConnectionUnavailableError() from None
-        queued, _attempt = self.repository.queue_resume(run)
-        self._schedule(queued.id)
-        return queued
+        with self._kernel_admission:
+            run = self.repository.get(research_id)
+            if run.mode != "legacy":
+                raise ResearchInvalidStateError()
+            if run.allowed_engine_ids is None:
+                raise ResearchError("RESEARCH_ENGINE_SNAPSHOT_MISSING")
+            if run.state not in {ResearchState.PAUSED, ResearchState.PARTIAL} or not run.resumable:
+                raise ResearchInvalidStateError()
+            if not can_resume(run):
+                return self._finish_budget(run)
+            try:
+                self._assert_connection_available(run)
+                self.model_settings.resolve_model_config(run.connection_id or "")
+            except ModelSettingsError:
+                raise ResearchConnectionUnavailableError() from None
+            queued, _attempt = self.repository.queue_resume(run)
+            self._schedule(queued.id)
+            return queued
 
     async def cancel(self, research_id: str) -> ResearchRun:
-        run = self.repository.get(research_id)
-        if run.state in TERMINAL_RESEARCH_STATES:
-            raise ResearchInvalidStateError()
-        now = datetime.now(timezone.utc)
-        cancelling = run.model_copy(update={
-            "state": ResearchState.CANCELLING, "updated_at": now,
-            "stop_reason": "CANCELLED_BY_USER", "error_code": None, "resumable": False,
-        })
-        self.repository.save(cancelling)
+        with self._kernel_admission:
+            run = self.repository.get(research_id)
+            if run.state in TERMINAL_RESEARCH_STATES:
+                raise ResearchInvalidStateError()
+            now = datetime.now(timezone.utc)
+            cancelling = run.model_copy(update={
+                "state": ResearchState.CANCELLING, "updated_at": now,
+                "stop_reason": "CANCELLED_BY_USER", "error_code": None, "resumable": False,
+            })
+            self.repository.save(cancelling)
+            action = self._kernel_active.get(research_id)
+        if action and action is not asyncio.current_task():
+            action.cancel()
+            await asyncio.gather(action, return_exceptions=True)
         context = self._contexts.get(research_id)
         if context:
             context.cancel_event.set()
@@ -879,7 +910,7 @@ class ResearchService:
                     # The task scheduler remains the authority; retain CANCELLING if it cannot stop yet.
                     pass
         cancelled = await self._finalize_cancellation(research_id)
-        if cancelled.state is ResearchState.CANCELLING:
+        if cancelled.state is ResearchState.CANCELLING and run.mode == "legacy":
             self._schedule(research_id)
         return cancelled
 
@@ -896,7 +927,10 @@ class ResearchService:
                 if self._health == "degraded":
                     return
                 try:
-                    state = self.repository.get(research_id).state
+                    queued_run = self.repository.get(research_id)
+                    if queued_run.mode != "legacy":
+                        continue
+                    state = queued_run.state
                     if state is ResearchState.CANCELLING:
                         cancelling = await self.cancel(research_id)
                         if cancelling.state is ResearchState.CANCELLING and not self._shutting_down:
@@ -922,6 +956,8 @@ class ResearchService:
 
     async def _execute(self, research_id: str) -> None:
         run = self.repository.get(research_id)
+        if run.mode != "legacy":
+            return
         attempt = self.repository.current_attempt(research_id, run.current_attempt)
         if attempt is None or attempt.status != "queued":
             attempt = self.repository.create_attempt(run)

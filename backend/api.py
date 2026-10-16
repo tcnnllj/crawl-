@@ -40,6 +40,7 @@ from .events import TaskEvent, TaskEventBroker, TaskEventType
 from .path_safety import ensure_directory
 from .platforms import get_platform_adapter, list_platforms
 from .runtime import ProcessManager, RuntimeResolver
+from .web_crawl import Crawl4AIAdapter
 from .result import ResultError
 from .result_repository import SQLiteResultRepository
 from .evidence import EvidenceError, EvidenceMetadataMissing, EvidenceUnavailable
@@ -259,6 +260,7 @@ class ResearchCreateRequest(BaseModel):
 
     question: str = Field(min_length=1, max_length=MAX_RESEARCH_QUESTION_CHARS, repr=False)
     depth: Literal["standard", "deep"] = "standard"
+    mode: Literal["legacy", "explicit"] = "legacy"
     connection_id: str | None = Field(default=None, alias="connectionId", pattern=r"^[0-9a-f]{32}$")
     idempotency_key: str = Field(alias="idempotencyKey", min_length=1, max_length=200, repr=False)
     allowed_engine_ids: list[str] | None = Field(default=None, alias="allowedEngineIds", max_length=32)
@@ -270,6 +272,22 @@ class ResearchCreateResponse(BaseModel):
     research_id: str = Field(alias="researchId")
     state: str
     created_at: datetime = Field(alias="createdAt")
+
+
+class ResearchActionRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid", hide_input_in_errors=True)
+
+    idempotency_key: str | None = Field(default=None, alias="idempotencyKey", min_length=1, max_length=200)
+
+
+class ResearchBindRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid", hide_input_in_errors=True)
+
+    evidence_version_ids: list[str] = Field(alias="evidenceVersionIds", min_length=1, max_length=100)
+
+
+class ResearchEmptyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
 class ResearchTaskSummaryResponse(BaseModel):
@@ -335,6 +353,7 @@ class ResearchResponse(BaseModel):
     research_id: str = Field(alias="researchId")
     question: str
     depth: str
+    mode: str = "legacy"
     state: str
     phase: str
     created_at: datetime = Field(alias="createdAt")
@@ -452,7 +471,8 @@ def create_default_task_service() -> TaskService:
     migrate(data_root / "app.db")
     task_repository = SQLiteTaskRepository(data_root / "app.db")
     registry = EngineRegistry(
-        (MediaCrawlerAdapter(gateway, engine),), state_path=task_repository.path
+        (MediaCrawlerAdapter(gateway, engine), Crawl4AIAdapter(manager, product_root)),
+        state_path=task_repository.path,
     )
     # Optional executables stay beside the authoritative application database,
     # not inside the user-changeable task/result storage preference.
@@ -532,6 +552,8 @@ def create_app(
     settings.set_research_service(research)
 
     def publish(event_type: str, task_id: str, timestamp: datetime, data: dict) -> None:
+        if event_type == "FAILED" and data.get("errorCode") in {"ACCOUNT_LOGIN_REQUIRED", "AUTH_REQUIRED", "AUTH_EXPIRED"}:
+            accounts.observe_login_required(service.repository.get(task_id).platform)
         broker.publish(TaskEvent(TaskEventType(event_type), task_id, timestamp, data))
 
     service.set_event_sink(publish)
@@ -666,6 +688,18 @@ def create_app(
             "RESEARCH_BUDGET_REACHED": 409,
             "RESEARCH_CONNECTION_UNAVAILABLE": 409,
             "RESEARCH_WORKER_DEGRADED": 503,
+            "RESEARCH_ACTIVE": 409,
+            "RESEARCH_MODE_INVALID": 409,
+            "RESEARCH_MODE_MISMATCH": 409,
+            "RESEARCH_COLLECTION_ACTIVE": 409,
+            "RESEARCH_EVIDENCE_INVALID": 400,
+            "RESEARCH_EVIDENCE_OWNERSHIP": 409,
+            "RESEARCH_EVIDENCE_REQUIRED": 409,
+            "RESEARCH_INPUT_FROZEN": 409,
+            "RESEARCH_INVALID_REQUEST": 400,
+            "RESEARCH_MODEL_RUN_NOT_FOUND": 404,
+            "RESEARCH_PLAN_EXISTS": 409,
+            "RESEARCH_PLAN_REQUIRED": 409,
         }.get(exc.code, 500)
         messages = {
             "RESEARCH_NOT_FOUND": "Research not found.",
@@ -891,6 +925,7 @@ def create_app(
         )
         return ResearchResponse(
             researchId=run.id, question=run.question, depth=run.depth, state=run.state.value,
+            mode=run.mode,
             phase=run.phase.value, createdAt=run.created_at, updatedAt=run.updated_at,
             startedAt=run.started_at, finishedAt=run.finished_at,
             budget=run.budget.model_dump(by_alias=True), usage=run.usage.model_dump(by_alias=True),
@@ -924,7 +959,7 @@ def create_app(
             raise ModelSettingsError("AI_CONNECTION_REQUIRED")
         run, _created = research.create(
             request.question, request.depth, connection_id, request.idempotency_key,
-            request.allowed_engine_ids,
+            request.allowed_engine_ids, mode=request.mode,
         )
         return ResearchCreateResponse(
             researchId=run.id, state=run.state.value, createdAt=run.created_at
@@ -967,6 +1002,26 @@ def create_app(
     )
     async def resume_research(research_id: str):
         return await research_response(research.resume(research_id))
+
+    @app.get("/api/research/{research_id}/kernel", dependencies=[Depends(require_token)])
+    async def get_research_kernel(research_id: str):
+        return research.kernel_detail(research_id)
+
+    @app.post("/api/research/{research_id}/plan", dependencies=[Depends(require_token)])
+    async def plan_research(research_id: str, request: ResearchActionRequest):
+        return await research.plan_explicit(research_id, request.idempotency_key)
+
+    @app.post("/api/research/{research_id}/collect", dependencies=[Depends(require_token)])
+    async def collect_research(research_id: str, request: ResearchEmptyRequest):
+        return await research.collect_explicit(research_id)
+
+    @app.post("/api/research/{research_id}/bind", dependencies=[Depends(require_token)])
+    async def bind_research(research_id: str, request: ResearchBindRequest):
+        return research.bind_explicit(research_id, request.evidence_version_ids)
+
+    @app.post("/api/research/{research_id}/analyze", dependencies=[Depends(require_token)])
+    async def analyze_research(research_id: str, request: ResearchActionRequest):
+        return await research.analyze_explicit(research_id, request.idempotency_key)
 
     @app.post(
         "/api/ai/agent/run",

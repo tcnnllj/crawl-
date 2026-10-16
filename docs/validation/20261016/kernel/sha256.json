@@ -1,0 +1,18 @@
+{
+  "contract-at-run.md": "3340c29336aa93c05adb2c412e9475053113da1221e4fcf50748e76e54abcd1e",
+  "crawler-launches.jsonl": "2b6c59a73e36b8e8baf4aa91c1826bd82704eb33acc09defe1370244c839691a",
+  "http-trace-summary.json": "50aa2c139dcc5dc6a41e88eaaac8d6c5caf3083d3081c844905b2dbf93a60f21",
+  "migration.json": "3b20bdf8a8b74fe9e1cba456fc7801b954fbabd0e5b395f81099667844ccd725",
+  "original-artifact-sha256.json": "f7f718fa91f1845b0f99c72b1ae03941b1bc4569719aedb85b41e10cf6b2ac65",
+  "provenance.json": "a7aaef53520f69bcca47b88bb86d91f26b6920d72152fb6bcc545e27ec8a1819",
+  "provider-calls.json": "7465179e39346efeeedf7cb24f1ca56f0f31722124aaf7eb1ee241d1eea76cf3",
+  "R1-report.md": "f25f5b48b82a21980816af9f3868f52f16c4e11e13cd44d86631e4da43f0a225",
+  "R2-report.md": "8c2312f82f07f90ff008e68181ca28abb9c7c07f67b356a324e54463a52aaebe",
+  "README.md": "be3965048e5ae02da6d190e2ed21423e2c28334030d6ba2172ebdd49f57d361e",
+  "red-baseline-verdict.json": "ff5433c75d4fb03e05cda00e6233ce9c6a8d531d1c53fa19a8e3d1f0ddcb325c",
+  "relation-manifest.json": "33f5d7337bc9f5c1e84fb0b872152dc6b93dbb70a594bdeae7dcec0e1db080f7",
+  "research-report-after-restart.png": "bb6c37a827d7998fcada502a2ee5c98a5efbdeeec080ef929f212133c838f342",
+  "research-ui-after-restart.png": "6dcbd41c382d42aba21a79823dbb5a35ca6f0ec67854712debe14f96fb48b145",
+  "source-mutations.json": "7947a69cb7eba23677d43bfd30e6ae59f6df1d91ea9bbeae668b9bab8fa4ff79",
+  "verdict.json": "c2dacb84565ca9e928b7262a577e33421de2bb67599399d87ffd3a587f758dee"
+}

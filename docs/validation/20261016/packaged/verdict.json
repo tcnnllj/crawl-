@@ -1,0 +1,337 @@
+{
+  "cases": {
+    "P-01": {
+      "observed": {
+        "health": {
+          "activeTaskId": null,
+          "apiVersion": "1",
+          "researchWorkerHealth": {
+            "lastErrorCode": null,
+            "lastErrorMessage": null,
+            "status": "running"
+          },
+          "scheduler": "running",
+          "schedulerHealth": {
+            "lastErrorCode": null,
+            "lastErrorMessage": null,
+            "status": "running"
+          },
+          "service": "mediacrawler-desktop",
+          "status": "ok"
+        }
+      },
+      "status": "PASS"
+    },
+    "P-02": {
+      "observed": {
+        "engines": [
+          {
+            "adapterVersion": "1",
+            "capabilities": [
+              {
+                "media": false,
+                "operation": "detail",
+                "platform": "web",
+                "requiresAccount": false,
+                "supportsCancel": true
+              }
+            ],
+            "channel": "stable",
+            "description": "公开静态网页正文；无需登录，不运行页面脚本。",
+            "displayName": "Crawl4AI",
+            "enabled": true,
+            "engineId": "crawl4ai",
+            "health": "healthy",
+            "installationStatus": "installed",
+            "installationType": "bundled",
+            "installedVersion": "0.9.4",
+            "lastErrorCode": null,
+            "lastErrorMessage": null,
+            "legalReviewRequired": false,
+            "licenseSpdx": "Apache-2.0",
+            "supportedArchitecture": [],
+            "supportedOs": [],
+            "trustedSource": "https://github.com/unclecode/crawl4ai"
+          },
+          {
+            "adapterVersion": "1",
+            "capabilities": [
+              {
+                "media": false,
+                "operation": "search",
+                "platform": "xhs",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "detail",
+                "platform": "xhs",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "creator",
+                "platform": "xhs",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "account",
+                "platform": "xhs",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "search",
+                "platform": "bili",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "detail",
+                "platform": "bili",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "account",
+                "platform": "bili",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "search",
+                "platform": "dy",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "detail",
+                "platform": "dy",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "account",
+                "platform": "dy",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "search",
+                "platform": "ks",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "detail",
+                "platform": "ks",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "account",
+                "platform": "ks",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "search",
+                "platform": "wb",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "detail",
+                "platform": "wb",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "account",
+                "platform": "wb",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "search",
+                "platform": "tieba",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "detail",
+                "platform": "tieba",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "creator",
+                "platform": "tieba",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "account",
+                "platform": "tieba",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "search",
+                "platform": "zhihu",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "detail",
+                "platform": "zhihu",
+                "requiresAccount": true,
+                "supportsCancel": true
+              },
+              {
+                "media": false,
+                "operation": "account",
+                "platform": "zhihu",
+                "requiresAccount": true,
+                "supportsCancel": true
+              }
+            ],
+            "channel": "stable",
+            "description": "Bundled audited MediaCrawler runtime.",
+            "displayName": "MediaCrawler",
+            "enabled": true,
+            "engineId": "mediacrawler",
+            "health": "healthy",
+            "installationStatus": "installed",
+            "installationType": "bundled",
+            "installedVersion": "sha256:7df226ac3688e857e34f35d9986ef4c4797c9897cce352206205e0a4d9af2c3e",
+            "lastErrorCode": null,
+            "lastErrorMessage": null,
+            "legalReviewRequired": false,
+            "licenseSpdx": null,
+            "supportedArchitecture": [],
+            "supportedOs": [],
+            "trustedSource": "bundled://mediacrawler"
+          }
+        ]
+      },
+      "status": "PASS"
+    },
+    "P-03": {
+      "observed": {
+        "httpStatuses": [
+          401,
+          401,
+          401,
+          401
+        ],
+        "tasksUnchanged": true
+      },
+      "status": "PASS"
+    },
+    "P-04": {
+      "observed": {
+        "errorCode": "ENGINE_PARTIAL_RESULT",
+        "privateRequests": 0,
+        "recordCount": 1,
+        "resultStatus": "partial",
+        "taskStatus": "failed"
+      },
+      "status": "PASS"
+    },
+    "P-05": {
+      "observed": {
+        "identicalEvidence": true,
+        "processes": [
+          {
+            "dataRoot": "isolated/app",
+            "kind": "packaged-backend",
+            "pid": 15624
+          },
+          {
+            "dataRoot": "isolated/app",
+            "kind": "packaged-backend",
+            "pid": 9876
+          }
+        ],
+        "tasksUnchanged": true
+      },
+      "status": "PASS"
+    },
+    "P-06": {
+      "observed": {
+        "exitCode": 0,
+        "platforms": [
+          "xhs",
+          "dy",
+          "ks",
+          "bili",
+          "wb",
+          "tieba",
+          "zhihu"
+        ],
+        "resources": "packaged engine/libs copied to isolated cwd"
+      },
+      "status": "PASS"
+    },
+    "P-07": {
+      "observed": {
+        "accountProfilesCreated": 0,
+        "leakedSurfaces": [],
+        "scannedRuntimeFiles": 7,
+        "survivingPids": []
+      },
+      "status": "PASS"
+    }
+  },
+  "casesSha256": "7f468b6d8487d8e2b691ea2c4dd8003d9f7f754fb9d21ef15ea2d39da1a6873c",
+  "command": [
+    "uv",
+    "run",
+    "python",
+    "scripts/packaged_e2e.py",
+    "--executable",
+    "<checkout>\\dist\\desktop\\backend.exe",
+    "--public-url",
+    "https://example.com/"
+  ],
+  "executableSha256": "618efba6fa5442a747d44c99f1c1de97db575db8544fc63502f1c5659af6d46d",
+  "harnessSha256": "9a14c5aa349beb431e26533270441de105576bbae52b465ba613c53f30aa5945",
+  "importsOnly": false,
+  "privateRequests": 0,
+  "processes": [
+    {
+      "dataRoot": "isolated/app",
+      "kind": "packaged-backend",
+      "pid": 15624
+    },
+    {
+      "dataRoot": "isolated/app",
+      "kind": "packaged-backend",
+      "pid": 9876
+    }
+  ],
+  "scope": "Actual packaged backend and crawler imports; real public network, no real login/model/installer."
+}

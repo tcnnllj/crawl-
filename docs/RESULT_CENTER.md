@@ -1,61 +1,54 @@
-# Result Center
+# Result Center 与文件实例
 
-Result Center indexes each crawler run's output without moving or rewriting upstream files. SQLite owns task/result attribution; managed historical records come from immutable Evidence snapshots, while matched files remain the current verification source. Settings selects an owned `MediaCrawlerDesktop` result root; production defaults to AppLocalData. Legacy indexed roots remain readable. N06 routes development and packaged MediaCrawler execution through the same configured result root, and new tasks freeze engine identity/version; R13 is closed by that invariant. N07 adds one adapter-neutral external-engine contract without changing MediaCrawler's global output model.
+[架构入口](ARCHITECTURE.md) · [Evidence 契约](EVIDENCE.md)
 
-## Attribution
+Result Center 将任务输出索引为可查询的 ResultFile 实例，负责结果归属、预览、搜索和导出。SQLite 保存归属与元数据；托管历史内容来自 Evidence 快照，当前源文件用于完整性验证。
 
-`TaskScheduler` asks `ResultService` for a snapshot immediately before starting the CLI and another after the task becomes terminal. JSONL, JSON, and CSV snapshots include the valid record count as well as size and nanosecond mtime. A result file stores `start_record` and `record_count`, so two same-day tasks may safely reference disjoint ranges in the same upstream file. New Excel workbooks are indexed as metadata.
+## 结果归属
 
-Only files matching the task platform, crawler type, and requested format are candidates. Unchanged pre-existing files and ambiguous historical Phase 7 files are not backfilled. For an external engine, the only accepted additional candidate is the exact product-owned
-`<task-directory>/engine-output/records.jsonl`; it is indexed as `contents` and
-cannot point at a global result root or arbitrary sibling. Completed tasks remain completed if discovery fails; failed or cancelled tasks with new records are marked as partial results.
+调度在任务执行前后取得结果观察，将新文件或新增记录范围归属到任务。平台输出可能共享文件，实例保存起始记录与记录数量，不能将整份共享文件都视为单个任务输出。JSONL 使用逻辑记录序号，空行不计数；归属范围内的格式错误使整次证据捕获失败。
 
-## Storage
+结果文件实例的不可变 ID 对外称为 `datasetId`。任务 ID 和数据类型用于来源与筛选，不能替代实例标识；同一任务、同一类型可有多个独立数据集。
 
-Result Center was introduced in SQLite schema v2; the current product schema is v15 (v13 added source size/mtime metadata as a freshness hint, v14 added the irreversible managed/legacy classification authority, and v15 rebuilt Evidence ownership around ResultFile). Its result tables are:
+仅接纳匹配任务平台、执行模式和格式的候选输出，不猜测补录不明归属的历史文件。外部引擎仅使用任务专属 `engine-output/records.jsonl`。任务执行与结果状态分开：失败或取消任务可有部分结果，结果发现失败也不能反向修改已确定的执行状态。
 
-- `task_results`: one summary per task, including task/result status and discovery error;
-- `result_files`: indexed file, dataset type, format, metadata, record range, parse-error count, and `evidence_mode` (legacy/managed - the classification authority). Its immutable `id` is the sole Evidence instance namespace and is exposed by Result APIs as `datasetId`.
+## 存储与读取
 
-N09-RF restructures the Evidence layer on the same database (`evidence_versions` with immutable byte-span locators, `evidence_datasets`, `evidence_verifications`, `evidence_captures` manifest) and splits ResultService into explicit components (see [Evidence](EVIDENCE.md)). In v15 all three Evidence instance tables are keyed by that exact `ResultFile.id` / `datasetId`; `task_id` and `dataset_type` are provenance/filter columns only, never a singleton dataset namespace. Attribution, dataset indexing and open-folder behavior are unchanged. The single mode dispatch reads `result_files.evidence_mode`: `legacy` → LegacyResultReader (pre-N09 source reads, never verified history); `managed` → EvidenceReadService (preview/search/export always project from immutable snapshots; the current source only verifies integrity through EvidenceVerificationService); a corrupt mode value fails closed - there is no marker-based inference and no runtime fallback from managed to raw legacy reads.
+索引保存任务摘要、数据集类型、格式、记录范围和证据模式：
 
-When a v10–v14 row cannot be assigned to one of multiple same-task/type ResultFiles without guessing, v15 preserves its immutable history in a quarantine namespace. Every live candidate ResultFile remains `managed`, is displayed as `unverifiable`, and receives `EVIDENCE_MIGRATION_AMBIGUOUS`; it cannot be silently linked to a sibling dataset or exposed through a raw legacy fallback.
+- `managed`：预览、搜索和导出只从不可变快照投影，当前源文件仅用于校验。
+- `legacy`：未具备历史证据的旧数据可从受信来源读取，但不能声称历史完整性已验证。
+- 元数据缺失、损坏或模式未知：保持明确错误或不可验证状态，禁止托管数据静默回退原始文件。
 
-Exports are new sanitized files under `<effective-data-root>/tasks/<task-id>/exports/`; export does not modify raw crawler files. Creation validates the raw task root, `exports`, temporary file and final target at directory creation/write/replace boundaries, including Windows reparse/junction checks. The same boundary protects task snapshots/logs, result-folder opening and controlled deletion. Root ownership and the remaining non-handle-based TOCTOU window are documented in [SDD](../SDD.md).
+历史迁移无法证明唯一归属时，保留隔离历史，不能将证据连接到另一候选数据集。安全定位标识仍须经过受信根与路径校验，不独立授予文件访问权限。
 
-RF-FINAL uses `LocatorPersistencePolicy` for indexed paths and capture/verification locators. Normal persisted values are `locator-v1/<opaque-parent-digest>/<safe-leaf>`; resolution after restart matches only already trusted candidate directories and still applies path safety. The digest grants no filesystem permission. Credential-like filenames become blocked opaque locators, are reported as `EVIDENCE_LOCATOR_UNSAFE` with an unverifiable managed state, and cannot be resolved or read as raw fallback. Source files are left untouched. SchemaManager also safely converts existing v15 indexed locators on startup.
+## 格式与查询
 
-## Formats
+| 格式 | 当前范围 |
+| --- | --- |
+| JSONL | 共享逻辑记录解析与范围读取；空行忽略，非空非法行显式报告 |
+| CSV | 标准库按行读取，支持 UTF-8 BOM；导出对公式前缀安全转义 |
+| JSON | 读取列表或对象，解析仍需加载完整文档 |
+| Excel | 仅索引文件或工作簿元数据，不提供记录预览 |
 
-- JSONL: streamed line by line; malformed lines are skipped and counted.
-- CSV: Python standard-library `csv`, UTF-8 BOM accepted, streamed by row; exported cells beginning with spreadsheet formula prefixes are escaped with a leading apostrophe.
-- JSON: an upstream list or object; parsing requires loading the JSON document.
-- Excel: file/workbook metadata only. Preview is explicitly unavailable because the product has no Excel runtime dependency.
+记录包含基础标准化字段：身份、平台、类型、作者、内容、时间、互动指标和来源 URL。原始字段只通过脱敏表示暴露。预览默认每页 50 条，最多 200 条；搜索是标题、内容与作者字段的大小写无关包含匹配，尚无语义检索、研究排名或可信度评分。
 
-Preview defaults to 50 records and the API caps a page at 200. Search is a case-insensitive contains match across normalized title, content, and author fields. XHS content and comments receive small normalized projections while the sanitized raw record remains available in the record drawer.
+## Evidence 与分析
 
-## API and Desktop
+摘要和记录页返回证据模式、完整性状态及安全错误码，记录可携带版本来源锚点。已知状态为 `verified`、`changed`、`missing`、`parse_error`、`unverifiable`、`verification_required`、`legacy_unverifiable`；未知状态显示验证提示。
 
-Authenticated result endpoints are listed in [API Control Plane](API_CONTROL_PLANE.md).
+来源变化、缺失或重新排序不能覆盖历史快照。大小和修改时间相同不证明内容一致，摘要显示已验证之前需要检查当前源内容；JSONL 按有界字节定位，JSON/CSV 重读所属范围。合法追加不改变已捕获范围，但预览与计数仍有既有文件读取开销。
 
-The Desktop Result Center provides task summaries, content/comment tabs, server-side pagination/search, a normalized/raw drawer, JSON/JSONL/CSV export, and a Windows folder action. Task detail links to the matching result. Dataset summaries carry `evidenceMode`, `evidenceStatus`, `evidenceVersions`, and `evidenceErrorCode`; record pages carry `evidenceStatus` and `evidenceErrorCode`. The known status contract is `verified`, `changed`, `missing`, `parse_error`, `unverifiable`, `verification_required`, and `legacy_unverifiable`. A future/unknown status or mode is rendered as a visible needs-verification warning, never a green verified state. Export is enabled only for known mode/status with no evidence metadata error; missing files and discovery/parse/export errors use stable result error codes.
+归属或元数据异常时，分析在模型调用前拒绝不安全输入。界面只对已知模式、已知状态且无证据元数据错误的数据启用导出。来源变化提示与元数据故障分别处理；校验不提供数据库整体重写时的密码学防篡改保证。
 
-For the in-memory Agent loop, the allowlisted `get_task_status` tool can wait for a task through `TaskService` and reveal only sanitized dataset metadata (`datasetId`, type, format, record count). `query_results` and `analyze_dataset` still enforce the same task/dataset ownership through `ResultService`; the status tool never returns paths, raw records, or another task's data.
+兼容 AnalysisService 的分析与报告对象仍在内存中。显式 Research Kernel 则绑定精确 EvidenceVersion，把实际安全输入、模型调用账本、报告和引用持久保存在同一研究根下；重启后可通过研究工作台重新加载。已经绑定的 ResultFile 保留实例身份，重复保存结果元数据不会删除并重建文件记录。
 
-Managed records and summaries share `validate_capture_manifest()`. Contradictory capture IDs, task/dataset/type, schema/status, counts, ordinal ranges or version/snapshot provenance produce `unverifiable + EVIDENCE_METADATA_CORRUPT`, never verified. Complete `rawSanitized` must match its immutable hash. Proven correctly owned snapshots may remain visible with the degraded state; unprovable ownership fails closed. The UI disables export on metadata errors; a direct backend export can retain only proved snapshots and empty unsafe rows, never raw fallback. Analysis rejects corrupt metadata before model invocation. Consistency validation detects corruption, not a coordinated malicious rewrite of all database tables.
+## 导出与安全
 
-## Security and limits
+导出在已登记的任务目录下创建新的 JSON、JSONL 或 CSV 脱敏文件，不覆盖采集原始文件。Folder 操作只能打开受信根下已索引目录；数据集 ID 经仓库查询解析，不作为任意路径使用。
 
-Dataset IDs are repository lookups, never paths. Folder opening accepts only indexed directories below trusted result roots; exports accept only a repository-known task directory below a registered data root's `tasks` directory. Controlled paths first reject raw-root/ancestor/target reparse points, then verify canonical containment and revalidate mutation boundaries. Preview and export recursively redact exact credential fields, separated sign/signature suffixes, URL tokens and proxy credentials without treating ordinary words such as `design` or `assignment` as secrets.
+写入、替换、打开和删除操作校验应用所有权、路径包含关系及 Windows reparse/junction 边界。自选存储父目录使用新建、已登记的应用专用子根；同名、遗留或未登记目录不能推断为应用所有。当前仍存在非句柄级的检查与使用时间窗口。
 
-Data clearing requires application ownership, not just path trust. User-selected storage parents get a freshly created, registered `MediaCrawlerDesktop` child root with `.mediacrawler-owner.json` and matching root ID; existing same-name, legacy or unowned platform-like directories are preserved and counted in the clear plan instead of recursively deleted. Marker and registration are revalidated immediately before recursive deletion.
+模型和平台凭据不进入数据集、快照或导出。外部引擎元数据经有界安全投影与脱敏，超限输入在持久化前拒绝。
 
-External-engine metadata is projected once under finite SafeSerializer budgets before `engine-output/records.jsonl` is written. Truncated metadata and output above 64 KiB are rejected through `ENGINE_OUTPUT_ERROR`; partial safe projections cannot become verified Evidence. Lifecycle, Selector and runtime installation behavior are unchanged. Current status is `N09_IMPLEMENTATION=REMEDIATED_PENDING_REVIEW`, `N09_STATUS=N09_RF_FINAL_REMEDIATION_PENDING_INDEPENDENT_REVIEW`, `V2_7_PASS=NO`, `COMMERCIAL_RELEASE_READY=NO`; next work is N09-RF independent review. See [the final blocker report](N09_RF_FINAL_BLOCKER_REMEDIATION.md).
-
-The scheduler prevents concurrent crawler tasks, and N09 adds per-record canonical fingerprints plus immutable Evidence snapshots; N09-RF turns the invariants into structural guarantees: preview/search/export for managed datasets always project historical content from the immutable snapshot (the current source only feeds EvidenceVerificationService), so a replaced, reordered or truncated source is surfaced as `changed` / `missing` (with snapshot content) instead of being served silently as the historical task's content. Managed metadata loss (marker/manifest/verifications deleted, repository faults) never demotes a dataset to a raw legacy read - it stays managed with an honest degraded state or fails closed with a safe error. JSONL byte-span verification reads only the captured spans (`seek(byteStart)` + exact span), so an appended tail of any size is never parsed. Pre-N09 datasets report `legacy_unverifiable` and are never presented as verified historical evidence. R04=REFACTORED_PENDING_INDEPENDENT_REVIEW; see [Evidence](EVIDENCE.md). All JSONL consumers share ONE logical-record contract: blank lines are not records and never create ordinal gaps; malformed non-blank lines surface as parse failures with their physical line for diagnostics; task-owned spans are defined over logical ordinals, and a malformed line inside the owned span fails the whole dataset capture (0 evidence rows, `parse_error`) - capture is never best-effort. The dataset marker is the authoritative dataset-level state: a re-capture takes its worst current observation, so changed/unverifiable or failed input cannot be masked by older verified rows (those snapshots stay readable but the dataset is honestly not verified). Source size/mtime is only a freshness/invalidation hint: stat equality never proves verified. A `verified` summary requires bounded content verification of the owned span/range; unavailable bounded verification yields `verification_required` or `unverifiable`, and missing files report `missing` with no scan. There is no file watcher, background worker or historical import; JSON preview remains document-sized.
-
-## Real Desktop smoke — 2026-08-23
-
-Two Tauri-owned Backend runs used XHS Search with comments, visible managed browser mode, and three requested contents each. Both completed with exit code 0. Each result contained 3 contents and 30 comments. The same daily files were used, while SQLite ranges were non-overlapping: contents `5..7` then `8..10`; comments `0..29` then `30..59`.
-
-The real Tauri WebView then entered Result Center, displayed the content/comment tabs, rendered exactly three content rows, opened a sanitized raw-record drawer, and completed a UI export. Pagination, JSON/JSONL/CSV export, folder opening, SQLite v2 restart recovery, managed browser cleanup, and normal Desktop shutdown also passed. The seven unrelated Chrome/Edge PIDs were unchanged. No upstream source, dependency, test, or documentation file changed; only normal real-run output/profile state was written.
+接口见 [API_CONTROL_PLANE](API_CONTROL_PLANE.md)，历史读取与验证语义见 [EVIDENCE](EVIDENCE.md)。

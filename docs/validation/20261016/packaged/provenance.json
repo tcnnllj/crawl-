@@ -1,0 +1,17 @@
+{
+  "executableSha256": "618efba6fa5442a747d44c99f1c1de97db575db8544fc63502f1c5659af6d46d",
+  "originalRunId": "20261016T015402Z-1f6e4145",
+  "redactions": [
+    "Temporary runtime root → <isolated>",
+    "Local checkout root → <checkout>"
+  ],
+  "sourceArtifactSha256": {
+    "backend-1.log": "c5f8f2b2fd5b6a2d03bb705ecbe3d785c278e076b5a101dc37fb20862df7080a",
+    "backend-2.log": "c2e875996dd05f48be7fc1163e9666593c2f0be7abc5a701739c0e1848ca603d",
+    "crawler-help.log": "c8df7cb54887400a901be20351012307b3610485fb00c20daff9bb1074d4370a",
+    "evidence-manifest.json": "933adb69cc8b2ee1a2955ac4057eee22031cc1a3cd190af20bb56b85dacd2e55",
+    "http-trace.json": "4e09ddc455fbcfa8156631d009a73bc3b307d443f4a3392f515f08cd16df5e40",
+    "sha256.json": "dc93fe6391eb3658db0476399232940fab3dc5d987e05b76f4748f725b0e9683",
+    "verdict.json": "86f19950c21f906f4568e6b5264975406eaf4068d439961b9ab4fbcf30b1fecd"
+  }
+}

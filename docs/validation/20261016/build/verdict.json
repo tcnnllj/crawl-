@@ -1,0 +1,49 @@
+{
+  "date": "2026-10-16 Asia/Shanghai",
+  "commands": [
+    "scripts/build_tauri_portable.ps1",
+    "uv lock --check --quiet",
+    "uv lock --project packaging --check --quiet",
+    "scripts/build_backend_sidecar.ps1 -VerifyOnly"
+  ],
+  "buildResult": "PASS",
+  "files": {
+    "dist/desktop/backend.exe": {
+      "sha256": "618efba6fa5442a747d44c99f1c1de97db575db8544fc63502f1c5659af6d46d",
+      "bytes": 52801788
+    },
+    "dist/desktop/mediacrawler-desktop.exe": {
+      "sha256": "f0017c19eddff4280af912b71796d0550e6b43c3fbf11471592a3e45ca6c1bdc",
+      "bytes": 8724480
+    },
+    "dist/desktop/engine/runtime-manifest.json": {
+      "sha256": "e2b3fa70f67a4c234b1326ef517d842eb1dc49e909974ccb1ae0c0dc245f40fd",
+      "bytes": 15529
+    },
+    "pyproject.toml": {
+      "sha256": "b8dc49158dc1233d7e1bc745c15fc8fbca7f55df1ab6cccc3d4b20508e4e60ab",
+      "bytes": 385
+    },
+    "uv.lock": {
+      "sha256": "2735af084ab7f4a100dfbfe17412695b45b6c51e1650ad6324d1d2ec4aacd3c3",
+      "bytes": 926702
+    },
+    "packaging/pyproject.toml": {
+      "sha256": "507638dbb4b1b42f36f582b8c0f81800cfea305975532ae5975941d17eeb78a0",
+      "bytes": 353
+    },
+    "packaging/uv.lock": {
+      "sha256": "3d5e20f6c47aef56516eea308ad8496115c84f58f1ba5e172dea13e384236c5e",
+      "bytes": 298293
+    },
+    "scripts/build_backend_sidecar.ps1": {
+      "sha256": "4926e699207071f78772508b124f9dccb64bb676eb8d8f9baa2a64c7d9d6340f",
+      "bytes": 12176
+    },
+    "scripts/build_tauri_portable.ps1": {
+      "sha256": "ed9d010dbd7d59cf2fbb492ef5d7918c7bf320973a79d347c862f1f761a6a902",
+      "bytes": 1919
+    }
+  },
+  "scope": "Build only; native Tauri UI and installer not exercised. Actual packaged backend is verified separately."
+}

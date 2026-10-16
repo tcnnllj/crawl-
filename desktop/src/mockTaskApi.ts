@@ -1,5 +1,6 @@
 import { ApiError, aiCapabilities, engineLifecycleBusy, type AgentRunRequest, type AgentRunResponse, type AiCapability, type AiCapabilitySnapshot, type AiConnection, type AiConnectionInput, type AiConnectionUpdate, type AiModelConnectionResult, type AiModelCredentialStatus, type AiModelProfile, type AiModelProfileInput, type AiModelProvider, type AiProviderPreset, type AppSettings, type CreateTaskRequest, type DataClearSummary, type Diagnostics, type DiagnosticsReport, type EngineCatalogEntry, type EngineDefinition, type HealthResponse, type PlatformDefinition, type PlatformSession, type Research, type ResearchCreateRequest, type ResearchCreateResponse, type ResearchPage, type ResultExport, type ResultRecord, type ResultRecordPage, type SettingsUpdate, type Task, type TaskEvent, type TaskLog, type TaskResult, type TaskStatus } from "./task";
 import type { TaskApiClient, Unsubscribe } from "./taskApi";
+import type { ResearchKernelDetail, ResearchAction, ResearchActionInput } from "./task";
 
 type Subscriber = (event: TaskEvent) => void;
 
@@ -522,6 +523,7 @@ export class MockTaskApiClient implements TaskApiClient {
     // Fingerprint the user's request, never a mutable resolved default.
     const requestedIds = request.allowedEngineIds ? [...new Set(request.allowedEngineIds)].sort() : null;
     const canonicalRequest = JSON.stringify({
+      mode: request.mode ?? "legacy",
       question: request.question, depth: request.depth, connectionId: request.connectionId ?? null,
       allowedEngineIds: requestedIds ?? [],
     });
@@ -544,10 +546,11 @@ export class MockTaskApiClient implements TaskApiClient {
     const timestamp = now();
     const researchId = `research_mock_${String(++this.researchSequence).padStart(4, "0")}`;
     const research: Research = {
+      mode: request.mode ?? "legacy",
       researchId,
       question: request.question,
       depth: request.depth,
-      state: "queued",
+      state: request.mode === "explicit" ? "paused" : "queued",
       phase: "planning",
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -585,6 +588,16 @@ export class MockTaskApiClient implements TaskApiClient {
 
   async getResearch(id: string): Promise<Research> {
     return copyResearch(this.requireResearch(id));
+  }
+
+  async getResearchKernel(id: string): Promise<ResearchKernelDetail> {
+    this.requireResearch(id);
+    return { plan: null, bindings: [], modelRuns: [], report: null };
+  }
+
+  async researchAction(id: string, _action: ResearchAction, _input?: ResearchActionInput): Promise<unknown> {
+    this.requireResearch(id);
+    throw new ApiError("RESEARCH_REAL_BACKEND_REQUIRED", "请在桌面应用连接真实后端执行研究。", 409);
   }
 
   async cancelResearch(id: string): Promise<Research> {
@@ -1086,9 +1099,16 @@ const mockPlatforms: PlatformDefinition[] = [
   mockPlatform("wb", "微博", 10, ["search", "detail"], { search: "关键词", detail: "微博 ID" }),
   mockPlatform("tieba", "百度贴吧", 10, ["search", "detail", "creator"], { search: "关键词", detail: "帖子 ID / 帖子链接", creator: "作者 portrait ID / 主页链接" }),
   mockPlatform("zhihu", "知乎", 20, ["search", "detail"], { search: "关键词", detail: "回答 / 文章 / 视频链接" }),
+  {
+    ...mockPlatform("web", "公开网页", 1, ["detail"], { detail: "公开网页 URL（每行一个）" }, 3),
+    loginMethods: [], browserModes: ["managed"],
+    capabilities: { search: false, detail: true, creator: false, comments: false, subComments: false, media: false },
+    limits: { minItems: 1, maxItems: 10 },
+    result: { datasets: ["contents"], formats: ["jsonl"] },
+  },
 ];
 
-const mockAccounts: PlatformSession[] = mockPlatforms.map((platform, index) => ({
+const mockAccounts: PlatformSession[] = mockPlatforms.filter((platform) => platform.loginMethods.length).map((platform, index) => ({
   platform: platform.id,
   platformName: platform.name,
   profileId: `cdp_${platform.id}_user_data_dir`,

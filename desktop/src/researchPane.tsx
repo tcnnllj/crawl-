@@ -1,7 +1,9 @@
 import { Alert, Button, Card, Checkbox, Descriptions, Form, Input, Radio, Space, Tag, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { ApiError, type EngineDefinition, type Research, type ResearchCreateRequest, type ResearchDepth, type ResearchPhase, type ResearchState } from "./task";
 import { useTaskApi } from "./taskApi";
+import { ResearchKernel } from "./researchKernel";
 
 const stateLabels: Record<ResearchState, string> = {
   queued: "排队中", running: "运行中", paused: "已暂停", completed: "已完成",
@@ -33,6 +35,7 @@ function safeResearchError(reason: unknown): string {
 /** A thin persistent Research control surface; all runtime state belongs to the server. */
 export function ResearchPane() {
   const api = useTaskApi();
+  const [search, setSearch] = useSearchParams();
   const [engines, setEngines] = useState<EngineDefinition[]>([]);
   const [items, setItems] = useState<Research[]>([]);
   const [research, setResearch] = useState<Research | null>(null);
@@ -40,13 +43,13 @@ export function ResearchPane() {
   const [depth, setDepth] = useState<ResearchDepth>("standard");
   const [explicit, setExplicit] = useState(false);
   const [allowedIds, setAllowedIds] = useState<string[]>([]);
-  const [researchId, setResearchId] = useState("");
+  const [researchId, setResearchId] = useState(search.get("research") ?? "");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [unknownOutcome, setUnknownOutcome] = useState(false);
   const mounted = useRef(false);
   const generation = useRef(0);
-  const selectedId = useRef<string | null>(null);
+  const selectedId = useRef<string | null>(search.get("research"));
   const inFlight = useRef(false);
   const originalRequest = useRef<ResearchCreateRequest | null>(null);
 
@@ -73,10 +76,27 @@ export function ResearchPane() {
     return () => { mounted.current = false; generation.current += 1; };
   }, [refresh]);
 
+  useEffect(() => {
+    const id = search.get("research");
+    if (id === selectedId.current) return;
+    selectedId.current = id;
+    setResearchId(id ?? "");
+    setResearch(null);
+    void refresh();
+  }, [search, refresh]);
+
+  const changing = research?.state === "running" || research?.ownedTasks.some((task) => !["completed", "failed", "cancelled"].includes(task.status));
+  useEffect(() => {
+    if (!changing) return;
+    const timer = window.setInterval(() => void refresh(), 2_000);
+    return () => window.clearInterval(timer);
+  }, [changing, refresh]);
+
   const load = (id: string) => {
     if (inFlight.current || !id.trim()) return;
     selectedId.current = id.trim();
     setResearchId(id.trim());
+    setSearch({ research: id.trim() });
     setResearch(null);
     void refresh();
   };
@@ -91,6 +111,7 @@ export function ResearchPane() {
         return;
       }
       request = {
+        mode: "explicit",
         question: question.trim(), depth, idempotencyKey: `research-ui-${crypto.randomUUID()}`,
         ...(explicit ? { allowedEngineIds: [...allowedIds] } : {}),
       };
@@ -107,6 +128,7 @@ export function ResearchPane() {
       setUnknownOutcome(false);
       selectedId.current = created.researchId;
       setResearchId(created.researchId);
+      setSearch({ research: created.researchId });
       setResearch(null);
       await refresh();
     } catch (reason) {
@@ -126,8 +148,8 @@ export function ResearchPane() {
   };
 
   const locked = submitting || unknownOutcome;
-  return <Card className="section-card" title="持久 Research" extra={<Button onClick={() => void refresh()}>刷新 Research</Button>}>
-    <Typography.Paragraph type="secondary">使用服务端默认 API 连接。研究创建后可重新查询，允许引擎范围在创建时保存。</Typography.Paragraph>
+  return <Card className="section-card" title="研究工作台" extra={<Button onClick={() => void refresh()}>刷新研究</Button>}>
+    <Typography.Paragraph type="secondary">从问题开始，依次生成计划、采集材料、分析证据并保存报告。创建研究不会自动调用模型或启动采集。</Typography.Paragraph>
     {error && <Alert className="status-alert" type="error" showIcon title={error} />}
     {unknownOutcome && <Alert className="status-alert" type="warning" showIcon title="创建结果尚未确认；重试会使用原请求，避免重复创建。" action={<Button loading={submitting} onClick={() => void create(true)}>重试原请求</Button>} />}
     <Form layout="vertical" onFinish={() => void create()}>
@@ -152,7 +174,7 @@ export function ResearchPane() {
           {explicit && <Typography.Text type="secondary">勾选表示允许范围；实际执行仍由服务端检查安装、启用、健康和请求能力。</Typography.Text>}
         </Space>
       </Form.Item>
-      <Button type="primary" htmlType="submit" loading={submitting} disabled={locked} onClick={(event) => { event.preventDefault(); void create(); }}>创建 Research</Button>
+      <Button type="primary" htmlType="submit" loading={submitting} disabled={locked} onClick={(event) => { event.preventDefault(); void create(); }}>创建研究</Button>
     </Form>
     <Typography.Title level={5}>已有 Research</Typography.Title>
     <Space wrap>{items.map((item) => <Button key={item.researchId} disabled={submitting} onClick={() => load(item.researchId)}>打开 {item.researchId}</Button>)}</Space>
@@ -163,13 +185,15 @@ export function ResearchPane() {
     {research && <section aria-label="Research 详情" className="section-card">
       <Descriptions bordered size="small" column={1} items={[
         { key: "id", label: "Research ID", children: research.researchId },
-        { key: "state", label: "状态", children: stateLabels[research.state] },
+        { key: "state", label: "状态", children: research.mode === "explicit" && research.state === "paused" ? "等待下一步操作" : stateLabels[research.state] },
         { key: "phase", label: "阶段", children: phaseLabels[research.phase] },
         { key: "question", label: "问题", children: research.question },
         { key: "engines", label: "创建时允许引擎", children: research.allowedEngineIds === null
           ? "历史记录未保存允许引擎快照，无法确定创建时范围。"
           : <Space wrap>{research.allowedEngineIds.map((id) => <Tag key={id}>{id}</Tag>)}</Space> },
       ]} />
+      {research.mode === "explicit" ? <ResearchKernel key={research.researchId} research={research} onRefresh={refresh} />
+        : <Alert className="status-alert" type="info" title="旧版自动研究" description={research.resultText ?? "此记录保留旧版 Agent 的执行方式与历史。"} />}
     </section>}
   </Card>;
 }

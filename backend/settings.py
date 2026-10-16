@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -767,6 +768,11 @@ class SettingsService:
         }
 
     def clear_data(self) -> dict[str, int]:
+        guard = self._research_service.data_clear_guard() if self._research_service else nullcontext()
+        with guard:
+            return self._clear_data()
+
+    def _clear_data(self) -> dict[str, int]:
         if (
             self.task_service.scheduler.active_task_id
             or self.task_service.repository.oldest_queued()
@@ -812,6 +818,10 @@ class SettingsService:
             raise SettingsError("DATA_CLEAR_FAILED", "Application data could not be fully removed.", 500) from exc
 
         with self._lock, self._connect() as connection:
+            connection.execute("DELETE FROM research_reports")
+            connection.execute("DELETE FROM research_plans")
+            connection.execute("DELETE FROM model_runs")
+            connection.execute("DELETE FROM research_evidence_bindings")
             connection.execute("DELETE FROM result_files")
             connection.execute("DELETE FROM task_results")
             connection.execute("DELETE FROM evidence_versions")
@@ -846,6 +856,13 @@ class SettingsService:
     def apply_task_defaults(self, request: CrawlerRequest) -> None:
         settings = self.get()
         definition = get_platform_adapter(request.platform).definition
+        if request.platform == "web":
+            # Public retrieval never inherits the user's browser session or proxy.
+            request.browser_mode = "managed"
+            request.proxy_mode = "none"
+            request.proxy_url = ""
+            get_platform_adapter(request.platform).validate_request(request)
+            return
         if "max_items" not in request.model_fields_set:
             minimum = definition.search_min_items if request.crawler_type == "search" else 1
             request.max_items = min(definition.max_items, max(minimum, settings.advanced.default_max_items))
@@ -1005,6 +1022,7 @@ class SettingsService:
                 "exists": bool(browser_data and (browser_data / get_platform_adapter(definition.id).managed_profile).is_dir()),
             }
             for definition in list_platforms()
+            if definition.login_methods
         ]
 
     @staticmethod

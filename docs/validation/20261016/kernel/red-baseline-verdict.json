@@ -1,0 +1,134 @@
+{
+  "mode": "baseline",
+  "command": [
+    ".venv/Scripts/python.exe",
+    "scripts/kernel_e2e.py",
+    "--baseline"
+  ],
+  "sourceSha256": {
+    "backend/account.py": "b2a3286f5a3c965a318ff25353814702080c54dee689cb731df27ac6aebe18a5",
+    "backend/agent_runtime.py": "a167ce769782fe8753f03de7c8cbed6b645169ce1e9f686f7f3fcf0cddbe10fd",
+    "backend/analysis_service.py": "fabc084f2074833e818ff869aa1e0a5a163533eba392c4d9d0b51b31afc65e01",
+    "backend/api.py": "11d27ff45d2700cc6e58d23479851620746bf67b75f40eac5fed75aa37f428b9",
+    "backend/capability_probe.py": "d1fed76a9b1f1011be01ca74f697c00611e1b2267225443b603a5a9dc1c5714b",
+    "backend/contract.py": "f86a08e88c66dda6029c873afc5b59039a6e1506170a48dfc1c99819bf4aa41b",
+    "backend/crawl4ai_worker.py": "a1f14f92f81011f83dc1c8c99f01ba979e1fc75371a82ae3fd34586ce981e157",
+    "backend/credential_store.py": "52f2ae5802123eaeba72154dade3321d2c653d886cfd79a2cafd9591612a1a15",
+    "backend/engine.py": "208ee391b7374d05478727764d5495bf07f0e48646524d9d9b48f29e97aa74c3",
+    "backend/events.py": "717d6e75eed2a7e02c4f2560b4ede559a27a0d94bc09595467e2c33b172cde66",
+    "backend/evidence.py": "e3c0d27c4e0d03943fdd62f01d1e1f61bed01c7cf144461be0765557a615c5b7",
+    "backend/evidence_capture.py": "fe94a2b9bcbc164f829c8159bd8d7f0d03dc45b29cea0bb00b3a87760621a553",
+    "backend/evidence_identity.py": "28320533057a9b4074ac1c9ad711a02f95c223241f0ed58556ceee4904c5c3ca",
+    "backend/evidence_read.py": "b7f066013f9819381f5e8f1e4272fa1d226314957640c1897529858100c30600",
+    "backend/evidence_repository.py": "0241c11767954dc9c0a7a3c5ad99ea3aeb9fce5f909ddcd86b32529f093b2ffb",
+    "backend/evidence_verify.py": "0b80e8b03793d3acc70f3b3deee22d049ba79507b360792131f45924d1d0da4c",
+    "backend/jsonl_records.py": "eb7005f8f59a2e25e318c698cf903efdfe13e9926f2cd4e8782a11d72891adf5",
+    "backend/legacy_reader.py": "c191adcb210780477a2f68521ea9bb2de71e756ee6dab8dd11418bea1655cf4c",
+    "backend/locator_policy.py": "7881149650803b1275fd20fa1fa3e69bcc0ea2017207c2d366dc4bafc7f293a2",
+    "backend/model_adapter.py": "cc748d8f6912fdf0fcef7c432358d03d536e6fd83475f17dfc2785d293071080",
+    "backend/model_capabilities.py": "79546d7a7aaf78350b429a4697be62286006f824effeb7f8f6f186f18a42ee10",
+    "backend/model_catalog.py": "335af11f5f9c523a8a136ef2086c621a0e671f2ee3966ebdbc0ab57c8735a48a",
+    "backend/model_router.py": "4a03dc22c1b16e001c30ce16021d800adc2fff47874f1a700591c91161c217a8",
+    "backend/model_settings.py": "4a927f5c14d6b0e034b4537723fc20a6c564df3442c2b35615aa312242d307e7",
+    "backend/model_settings_types.py": "226e1772502aab85270f1bcfce74822f18d4af668b85eccf311d58c90d76e9c1",
+    "backend/path_safety.py": "e2cb499870f8d60bdc8c844023739f121f985118296c1f9c93e9b9cc81aac540",
+    "backend/platforms.py": "33849162a8b694c7c358b3b9f58e22548f3a99824e32de3888ddfb1049adda3c",
+    "backend/record_readers.py": "1597ea13f3819232159399adbfaedde69d8ff41fc68b3d0ff3df67adebaa3aa1",
+    "backend/redactor.py": "1714e1e8a6d5ee7b9b686ddd2e13c9e559a041cb1b9b20d5fe26679f5e87f147",
+    "backend/research.py": "fadf93472a517b955162cc330aba6e77926f24e9c9cf404768d13ab8db0885db",
+    "backend/result.py": "a15580b77d9d75762a0cfc7e8eee886cd3a17bae8a308609511c8e061f301a5b",
+    "backend/result_discovery.py": "781789de26b4da8c6afa96614fa64e358fff57888b1f2d777cad50e1582012b5",
+    "backend/result_repository.py": "506f71f73279f4f76745449d15a3353c011d9ab03bd132fa61629dc38cac5d06",
+    "backend/result_service.py": "e3ef7f71cb04bc3bb67e6bf5d47ae5f7b5772e357b6eff6cc5cc791475d8d555",
+    "backend/runtime.py": "7995e3f47ec0e8eb838cc12eea1cfe404e12da5353858a65d57a9602e94582f6",
+    "backend/safe_serializer.py": "6236e0b4ceaf2c1c5e71e6fea496ff7b9911df99b09e5c4205c02e9575ff22de",
+    "backend/schema_manager.py": "029c63f669696f9a5f123ab63f8e3ea4a014a3a181baa26d0faf82df7787bc68",
+    "backend/settings.py": "d8dbe08e07806504c76f26104ed66ad4d9d11399497735571bdfd30868c113f1",
+    "backend/task.py": "80ed51354781c0b257e1c452fef31fe6e52e3fe6cab8fa343ee95a3bbe78e637",
+    "backend/task_repository.py": "66dfb092bee2647f693663f1d8e9d0f543c63e3a34796e25861fba93cabb4f1c",
+    "backend/task_service.py": "ff83b3ec53cfa7d194e8aa5a5393bc33a54be23674f9954c6aa64206e4acab2f",
+    "backend/tool_registry.py": "70f98bea04311dad2db4b909966836d54fc093ec8ae80ca2527d3748127a82e4",
+    "backend/web_crawl.py": "94317c6bf5c8ce40d240f1305e96a42b7fc46f3738202d2fa89bbafa8c170492",
+    "backend/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "scripts/backend_sidecar.py": "af4b497a2d208e62d7ab9fa0a84a91b3ac6a05a58dfdceeebe7948bf1515bd8e",
+    "scripts/collection_acceptance.py": "ca606c54390cf62f728376fbf3497f90526306965558c8152ae55f3fa99394a3",
+    "scripts/collection_e2e.py": "429b2fa0f7de3d18d1f6d2faa3bc0f9979ac67747209f9a748f5b6caae340b28",
+    "scripts/collection_e2e_fixture.py": "7fdcf269a661b72ea72c16382ebb2817f712c663fd0859c92c7b73914c515d36",
+    "scripts/kernel_e2e.py": "86c7dde1ef1ba1fb97860d225b0ebfac485f4d456601c0ba4d6626b758850ac9",
+    "scripts/kernel_e2e_fixture.py": "33f27ed0070b7f77e1392eebf39dbef42797a3cff4e8fc3bd6ec8cd21a18f511",
+    "scripts/n07_e2e.py": "d58a9f18a5e24125bf06757acd9d6b82cc614995103d79317d2cb0dbcb26b030",
+    "scripts/n08_e2e.py": "0f1cbf9a61fc0c490b5bd19f7363d5e9bd526814cc8a85b20195fb89158d675e",
+    "scripts/n09_e2e.py": "8cf60c655cecc69b0829d2a17362df12ba79ddba6aa0fc3e71835ecd463378eb",
+    "scripts/n09_refactor_e2e.py": "239719f1d091a8373c26aa06ee3e81ff20835cca61143a3e29448d9978178053",
+    "scripts/n09_rf_final_e2e.py": "af80436ef1998cbcf20e0b8d6b8e8662fb64f43265cb1a42841413827da2cdc1",
+    "scripts/r04_repro_baseline.py": "45b3900e24639171e21c6fce2ccc17c3e1c1aea90c959ea35540a70c59934e6d"
+  },
+  "matrixSha256": "3340c29336aa93c05adb2c412e9475053113da1221e4fcf50748e76e54abcd1e",
+  "processes": [
+    {
+      "pid": 19904,
+      "database": "isolated/app.db"
+    }
+  ],
+  "databaseSha256": "da81de030c99c4dd855483ed8f282879feaec149012462be9b8fa197c4c668a2",
+  "cases": {
+    "CF-01": {
+      "status": "FAIL",
+      "observed": {
+        "httpStatus": 400,
+        "body": {
+          "error": {
+            "code": "INVALID_INPUT",
+            "message": "Invalid request."
+          }
+        }
+      }
+    },
+    "CF-02": {
+      "status": "NOT_RUN"
+    },
+    "CF-03": {
+      "status": "NOT_RUN"
+    },
+    "CF-04": {
+      "status": "NOT_RUN"
+    },
+    "CF-05": {
+      "status": "NOT_RUN"
+    },
+    "CF-06": {
+      "status": "NOT_RUN"
+    },
+    "A-01": {
+      "status": "NOT_RUN"
+    },
+    "B-01": {
+      "status": "NOT_RUN"
+    },
+    "C-01": {
+      "status": "NOT_RUN"
+    },
+    "D-01": {
+      "status": "NOT_RUN"
+    },
+    "D-02": {
+      "status": "NOT_RUN"
+    },
+    "E-01": {
+      "status": "NOT_RUN"
+    },
+    "F-01": {
+      "status": "NOT_RUN"
+    },
+    "G-01": {
+      "status": "NOT_RUN"
+    },
+    "G-02": {
+      "status": "NOT_RUN"
+    },
+    "G-03": {
+      "status": "NOT_RUN"
+    }
+  },
+  "scope": "Red baseline only: real HTTP and separate backend process with isolated SQLite. Remaining full matrix NOT_RUN."
+}

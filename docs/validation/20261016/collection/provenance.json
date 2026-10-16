@@ -1,0 +1,48 @@
+{
+  "sourceArtifact": "data/collection-e2e/20261014T045614Z-eab403d7",
+  "archivedOn": "2026-10-16",
+  "contractSha256": "2c9fcf2155e1b581655a711726703d1852cfd9d6e1ae982e7c56c74d67d234a4",
+  "sourceChangesSinceRun": [
+    {
+      "file": "backend/research.py",
+      "atRunSha256": "c22ddde0e0641ecacb720e710e577955dbafbee4e095b0a5b35492f063829068",
+      "currentSha256": "cd156ab872f4b87a5707db0639a9cb261cec40af24cfdd5ddefce767486723ad"
+    },
+    {
+      "file": "backend/research_kernel.py",
+      "atRunSha256": "8d5de9542fe50608206a73227ffd4f00d6cc3919c86cb07a577fe59d61d27daa",
+      "currentSha256": "f76c979d4a873c0fe101503a957cf30c38c572f5048d857a39c490f77e91e19d"
+    },
+    {
+      "file": "backend/research_repository_kernel.py",
+      "atRunSha256": "8f84162c27b22c9f01eb2eb27a0425b2065717e7f471e03245d589c0d80d53e5",
+      "currentSha256": "fa90f83b86a50b72fd77d8079b2f314a04d83e6e904ded76953a41a1f4c7b097"
+    },
+    {
+      "file": "backend/result_service.py",
+      "atRunSha256": "e3ef7f71cb04bc3bb67e6bf5d47ae5f7b5772e357b6eff6cc5cc791475d8d555",
+      "currentSha256": "e091bcd15c898e1e488c5bae39d139e3689f074f849b2da04b471e5edbff567c"
+    },
+    {
+      "file": "backend/schema_manager.py",
+      "atRunSha256": "11e424cab51d15e17b5bac44b419979145b0e3747bb5cdc9cccb3c0899c5b24d",
+      "currentSha256": "b3ae6aee660eb9c9ce666894c3e7d5e01d729f737332f107ac2b07ddfc311f6f"
+    },
+    {
+      "file": "scripts/kernel_acceptance.py",
+      "atRunSha256": "7003295059fdd18d406e1406f5117bff9e59f791d056871c5641ed4cd2e33ab5",
+      "currentSha256": "a011d22f98bdd2a116766835e1543ec80844258b0c8985736f2d90a9a2235176"
+    },
+    {
+      "file": "scripts/kernel_e2e_fixture.py",
+      "atRunSha256": "9c8f4bae1a160a89b164d615aa87de274d1f7c9268b2a83e3e4d1c7babed2cf5",
+      "currentSha256": "0a1b5d97180fd9b9c318f16d268b91ed76edf58821c7b610ff4128829a38cf49"
+    },
+    {
+      "file": "scripts/n07_e2e.py",
+      "atRunSha256": "d58a9f18a5e24125bf06757acd9d6b82cc614995103d79317d2cb0dbcb26b030",
+      "currentSha256": "0d0fe68d6f0a7d352381c97094160a5bbb88505997210413f793c648571c4b4c"
+    }
+  ],
+  "notes": "Original verdict and original-artifact-sha256 are unchanged. Summary trace replaces full responses with canonical JSON hashes; complete trace remains in the local source artifact. No SQLite database or browser profile is included."
+}

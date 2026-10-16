@@ -548,6 +548,7 @@ class TaskService:
         operation_fingerprint: str | None = None,
         max_collection_tasks: int | None = None,
         require_research_running: bool = False,
+        apply_defaults: bool = True,
         allowed_engine_ids: tuple[str, ...] | list[str] | None = None,
     ) -> CrawlerTask:
         if not self._accepting:
@@ -560,7 +561,7 @@ class TaskService:
                 return existing
         if auto_start and self._busy_check():
             raise TaskBusyError("An account operation is currently running.")
-        if self._defaults_resolver:
+        if apply_defaults and self._defaults_resolver:
             self._defaults_resolver(request)
         request = get_platform_adapter(request.platform).create_task(request)
         await self._ensure_started()

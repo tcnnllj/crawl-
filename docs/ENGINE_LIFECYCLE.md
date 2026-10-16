@@ -1,277 +1,74 @@
-# Optional engine lifecycle (N07)
+# 采集引擎生命周期与执行边界
 
-This document is the implementation contract for optional engines.  It is
-written before the lifecycle code and E2E proof so that failure handling is a
-design input, not a retrofit.  It is updated for the remediated runtime under
-acceptance:
-the optional engine is a hash-pinned Python wheel executed by a dedicated,
-product-owned Windows Embedded Python runtime, never a standalone executable.
+[架构入口](ARCHITECTURE.md)
 
-## Candidate decision
+采集引擎是执行信息获取任务的可替换实现。平台定义与引擎适配器分离，使研究编排按能力选择工具，而不依赖某个采集程序的参数、日志或部署形式。本专题记录当前引擎契约。
 
-The first optional engine is `yt-dlp` `2026.08.19`, restricted to Windows
-x64.  It provides an independent, account-free Bilibili `detail` path that
-overlaps with the bundled MediaCrawler engine.
+## 平台与引擎分离
 
-| Candidate | Fit for an independent Bilibili detail engine | Runtime cost | Decision |
-| --- | --- | --- | --- |
-| yt-dlp (official PyPI wheel + product-owned Embedded Python) | Native Bilibili extractor and structured metadata output | One pinned Python runtime archive + one pinned wheel | Selected |
-| yt-dlp (official Windows standalone executable) | Same extractor, different distribution | One hash-pinned executable, but its PyInstaller bundle carries GPLv3-or-later components | Rejected after the executable-bundle license boundary was found |
-| Crawl4AI | General browser crawler, not a Bilibili semantic extractor | Python, Playwright, Chromium, and many transitive packages | Rejected for first integration |
-| Scrapling | General HTTP/browser fetching, not a Bilibili semantic extractor | Python plus optional browser/download runtime | Rejected for first integration |
+平台适配负责平台标识、支持操作、输入规则和请求验证；引擎适配负责具体运行方式、进程结果解释和标准输出。Engine Registry 提供已注册能力，Selector 在允许集合内依据安装、启用、健康与操作支持选择引擎。TaskService 统一应用默认值和账户占用规则，Scheduler 执行已经选定的任务。
 
-The catalog is a closed product-owned record, not a user-editable source:
+每个任务在排队前保存引擎 ID、版本与选择原因，之后不因安装、更新或设置变化改写。未知历史版本保持未知，不给历史任务补造引擎来源。持久 Research 同样保存创建时的允许引擎集合，不因后来注册表变化扩大范围，详见 [控制平面 API](API_CONTROL_PLANE.md)。
 
-- engine ID: `yt-dlp`
-- current release: `2026.08.19`; the catalog retains `2026.07.04` solely so
-  a prior verified install can be updated and rollback semantics can be proved
-- wheel: `yt_dlp-2026.8.19-py3-none-any.whl` from PyPI
-  (`https://files.pythonhosted.org/packages/69/b2/8cd1613f56eed7ceb64fbd4df3f1c01246bfb098e6f398228bafda22b80b/yt_dlp-2026.8.19-py3-none-any.whl`),
-  SHA-256 `1d57897e94c6665a0a6f9bc54b34e584284e32c034ffab3a7df25d8f7b24eedf`
-  (`2026.07.04`: `f11f2b11d5a8ac4059f9bdf29fa4407dc7c6bb00c5097e95ca22a7a9db518266`)
-- wheel license: `Unlicense` (authoritative `License-Expression` in the wheel
-  METADATA; the retained LICENSE copy is hash-pinned to
-  `7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c`)
-- runtime: official Windows x64 Embedded Python `3.13.15`
-  (`python-3.13.15-embed-amd64.zip` from python.org, SHA-256
-  `d1f04d990aee1253d8569e8e5104e30fa9f5fa830899f14843448872d936a2cf`),
-  distributed under the Python license; the retained full `LICENSE.txt`
-  includes the PSF license and Microsoft Distributable Code notice and is
-  hash-pinned to `62bec384df47b0328307db41455ff6ea2559e5546b394ac69148561b21703120`
-- supported target: Windows x64 only
-- scope: public Bilibili `detail`, JSON metadata only; no media download,
-  cookies, browser profiles, arbitrary arguments, plugins, remote components,
-  configuration files, or self-update.
+当前内置引擎为 MediaCrawler 与 Crawl4AI 0.9.4。MediaCrawler 负责七个社交平台，使用应用托管登录会话；Crawl4AI 负责 `web/detail` 公开静态网页正文，独立子进程不继承账户、代理或浏览器 profile，不执行页面脚本。每次连接固定经公网地址校验的 IP，重定向重新校验；每页最多 2 MiB HTML，一次最多 10 个 URL。可选引擎 `yt-dlp` 仅支持 Windows x64 的公开 Bilibili `detail`，提供无需账户的独立元数据获取路径；不将上游支持的全部站点、媒体下载或登录能力暴露为产品能力。
 
-The installed layout is product-owned and versioned:
+## 受信目录与状态
+
+引擎目录是产品控制的封闭目录，不是用户编辑的下载源或任意插件仓库。它固定引擎 ID、版本、运行时、wheel、SHA-256、许可文件及支持能力。实际版本和摘要以目录与安装 manifest 为准，不在架构文档中复制发布流水。
+
+控制面分别公开：
+
+- 安装状态：`not_installed`、`installing`、`installed`、`updating`、`uninstalling`、`failed`。
+- 启用状态：是否允许 Selector 选择。
+- 健康状态：当前受信运行时是否可用。
+
+安装不表示启用，启用不表示健康。可选引擎首次安装默认禁用，需用户通过已认证控制面显式启用。内置引擎没有可选引擎卸载入口。
+
+安装、更新、卸载、启用和禁用 API 仅接受目录引擎 ID 与 `{}`，不接受执行文件、URL、版本、hash、shell 命令、Cookie、代理或环境变量。生命周期操作不进入 ToolRegistry，模型不能自行改变本地引擎安装与执行能力。
+
+## 生命周期不变量
+
+成功状态转换为：
 
 ```text
-<app-data>/engines/yt-dlp/<version>/
-├── engine-manifest.json          # schema, pins, and the hash of every file
-└── runtime/
-    ├── python.exe                # Embedded Python interpreter
-    ├── python313._pth            # product-written fixed isolation file
-    ├── LICENSE.txt               # retained Python license (hash-pinned)
-    ├── yt_dlp-<version>-py3-none-any.whl   # pinned wheel, used via sys.path
-    └── yt-dlp-LICENSE.txt        # Unlicense copy extracted from the wheel
+not_installed → installing → installed
+installed     → updating   → installed
+installed     → uninstalling → not_installed
 ```
 
-The wheel's `Requires-Dist` entries are all optional extras and none of them
-is installed; the installed payload is exactly the runtime archive plus the
-wheel.  No pip, package resolver, system Python, workspace interpreter, or
-PATH lookup is involved.  The wheel runtime contains no GPLv3-or-later
-component, unlike the rejected standalone executable bundle. The catalog
-records the wheel's `Unlicense` expression and `legalReviewRequired: false`
-as an engineering classification; it is not legal clearance for a commercial
-release.
+失败时若旧的验证安装仍可保留，则保持旧安装状态并返回安全操作错误；没有可用验证安装时才进入 `failed`。更新失败不能把残留目录显示为新版本可用。
 
-Primary records: <https://pypi.org/project/yt-dlp/2026.8.19/>,
-<https://github.com/yt-dlp/yt-dlp/blob/master/README.md>,
-<https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE>,
-<https://www.python.org/downloads/release/python-31315/>,
-<https://www.python.org/ftp/python/3.13.15/python-3.13.15-embed-amd64.zip.spdx.json>,
-and the pinned artifact hashes above (verified against the live downloads
-during install and again by the E2E artifact).
+引擎存储根固定在应用数据库父目录下的 `engines`，后端启动时绑定，不跟随用户可修改的任务或结果存储偏好。安装在同卷 `.staging` 中下载、验证、解包、健康检查后原子提升到 `<engine-id>/<version>`：
 
-## Distribution artifact inventory and engineering review
+```text
+<backend-database-parent>/engines/
+├── .mediacrawler-engine-root.json
+├── .staging/
+└── <engine-id>/<version>/
+    ├── engine-manifest.json
+    └── runtime/
+        ├── python.exe
+        ├── python313._pth
+        ├── LICENSE.txt
+        ├── yt_dlp-<version>-py3-none-any.whl
+        └── yt-dlp-LICENSE.txt
+```
 
-This is an engineering redistribution review for the exact N07 artifact set,
-not legal advice and not commercial-release approval.
+持久安装记录包含目录 ID、版本、wheel 摘要、相对解释器路径、状态、根 marker ID 和安全错误；绝对根从产品位置推导，不从数据库任意路径恢复。恢复、健康检查、更新与删除均需根 marker 匹配、路径安全与 manifest 验证；manifest 记录运行时、wheel、许可来源和每个安装文件的 SHA-256。
 
-Core installer:
+非终态任务已绑定某引擎时，拒绝对该引擎的生命周期变更，避免替换排队、启动、登录等待、运行或停止中的执行文件。卸载仅删除目录指定、根 marker 所属且无重解析点的已验证引擎目录，保留任务、结果与 Evidence 历史。
 
-- bundles the product backend sidecar and audited MediaCrawler source snapshot;
-- does not bundle the optional `yt-dlp` wheel;
-- does not bundle the CPython Embedded runtime for `yt-dlp`;
-- does not bundle FFmpeg for N07;
-- does not bundle pip or extra `yt-dlp` optional dependencies for N07;
-- does not bundle Chromium or a browser runtime for N07.
+重启只从持久目录版本与受信 manifest 恢复可选适配器；文件缺失、hash 不符或来源不明的目录不注册为可用。旧 standalone `yt-dlp.exe` 布局保持拒绝执行，以 `ENGINE_DISTRIBUTION_LEGACY_REINSTALL_REQUIRED` 请求显式重装。
 
-Optional `yt-dlp` Engine:
+## 下载与分发边界
 
-- downloads only the official Python.org Windows x64 Embedded CPython
-  `3.13.15` archive and the official PyPI `yt-dlp` `2026.8.19` wheel;
-- validates the Python archive SHA-256
-  `d1f04d990aee1253d8569e8e5104e30fa9f5fa830899f14843448872d936a2cf`;
-- validates the wheel SHA-256
-  `1d57897e94c6665a0a6f9bc54b34e584284e32c034ffab3a7df25d8f7b24eedf`;
-- retains the full Python `LICENSE.txt` as `runtime/LICENSE.txt` with SHA-256
-  `62bec384df47b0328307db41455ff6ea2559e5546b394ac69148561b21703120`;
-- retains the wheel license copy as `runtime/yt-dlp-LICENSE.txt` with SHA-256
-  `7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c`;
-- records every installed file in `engine-manifest.json`.
+可选引擎仅下载产品目录中的官方 Embedded Python 运行时和 PyPI wheel。安装器检查初始 URL、每次重定向和最终 URL；只接受目录允许的 `www.python.org` / `files.pythonhosted.org` HTTPS 目标，不接受 HTTP、URL 凭据、非默认端口或跳到其他主机。每个制品上限 16 MiB，使用前必须符合目录 SHA-256。
 
-Not distributed by current N07 optional-engine installation:
+下载内容先安全解包与健康检查，再提升至安装目录。wheel 通过固定运行时直接加载，不运行 pip、包解析器、系统 Python、工作区解释器或 PATH 查找。当前可选安装不包含 FFmpeg、浏览器、额外可选依赖或 standalone 可执行包；运行时与 wheel 的许可副本随 manifest 保留。目录中的 `legalReviewRequired` 是该制品集合的工程分类，不能被解读为完整产品的商业发布许可。
 
-- FFmpeg: `NOT_DISTRIBUTED`;
-- pip: `NOT_DISTRIBUTED`;
-- Chromium/browser runtime: `NOT_DISTRIBUTED`;
-- extra `yt-dlp` optional dependencies: `NOT_DISTRIBUTED`;
-- old PyInstaller standalone `yt-dlp.exe`: `NOT_DISTRIBUTED` and rejected.
+## 进程与凭据隔离
 
-Authoritative checks completed on 2026-10-03:
-
-- PyPI JSON for `yt-dlp` `2026.8.19` reports the wheel file, matching SHA-256,
-  `License-Expression: Unlicense`, and `Requires-Dist` entries guarded by
-  extras.  N07 does not request extras and does not install those packages.
-- The local wheel `METADATA` reports `Name: yt-dlp`, `Version: 2026.8.19`,
-  `License-Expression: Unlicense`, and only extra-gated `Requires-Dist`
-  dependencies.
-- The upstream `yt-dlp` README distinguishes the PyPI wheel from the GPLv3+
-  PyInstaller executable bundle and states that the PyPI built distribution
-  wheel contains only Unlicense-licensed code.
-- Python.org lists the `python-3.13.15-embed-amd64.zip` Windows embeddable
-  package.  Its official SPDX document records the CPython package SHA-256
-  above and `licenseConcluded: PSF-2.0`.
-- The retained Python `LICENSE.txt` includes the PSF license and incorporated
-  license stack / notices, including bundled library notices such as OpenSSL.
-
-Engineering redistribution conclusion:
-
-`ENGINEERING_REDISTRIBUTION_REVIEW = PASS` for this exact N07 artifact set.
-No unresolved material redistribution uncertainty remains from the reviewed
-artifacts because the old GPL executable is not selected or executed, the wheel
-and runtime are pinned to authoritative sources, and the required license files
-are retained.  `COMMERCIAL_RELEASE_READY` remains `NO`: upstream MediaCrawler
-commercial authorization, Windows code signing, SmartScreen/reputation, and
-final product release acceptance are outside this N07 optional-engine review.
-
-## Failure modes and required behavior
-
-| Failure or attack | Required behavior |
-| --- | --- |
-| Unknown engine ID, user-supplied URL/version/path/command | Reject it. Lifecycle endpoints accept only a catalog engine ID and fixed action. |
-| Unsupported OS or architecture | Report a safe `ENGINE_PLATFORM_UNSUPPORTED` error; never download. |
-| Redirect to a non-HTTPS endpoint, HTTP failure, stalled or oversized download | Fail the operation, remove only its staging directory, retain the prior installed version. |
-| Partial download, interruption, power loss, or stale staging content | Download to a unique product-owned `.staging` directory, validate before promotion, and ignore/clean only verified product-owned stale staging directories. |
-| Hash mismatch, absent runtime/wheel/license, or changed installed material | Mark unhealthy/failed, do not register/select the adapter, and never execute it. |
-| Runtime archive traversal: absolute path, `..`, backslash, drive letter, duplicate entry, encrypted entry, symlink entry, or oversized expansion | Reject the archive with `ENGINE_RUNTIME_ARCHIVE_INVALID`; only its unique staging directory may contain partial files, and nothing is promoted or executed. |
-| Modified `python313._pth` content or any file differing from the manifest | Health/integrity verification fails and the engine is not executed. |
-| Failed health check or failed update | Do not change the current persisted version. A known-good previous version remains installed and selectable. |
-| Uninstall/update while a task is pending, queued, starting, waiting for login, running, or stopping on that engine | Reject with a conflict; task provenance and its executable binding must not change underneath it. |
-| Migrated pending task with no engine provenance | Re-read it under the shared engine-change lock, select and persist its snapshot under that lock, then queue it. A lifecycle mutation therefore sees the pending owner before it can change the adapter. |
-| Symlink/reparse point, path traversal, or replacement of an installation marker | Use product-root containment checks before every promotion, health check, and deletion. Hash-verify the live version; delete retained rollback directories only when their static catalog name is directly below the marker-owned, reparse-free engine root, so a corrupt obsolete file cannot block cleanup. |
-| A pre-acceptance `yt-dlp.exe` installation is present on this machine | Recognize only the two exact legacy manifests and hashes; mark it `failed` with `ENGINE_DISTRIBUTION_LEGACY_REINSTALL_REQUIRED`, never register or execute it, and replace only that verified directory during an explicit later install. |
-| Process invocation injection | Use `create_subprocess_exec` through `ProcessManager`; the interpreter and all flags are product-owned. Validate the sole Bilibili HTTPS input before it becomes a positional argument. |
-| Plugin/config/environment discovery changes behavior | Invoke both yt-dlp task runs and staging health checks with the fixed isolation argv (`-I -s -E -B -m yt_dlp`) plus `--ignore-config`, `--no-plugin-dirs`, and `--no-remote-components`; do not expose a self-update command. |
-| Credential leakage | Optional-engine detail is account-free. The child environment does not inherit the Backend environment; it contains only task-local `TEMP`/`TMP` and the minimum Windows process variables. Redact logs and persisted source metadata, including signed media-URL query fields such as `upsig`, using the existing sanitizer. |
-| Interactive overlap QR profile or cleanup | Require a fresh, reparse-free E2E-owned temporary profile outside the evidence artifact before launch. After backend shutdown, validate every observed descendant before deletion and reject any reparse point. A missing cleanup proof makes the overlap gate fail. |
-| Cancellation or process-tree survivor | Use the existing process manager's direct-process cancellation and process-tree termination. A cancelled task is `cancelled`, not completed. |
-| Concurrent scheduler wait and API stop | Capture the adapter run before awaiting termination. Cleanup may remove the registry entry only after that capture; the in-flight stop still completes truthfully rather than becoming a false `TASK_STOP_FAILED`. |
-| Nonzero exit after metadata was emitted | Persist safely parsed task-scoped output, mark the task failed with an engine-specific safe code, and let Result Center mark the indexed result `partial`. Never call it a successful run. |
-| Nonzero exit without usable output | Mark the task failed; result is empty or discovery failed, never synthetic success. |
-| Global MediaCrawler parser interprets a different engine's logs | Dispatch outcome evaluation to the selected adapter; keep the platform parser only as the bundled-engine fallback. |
-| Result file outside task ownership or an unexpected result shape | Index only the generic product-owned task output directory and only the fixed `records.jsonl` path; ignore unsafe/unparseable data. |
-| Restart after installation, interruption, or missing files | Rebuild optional adapters only from the persisted catalog version plus a verified manifest under the fixed product app-data root. Otherwise surface `not_installed`/`failed`, not a phantom installed engine. |
-| Model/agent invokes installation, update, uninstall, enable, or disable | Do not register lifecycle tools in `ToolRegistry`; APIs remain bearer-authenticated desktop-control endpoints. |
-
-## Lifecycle and state invariants
-
-1. `not_installed -> installing -> installed`, `installed -> updating ->
-   installed`, and `installed -> uninstalling -> not_installed` are the only
-   successful state paths. A failed action ends in `failed` only when no
-   verified installed version remains; otherwise the previous installed state
-   is retained with a safe operation error for the caller.
-2. Installation is staged under the fixed backend app-data root
-   `<backend-database-parent>/engines/.staging`.  The API composition pins this
-   root beside the authoritative application database at backend startup; it
-   does not follow the mutable user task-storage or result-storage preferences.
-   The pinned Python archive and wheel are downloaded there, hash-verified,
-   safely extracted, health-checked, and atomically promoted on that same
-   volume to `<backend-database-parent>/engines/<engine-id>/<version>`.
-3. The persisted `engine_installations` record stores catalog ID, version,
-   wheel hash, the relative interpreter path, status, root marker ID, and safe
-   operational error.  The root path is derived rather than read from SQLite,
-   and the stored marker ID must agree with the product-owned
-   `.mediacrawler-engine-root.json` marker before a restore, health check,
-   update, or deletion.  The version manifest pins schema, runtime/wheel
-   provenance, license hashes, and the SHA-256 of every installed file.
-4. An optional adapter is disabled by default after a first install. Enabling
-   it is an explicit authenticated desktop action; selection remains generic
-   and deterministic.
-5. Every task snapshots engine ID, version, and selection reason before it is
-   queued. Existing snapshots are immutable; lifecycle changes never rewrite
-   historical task provenance.
-6. Optional engines emit normalized records only to their product-owned task
-   directory. Result Center discovers this adapter-neutral path; it does not
-   infer success from a process exit alone.
-
-## Desktop UI / control-plane surface (N08)
-
-The Desktop Settings page exposes an "引擎" (Engines) pane that consumes the
-Engine API above through the shared `TaskApiClient`; pages never call
-`fetch` directly.  The pane renders the authoritative `/api/engines`
-projection joined with `/api/engine-catalog` for the catalog release
-(`currentVersion`), and polls that projection locally while visible so a
-reload or an operation from another session converges on server state.
-
-UI rules that mirror this document:
-
-- installation, enablement, and health are three separate visible axes.
-  `installed` is never rendered as `enabled`, and `enabled` is never rendered
-  as `healthy`.
-- lifecycle buttons are catalog-only: the client sends exactly the engine ID
-  and `{}`.  There is no URL, path, version, executable, pip spec, or shell
-  command input anywhere in the UI, and the UI never renders a download URL,
-  filesystem install root, interpreter command, or argv.
-- install is offered only for catalog optional engines in `not_installed` or
-  `failed`; update only when `currentVersion != installedVersion`; uninstall
-  only for an installed optional engine and only after an explicit
-  confirmation that explains history is retained.  The bundled engine shows
-  "内置引擎" and has no uninstall.  Enable/disable is offered only for
-  installed optional engines (the lifecycle endpoint rejects other cases) and
-  a first install starts disabled.
-- lifecycle failures surface only stable safe error codes mapped to user
-  text (`ENGINE_DOWNLOAD_*`, `ENGINE_INTEGRITY_FAILED`,
-  `ENGINE_HEALTH_*`, `ENGINE_TASKS_ACTIVE`, ...); raw exceptions, staging
-  paths, and command output are never shown. A failed update that retained
-  the previous installation keeps rendering the old `installedVersion`;
-  retained installation alone never implies current usability.
-- Each refresh has a monotonic generation; only the latest response may
-  update a mounted pane. Pending actions use a per-engine Set and a
-  synchronous duplicate guard. Completion clears only its own engine, so
-  actions for different engines can remain pending independently.
-- capability rows show only the catalog/registry capability matrix (for
-  `yt-dlp`: public Bilibili `detail`, account-free), never upstream
-  theoretical support.
-
-The existing AI Workspace includes a minimal persistent Research create/detail
-section using the shared client. Its picker reads server Engine IDs, sends an
-explicit non-empty set or omits `allowedEngineIds`, and blocks an empty
-explicit selection. Omission resolves eligible registered IDs on the server
-only when creating a new Research; those actual IDs are persisted. Explicit
-empty and unknown IDs are rejected before persistence or replay. Explicit
-trusted IDs are preserved even if currently unavailable; execution still
-uses the existing Selector's installation, enablement, health and capability
-checks within the frozen set. There is no fallback outside it.
-
-Detail displays the stored creation snapshot independently of later Settings
-changes. The original request fingerprint remains separate from resolution,
-so the same omitted request/key returns the original Research after registry
-changes. Legacy null rows remain null, display an unknown historical scope,
-and cannot resume or create new collection tasks; no historical snapshot is
-invented. Full N16 navigation and AI-only migration remain future work.
-Lifecycle actions remain outside `ToolRegistry`, so no model/agent can
-install, update, uninstall, enable, or disable an engine.
-
-N08 is COMPLETE / PASS: its second independent review closed R-N08-01–09,
-accepted the remediation, and supports V2_6_PASS=YES. [The N08 acceptance
-record](N08_REMEDIATION.md) preserves R-N08-10 as a non-blocking P3 artifact
-provenance-schema debt. This does not change commercial release readiness,
-which remains NO.
-
-## Network and execution boundary
-
-The downloader accepts only catalog-owned HTTPS URLs on the fixed allowlist
-(`www.python.org` for the runtime archive, `files.pythonhosted.org` for the
-wheel).  It checks the initial URL, every redirect hop, and the final response
-URL against that allowlist; a redirect to another host, HTTP, URL credentials,
-or a non-default port fails closed.  Each artifact is capped at 16 MiB and must
-match its catalog SHA-256 before it is used.
-
-`yt-dlp` is started through the product-owned interpreter, never through a
-shell, pip, or a PATH lookup.  The product owns the interpreter, work
-directory, and argv:
+进程由 ProcessManager 使用 `create_subprocess_exec` 启动，不通过 shell。解释器、工作目录和 argv 由产品定义；唯一外部业务输入是经过校验的 Bilibili HTTPS URL。采集运行与 staging 健康检查共用隔离启动形式：
 
 ```text
 python.exe -I -s -E -B -m yt_dlp
@@ -279,108 +76,34 @@ python.exe -I -s -E -B -m yt_dlp
   --no-playlist --dump-single-json --skip-download --no-warnings <url>
 ```
 
-`-I -s -E -B` suppresses environment-derived Python configuration, user site
-packages, and bytecode caching; module resolution comes only from the fixed
-`python313._pth` (stdlib archive, runtime directory, pinned wheel).  The child
-environment does not inherit the Backend environment; it contains only
-task-local `TEMP`/`TMP` and the minimum Windows process variables
-(`SystemRoot`, `WINDIR`, `ComSpec`).  This keeps the API token, model
-credentials, cookies, proxy settings, browser profiles, and arbitrary
-config/plugin discovery out of the optional process.  The staging health
-check uses the same interpreter and hardening flags with `--version` and must
-print the pinned version.
+健康检查使用相同隔离解释器并以 `--version` 检查目录版本。`-I -s -E -B` 排除环境 Python 配置、用户 site packages 和字节码缓存；`python313._pth` 仅允许固定标准库、运行时目录与已验证 wheel。关闭配置文件、外部插件与远程组件发现，不提供自更新工具。
 
-## E2E proof plan and repeatable artifact
+子进程不继承后端环境，只保留任务局部 `TEMP` / `TMP` 以及必要 Windows 变量 `SystemRoot`、`WINDIR`、`ComSpec`。API token、模型凭据、Cookie、代理设置和浏览器资料不会由后端环境传入此账户无关引擎。日志及来源元数据继续经过统一脱敏，包括签名媒体 URL 查询字段。
 
-The N07 verification is an end-to-end lifecycle scenario, not a collection of
-post-implementation unit tests.  It uses a fresh application data root and a
-real public Bilibili detail URL, exercises the authenticated API, persists and
-reopens the database, and writes a timestamped JSON artifact containing the
-catalog response, lifecycle transitions, SHA/version/health observations,
-installed runtime provenance, task provenance, terminal state, indexed Result
-Center state, and cancellation or partial-result evidence.  The scenario also
-attempts an unsafe lifecycle input and a lifecycle mutation while a pinned
-task is nonterminal, both of which must be rejected without changing the
-installed version.
+这些措施控制产品进程可获得的配置与凭据，不是针对同一 Windows 用户下恶意并发进程的操作系统沙箱。
 
-Run the scenario from the product root with an internet-reachable public
-Bilibili detail page:
+## 标准输出与任务结果
 
-```powershell
-uv run python scripts/n07_e2e.py
-```
+可选引擎只向产品所有的任务目录写标准 `records.jsonl`，Result Center 按适配器无关的输出契约发现记录。平台日志解析只作为内置引擎路径的规则；不同引擎由各自适配器解释结果，不能借另一引擎的日志关键词判断成功。
 
-It writes `data/n07-e2e/<UTC timestamp>/artifact.json`.  That JSON evidence
-contains only stable identifiers, hashes, safe error codes, process-spec
-summaries and relative output paths; it never includes account cookies, model
-credentials, the API token, or raw metadata.  Before writing the artifact it
-scans every artifact file (including SQLite bytes) and the final JSON body for
-value-bearing credentials, sensitive Bilibili query values, QR payload fields,
-URL credentials, and browser-profile files; it records only categories and
-relative file paths, and fails the run on any hit.  On a successful run it records
-proof for the real optional-engine path (Embedded Python runtime + pinned
-wheel), restart/rollback, enable state, controlled cancellation with a partial
-result, active-task lifecycle conflicts, uninstall retention, and that the
-bundled engine remains selectable.
+引擎元数据持久化统一经过 SafeSerializer：当前深度上限 16、节点 4096、Mapping 512 项、Sequence 1024 项，单字符串与 metadata JSON 各 32 KiB，最终引擎记录 64 KiB。预算在遍历期间约束实际工作；超限在写文件前拒绝并返回 `ENGINE_OUTPUT_ERROR`，不将截断元数据当成完整证据。后续捕获遵守 [Evidence](EVIDENCE.md) 的独立快照与验证预算。
 
-The base automated scenario does **not by itself** claim the overlapping
-MediaCrawler Bilibili detail path. Gate F is a separate, interactive run with
-an authorized local Bilibili session. The repeatable command is:
+进程退出码与数据可用性分别表达。输出后非零退出时，可保留安全解析的任务所属记录，但任务仍失败，结果标为 `partial`；非零退出且无可用输出时返回失败或空结果，不合成成功。取消执行需终止进程树并标记 `cancelled`，不能因已写部分元数据标为完成。
 
-```powershell
-uv run python scripts/n07_e2e.py --media-crawler-overlap
-```
+## 失败时的安全行为
 
-That opt-in mode requires the built `dist/backend/backend.exe` sidecar and
-uses it to launch MediaCrawler in a fresh, E2E-owned temporary profile outside
-the artifact.  It refuses to run if that root is not reparse-free and outside the artifact,
-opens a visible managed browser, waits up to five minutes for QR authorization,
-and never reads, copies, or records a browser credential.  It shuts down the
-backend before a reparse-aware deletion which validates every observed
-descendant in only that generated temporary root; the artifact records
-deletion proof but never the profile path. This is not a sandbox against a
-concurrently malicious process running as the same Windows user. A
-missing QR login, browser failure, platform block, timeout, or cleanup failure
-is recorded as `realOverlapPass: false`, preserves the lifecycle evidence, and
-exits nonzero.
+| 条件 | 契约 |
+| --- | --- |
+| 下载失败、hash 不匹配或健康检查失败 | 不提升 staging；可用旧安装保留，否则显示失败 |
+| 根 marker 不符、重解析点或文件来源不明 | 拒绝恢复、执行和删除，返回安全错误码 |
+| 未安装、未启用、不健康或能力不支持 | Selector 拒绝选择，不伪装为可用 |
+| 活动任务已绑定引擎 | 拒绝生命周期修改，保留执行绑定 |
+| 配置、插件或环境发现可能改变行为 | 使用固定隔离参数与最小子进程环境 |
+| 取消或并发停止 | 使用既有进程树终止；等待和清理不丢失已获取的运行绑定 |
+| 输出越界、解析失败或路径不属于任务 | 拒绝不安全输出，不索引任意文件 |
+| 部分输出后进程失败 | 保留可用安全记录并明确失败与 partial |
+| 重启后安装缺失或损坏 | 显式 `not_installed` / `failed`，不恢复虚构可用状态 |
 
-On a successful authorized run it requires both task provenances, available
-`contents` results, the exact requested BVID from yt-dlp, and the numeric
-`aid` recovered from yt-dlp metadata to equal MediaCrawler's normalized result
-ID; a matching title fingerprint is recorded as an additional consistency
-check.
+Desktop 从控制面读取安装、启用、健康与能力状态，生命周期按钮不提供自定义下载或执行输入。界面失败只显示稳定安全错误，不显示 staging 路径、完整命令、原始异常或秘密；保留旧版本不等于当前健康。
 
-## Historical Gate F evidence (rejected executable)
-
-The historical authorized run on the rejected executable runtime completed on
-2026-09-26 and remains recorded for provenance only at
-`data/n07-e2e/20260926T100635Z/artifact.json`.  It is not evidence for the
-final wheel runtime.
-
-## Historical installed-desktop Gate L evidence (rejected executable)
-
-The historical installed-app run on the rejected executable runtime completed
-on 2026-09-26 and remains recorded for provenance only at
-`data/n07-tauri-installed/20260926T083309Z/artifact.json`.  It is not evidence
-for the final wheel runtime.
-
-## Remediated technical evidence (2026-10-03)
-
-The following new artifacts prove the isolated wheel/runtime implementation;
-they do not replace the separate commercial-release approval.
-
-- Base lifecycle: `data/n07-e2e/20260927T102957Z/artifact.json` records
-  `automatedPass: true` for install, integrity rollback, trusted update,
-  controlled partial cancellation, enable/disable, uninstall, and bundled-core
-  isolation.
-- Gate F: `data/n07-e2e/20261003T085602Z/artifact.json` records
-  `automatedPass: true` and `realOverlapPass: true`.  Both yt-dlp and the
-  packaged MediaCrawler sidecar completed the public `BV13x41117TL` detail;
-  the normalized MediaCrawler result ID and yt-dlp `aid` were both `8903802`.
-  Its ephemeral authorized browser profile was removed after backend shutdown.
-- Gate L: `data/n07-tauri-installed/20261003T094443Z-d3cbdab83b474f488369456051f5a7b4/artifact.json`
-  records `automatedPass: true` and `cleanShutdown: true` from a normal
-  interactive Windows user context.  It proves the installed backend child,
-  full runtime/wheel/license/manifest provenance, a real task, restart
-  persistence, optional-engine uninstall, bundled-core isolation, product-data
-  and WebView profile cleanup, released port 8765, and a passing secret scan.
+当前 Research Kernel 只复用已有引擎选择与执行边界，不扩展引擎生命周期；目标模型见 [Research Kernel Architecture](RESEARCH_KERNEL_ARCHITECTURE.md)。
