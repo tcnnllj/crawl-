@@ -276,10 +276,12 @@ class ResearchKernelRepositoryMixin:
             root = self._kernel_root(connection, research_id)
             self._kernel_idle(connection, root)
             proven_datasets: dict[str, set[str]] = {}
+            requested = set(version_ids)
             rows = []
             for version_id in sorted(set(version_ids)):
                 row = connection.execute(
-                    """SELECT v.*,t.research_id AS owner_research_id,t.status AS task_status,
+                    """SELECT v.evidence_version_id,v.task_id,v.dataset_id,
+                        t.research_id AS owner_research_id,t.status AS task_status,
                         f.task_id AS file_task_id,f.evidence_mode FROM evidence_versions v
                         JOIN crawler_tasks t ON t.id=v.task_id JOIN result_files f ON f.id=v.dataset_id
                         WHERE v.evidence_version_id=?""", (version_id,),
@@ -296,7 +298,9 @@ class ResearchKernelRepositoryMixin:
                     _fail("RESEARCH_EVIDENCE_INVALID")
                 dataset_id = row["dataset_id"]
                 if dataset_id not in proven_datasets:
-                    proven_datasets[dataset_id] = self._bindable_dataset_versions(connection, row["task_id"], dataset_id)
+                    proven_datasets[dataset_id] = self._bindable_dataset_versions(
+                        connection, row["task_id"], dataset_id, requested,
+                    )
                 if version_id not in proven_datasets[dataset_id]:
                     _fail("RESEARCH_EVIDENCE_INVALID")
                 rows.append(row)
@@ -310,33 +314,29 @@ class ResearchKernelRepositoryMixin:
             connection.execute("UPDATE research_runs SET updated_at=? WHERE id=?", (now, research_id))
             return self._bindings(connection, research_id)
 
-    def _bindable_dataset_versions(self, connection: sqlite3.Connection, task_id: str, dataset_id: str) -> set[str]:
+    def _bindable_dataset_versions(
+        self, connection: sqlite3.Connection, task_id: str, dataset_id: str, version_ids: set[str],
+    ) -> set[str]:
         from .evidence_read import EvidenceReadService
-        from .evidence_repository import ManagedDataset, SQLiteEvidenceRepository, validate_capture_manifest
+        from .evidence_repository import SQLiteEvidenceRepository, validate_capture_manifest
         from .platforms import get_platform_adapter
         from .result_repository import SQLiteResultRepository
 
         try:
             file = next(file for file in SQLiteResultRepository(self.database)._files(connection, task_id)
                         if file.id == dataset_id)
-            versions = tuple(SQLiteEvidenceRepository._row_to_version(row) for row in connection.execute(
-                "SELECT * FROM evidence_versions WHERE dataset_id=? ORDER BY record_ordinal", (dataset_id,)
-            ))
-            manifest_rows = connection.execute(
-                "SELECT * FROM evidence_captures WHERE dataset_id=? OR capture_id=?",
-                (dataset_id, f"capture_{dataset_id}"),
-            ).fetchall()
-            marker = connection.execute("SELECT * FROM evidence_datasets WHERE dataset_id=?", (dataset_id,)).fetchone()
-            if len(manifest_rows) != 1 or manifest_rows[0]["capture_status"] != "created" or not versions:
+            dataset = SQLiteEvidenceRepository.load_managed_dataset(connection, dataset_id)
+            if not dataset.manifest or dataset.manifest["capture_status"] != "created" or not dataset.version_rows:
                 _fail("RESEARCH_EVIDENCE_INVALID")
-            dataset = ManagedDataset(dict(manifest_rows[0]), dict(marker) if marker else None,
-                                     {version.record_ordinal: version for version in versions}, {}, versions)
             validation = validate_capture_manifest(file, dataset)
             if validation.error_code or validation.force_unverifiable:
                 _fail("RESEARCH_EVIDENCE_INVALID")
             reader = EvidenceReadService(None)
-            records = reader.read(file, get_platform_adapter(versions[0].platform), dataset=dataset).records
-            return {evidence.evidence_version_id for _, normalized, _, evidence in records
+            read = reader.read(file, get_platform_adapter(dataset.version_rows[0].platform), dataset=dataset,
+                               version_ids=version_ids, validation=validation)
+            if read.error_code or read.structural_issue:
+                _fail("RESEARCH_EVIDENCE_INVALID")
+            return {evidence.evidence_version_id for _, normalized, _, evidence in read.records
                     if evidence and any(str(normalized.get(key) or "").strip() for key in ("title", "content"))}
         except (ValueError, TypeError, KeyError, StopIteration):
             _fail("RESEARCH_EVIDENCE_INVALID")

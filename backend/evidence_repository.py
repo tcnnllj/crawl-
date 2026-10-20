@@ -77,6 +77,7 @@ class CaptureManifestValidation:
     error_code: str | None = None
     unsafe_ordinals: frozenset[int] = frozenset()
     force_unverifiable: bool = False
+    projection_required_ordinals: frozenset[int] = frozenset()
 
 
 def validate_capture_manifest(file: ResultFile, dataset: ManagedDataset) -> CaptureManifestValidation:
@@ -89,6 +90,7 @@ def validate_capture_manifest(file: ResultFile, dataset: ManagedDataset) -> Capt
     manifest, marker = dataset.manifest, dataset.marker
     start, end = file.start_record, file.start_record + file.record_count
     unsafe: set[int] = set()
+    projection_required: set[int] = set()
     corrupt = False
     oversized_span = False
     incomplete_hash = False
@@ -108,6 +110,9 @@ def validate_capture_manifest(file: ResultFile, dataset: ManagedDataset) -> Capt
             snapshot = row.snapshot() if row.snapshot_json and len(row.snapshot_json) <= 65536 else None
         except (TypeError, ValueError, RecursionError):
             snapshot = None
+        # Fallback snapshots need the reader's structural check even when unselected.
+        if isinstance(snapshot, dict) and not isinstance(snapshot.get("rawSanitized"), dict):
+            projection_required.add(ordinal)
         incomplete_hash = incomplete_hash or row.content_hash is None
         expected_dataset = row.legacy_dataset_id or file.id
         expected = {
@@ -169,15 +174,19 @@ def validate_capture_manifest(file: ResultFile, dataset: ManagedDataset) -> Capt
                 corrupt = True
     elif rows and (len(rows) != file.record_count or len(seen) != file.record_count):
         corrupt = True
+    required = frozenset(projection_required)
     if corrupt:
-        return CaptureManifestValidation("EVIDENCE_METADATA_CORRUPT", frozenset(unsafe), True)
+        return CaptureManifestValidation("EVIDENCE_METADATA_CORRUPT", frozenset(unsafe), True, required)
     if LocatorPersistencePolicy.blocked(file.path):
-        return CaptureManifestValidation("EVIDENCE_LOCATOR_UNSAFE", frozenset(unsafe), True)
+        return CaptureManifestValidation("EVIDENCE_LOCATOR_UNSAFE", frozenset(unsafe), True, required)
     if ambiguous:
-        return CaptureManifestValidation("EVIDENCE_MIGRATION_AMBIGUOUS", frozenset(unsafe), True)
+        return CaptureManifestValidation("EVIDENCE_MIGRATION_AMBIGUOUS", frozenset(unsafe), True, required)
     if manifest is None or marker is None:
-        return CaptureManifestValidation("EVIDENCE_METADATA_MISSING", frozenset(unsafe), True)
-    return CaptureManifestValidation(force_unverifiable=incomplete_hash or oversized_span or manifest["capture_status"] == CAPTURE_FAILED)
+        return CaptureManifestValidation("EVIDENCE_METADATA_MISSING", frozenset(unsafe), True, required)
+    return CaptureManifestValidation(
+        force_unverifiable=incomplete_hash or oversized_span or manifest["capture_status"] == CAPTURE_FAILED,
+        projection_required_ordinals=required,
+    )
 
 
 class SQLiteEvidenceRepository:
@@ -671,28 +680,39 @@ class SQLiteEvidenceRepository:
         dataset already classified managed.  Repository failures propagate to
         the caller, which fails closed (never raw fallback).
         """
-        with self._connect() as connection:
+        connection = self._connect()
+        try:
             connection.execute("BEGIN")
-            rows = tuple(self._row_to_version(row) for row in connection.execute(
-                "SELECT * FROM evidence_versions WHERE dataset_id=? ORDER BY record_ordinal", (dataset_id,)
-            ).fetchall())
-            verifications = {row["evidence_version_id"]: self._row_to_verification(row)
-                for row in connection.execute(
-                    """SELECT r.* FROM evidence_verifications r JOIN evidence_versions v
-                       ON r.evidence_version_id=v.evidence_version_id WHERE v.dataset_id=?""", (dataset_id,)
-                ).fetchall()}
-            marker_row = connection.execute("SELECT * FROM evidence_datasets WHERE dataset_id=?", (dataset_id,)).fetchone()
-            # A moved native dataset_id is still identifiable by its product
-            # capture ID; load it solely to reject the contradiction.
-            manifests = connection.execute(
-                "SELECT * FROM evidence_captures WHERE dataset_id=? OR capture_id=?",
-                (dataset_id, f"capture_{dataset_id}"),
-            ).fetchall()
-            manifest = dict(manifests[0]) if manifests else None
-            if len(manifests) > 1:
-                manifest["capture_status"] = "conflicting-manifests"
-            return ManagedDataset(manifest, dict(marker_row) if marker_row else None,
-                                  {row.record_ordinal: row for row in rows}, verifications, rows)
+            return self.load_managed_dataset(connection, dataset_id)
+        finally:
+            connection.close()
+
+    @staticmethod
+    def load_managed_dataset(connection: sqlite3.Connection, dataset_id: str) -> ManagedDataset:
+        """Load full state using the caller's active transaction and Row factory.
+
+        Transaction ownership stays with the caller, including rollback on error.
+        """
+        rows = tuple(SQLiteEvidenceRepository._row_to_version(row) for row in connection.execute(
+            "SELECT * FROM evidence_versions WHERE dataset_id=? ORDER BY record_ordinal", (dataset_id,)
+        ))
+        verifications = {row["evidence_version_id"]: SQLiteEvidenceRepository._row_to_verification(row)
+            for row in connection.execute(
+                """SELECT r.* FROM evidence_verifications r JOIN evidence_versions v
+                   ON r.evidence_version_id=v.evidence_version_id WHERE v.dataset_id=?""", (dataset_id,)
+            )}
+        marker_row = connection.execute("SELECT * FROM evidence_datasets WHERE dataset_id=?", (dataset_id,)).fetchone()
+        # A moved native dataset_id is still identifiable by its product
+        # capture ID; load it solely to reject the contradiction.
+        manifests = connection.execute(
+            "SELECT * FROM evidence_captures WHERE dataset_id=? OR capture_id=?",
+            (dataset_id, f"capture_{dataset_id}"),
+        ).fetchall()
+        manifest = dict(manifests[0]) if manifests else None
+        if len(manifests) > 1:
+            manifest["capture_status"] = "conflicting-manifests"
+        return ManagedDataset(manifest, dict(marker_row) if marker_row else None,
+                              {row.record_ordinal: row for row in rows}, verifications, rows)
 
     def dataset_status(self, dataset_id: str) -> tuple[str, int]:
         """Authoritative dataset-level state plus immutable version count.

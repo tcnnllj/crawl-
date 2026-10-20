@@ -34,7 +34,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", action="store_true")
     parser.add_argument("--ui", action="store_true")
+    parser.add_argument("--phase2", action="store_true")
     args = parser.parse_args()
+    if args.phase2:
+        from kernel_phase2_acceptance import run
+        return run()
     if not args.baseline:
         from kernel_acceptance import run
         return run(ui=args.ui)

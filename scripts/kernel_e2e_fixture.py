@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextvars import ContextVar
 import json
 import os
 from pathlib import Path
@@ -23,11 +24,11 @@ def control():
     return json.loads(Path(path).read_text(encoding="utf-8")) if path else {}
 
 
-def collect(platform, value, output, result_root):
+def collect(platform, value, output, result_root, save_format="jsonl"):
     """A real subprocess writes conflicting same-ordinal source files."""
     from backend.platforms import get_platform_adapter
     adapter = get_platform_adapter(platform)
-    directory = Path(result_root) / adapter.result_directory("jsonl") / "jsonl"
+    directory = Path(result_root) / adapter.result_directory(save_format) / save_format
     directory.mkdir(parents=True, exist_ok=True)
     label = "R2" if "r2" in value else "R1"
     rows = []
@@ -41,8 +42,13 @@ def collect(platform, value, output, result_root):
     task_id = Path(output).name
     for index in (0, 1):
         selected = rows if index == 0 else [{**rows[0], "desc": label + " OMEGA river levels decreased during the sampled season."}]
-        path = directory / f"detail_contents_{task_id}_{index}.jsonl"
-        path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in selected), encoding="utf-8")
+        if control().get("phase2Rows"):
+            selected = [{**rows[0], "desc": f"{label} FILE-{index} ROW-{ordinal:06d} ALPHA captured river history.",
+                         "title": f"{label} FILE-{index} row {ordinal}"}
+                        for ordinal in range(int(control()["phase2Rows"]))]
+        path = directory / f"detail_contents_{task_id}_{index}.{save_format}"
+        content = json.dumps(selected, ensure_ascii=False) if save_format == "json" else "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in selected)
+        path.write_text(content, encoding="utf-8")
     print(adapter.output_markers[0], flush=True)
     time.sleep(float(control().get("taskDelay", 0.1)))
     raise SystemExit(9 if "partial" in value else 0)
@@ -117,12 +123,73 @@ def main():
     parser.add_argument("--input")
     parser.add_argument("--output")
     parser.add_argument("--result-root")
+    parser.add_argument("--save-format", choices=("jsonl", "json"), default="jsonl")
     args = parser.parse_args()
     if args.migration_check:
         return migration_check(args.migration_check)
     if args.collect:
-        collect(args.platform, args.input, args.output, args.result_root)
+        collect(args.platform, args.input, args.output, args.result_root, args.save_format)
     service = create_default_task_service()
+    evidence = service.result_service.evidence_repository
+    original_connect = evidence._connect
+    fault_log = Path(os.environ["KERNEL_E2E_CONTROL"]).parent / "observation-faults.jsonl"
+
+    def record_fault(event):
+        with fault_log.open("a", encoding="utf-8") as ledger:
+            ledger.write(json.dumps(event) + "\n")
+
+    def observation_connect():
+        connection = original_connect()
+        if control().get("failObservationPersistence"):
+            def authorizer(action, table, _column, _database, _trigger):
+                # Fail after per-version UPDATEs, forcing the real transaction to roll back.
+                if action == sqlite3.SQLITE_INSERT and table == "evidence_datasets":
+                    record_fault({"event": "marker-write-denied"})
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+            connection.set_authorizer(authorizer)
+        return connection
+
+    evidence._connect = observation_connect
+    verifier = service.result_service.verification_service
+    original_verify = verifier.verify
+    original_persist = verifier.persist
+    verifying = ContextVar("fixture_verifying", default=False)
+    guarded_sources = ContextVar("fixture_guarded_sources", default=frozenset())
+
+    def audit_source_open(event, args):
+        if event != "open" or not isinstance(args[0], (str, bytes, os.PathLike)):
+            return
+        path = os.path.normcase(os.path.abspath(os.fsdecode(args[0])))
+        if path in guarded_sources.get():
+            record_fault({"event": "source-open", "path": path, "duringVerification": verifying.get()})
+            if not verifying.get():
+                raise AssertionError("managed history attempted a raw-source fallback")
+
+    sys.addaudithook(audit_source_open)
+
+    def observation_verify(file, path, dataset):
+        token = verifying.set(True)
+        try:
+            return original_verify(file, path, dataset)
+        finally:
+            verifying.reset(token)
+
+    verifier.verify = observation_verify
+
+    def observation_persist(file, path, dataset, outcome):
+        if control().get("failObservationPersistence"):
+            record_fault({"event": "verification-succeeded", "datasetId": file.id,
+                          "status": outcome.status, "changes": outcome.changes,
+                          "sourceState": outcome.source_state, "bounded": outcome.bounded})
+        try:
+            return original_persist(file, path, dataset, outcome)
+        except sqlite3.DatabaseError as exc:
+            record_fault({"event": "observation-persistence-failed", "datasetId": file.id,
+                          "error": type(exc).__name__, "message": str(exc)})
+            raise
+
+    verifier.persist = observation_persist
     adapter = service.engine_registry.adapter("mediacrawler")
     original_start = adapter.start
     gateway = service.engine.gateway
@@ -135,7 +202,8 @@ def main():
             ledger.write(json.dumps({"taskId": Path(self.fixture_output).name, "platform": config.platform}) + "\n")
         return await self.manager.start(ProcessSpec(
             argv=[sys.executable, str(Path(__file__).resolve()), "--port", "0", "--collect", "--platform", config.platform,
-                  "--input", config.input, "--output", str(self.fixture_output), "--result-root", str(self.resolver.result_root)],
+                  "--input", config.input, "--output", str(self.fixture_output), "--result-root", str(self.resolver.result_root),
+                  "--save-format", config.save_option],
             cwd=ROOT, log_sink=log_sink, env=runtime.env))
     adapter.start = types.MethodType(media_start, adapter)
     gateway.start = types.MethodType(gateway_start, gateway)
@@ -146,6 +214,18 @@ def main():
         return await original_task_start(task_id)
     service.start_task = task_start
     app = create_app(task_service=service, credential_store=FakeCredentialStore())
+    from kernel_phase2_fixture import install as install_phase2
+    install_phase2(app, service)
+
+    @app.middleware("http")
+    async def guard_source_reads(request, call_next):
+        paths = frozenset(os.path.normcase(os.path.abspath(value)) for value in control().get("guardRawSources", []))
+        token = guarded_sources.set(paths)
+        try:
+            return await call_next(request)
+        finally:
+            guarded_sources.reset(token)
+
     settings = app.state.settings_service
     clear_plan = settings._clear_data_plan
     def observed_clear_plan():

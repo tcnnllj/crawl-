@@ -27,7 +27,7 @@ import httpx
 
 from collection_acceptance import ROOT, free_port, kill_tree, sha
 
-CASES = [*(f"CF-{i:02}" for i in range(1, 7)), "A-01", "B-01", "C-01", "D-01", "D-02", "E-01", "F-01", "G-01", "G-02", "G-03"]
+CASES = [*(f"CF-{i:02}" for i in range(1, 7)), "A-01", "B-01", "C-01", "D-01", "D-02", "E-01", "F-01", "G-01", "G-02", "G-03", "EP-01", "EP-01-EMPTY"]
 
 
 class Provider:
@@ -240,8 +240,8 @@ class Acceptance:
         with sqlite3.connect(self.database) as connection:
             return connection.execute(query, values).fetchone()[0]
 
-    def ordinary_task(self):
-        created = self.ok("POST", "/api/tasks", json={"platform": "xhs", "crawlerType": "detail", "input": "unowned-river", "maxItems": 3})
+    def ordinary_task(self, save_format="jsonl"):
+        created = self.ok("POST", "/api/tasks", json={"platform": "xhs", "crawlerType": "detail", "input": "unowned-river", "maxItems": 3, "saveOption": save_format})
         task = created["id"]
         self.ok("POST", f"/api/tasks/{task}/start")
         for _ in range(300):
@@ -253,6 +253,253 @@ class Acceptance:
         with sqlite3.connect(self.database) as connection:
             versions = [row[0] for row in connection.execute("SELECT evidence_version_id FROM evidence_versions WHERE task_id=? ORDER BY evidence_version_id", (task,))]
         return task, versions
+
+    def observation_persistence_failure(self):
+        """Failure matrix: secondary exception; stale verified; B/raw replacing A;
+        unknown rows mislabeled changed/missing; partial commit; mutated history;
+        Research rejecting readable history; recovery leaving stale observations.
+        """
+        task, versions = self.ordinary_task()
+        research, _ = self.create("Observation persistence failure")
+        self.ok("POST", f"/api/research/{research}/bind", json={"evidenceVersionIds": versions})
+
+        def stored():
+            with sqlite3.connect(self.database) as connection:
+                connection.row_factory = sqlite3.Row
+                return {table: [dict(row) for row in connection.execute(query, (task,))]
+                        for table, query in (
+                            ("versions", "SELECT * FROM evidence_versions WHERE task_id=? ORDER BY evidence_version_id"),
+                            ("observations", "SELECT * FROM evidence_verifications WHERE evidence_version_id IN (SELECT evidence_version_id FROM evidence_versions WHERE task_id=?) ORDER BY evidence_version_id"),
+                            ("markers", "SELECT * FROM evidence_datasets WHERE task_id=? ORDER BY dataset_id"))}
+
+        with sqlite3.connect(self.database) as connection:
+            files = connection.execute("SELECT id,path,record_count FROM result_files WHERE task_id=? ORDER BY record_count DESC", (task,)).fetchall()
+        assert len(files) == 2 and [row[2] for row in files] == [3, 1]
+        routes = [f"/api/tasks/{task}/results/{dataset}/records" for dataset, _, _ in files]
+        baseline = [self.ok("GET", route) for route in routes]
+        before = stored()
+        matches = list(self.data.rglob(Path(files[0][1]).name))
+        assert len(matches) == 1
+        source = matches[0]
+        original, stamp = source.read_bytes(), source.stat()
+        changed = original.replace(b"ALPHA", b"DELTA")
+        assert changed != original and len(changed) == len(original)
+        source.write_bytes(changed)
+        os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        proof = {"before": before, "baseline": baseline,
+                 "sourceA": original.decode("utf-8"), "sourceB": changed.decode("utf-8"),
+                 "sourceASha256": hashlib.sha256(original).hexdigest(), "sourceBSha256": sha(source),
+                 "sameLength": source.stat().st_size == stamp.st_size,
+                 "sameMtime": source.stat().st_mtime_ns == stamp.st_mtime_ns}
+
+        def history(page):
+            return [{**item, "evidence": {key: value for key, value in item["evidence"].items() if key != "integrityStatus"}}
+                    for item in page.get("items", [])]
+
+        def statuses(page):
+            return [item["evidence"]["integrityStatus"] for item in page.get("items", [])]
+
+        try:
+            self.set_control(failObservationPersistence=True)
+            previews = [self.request("GET", route) for route in routes]
+            calls_before = len(self.provider.calls)
+            analysis_status, analysis_body = self.action(research, "analyze", idempotencyKey="observation-fault")
+            analysis_calls = self.provider.calls[calls_before:]
+            manifest = analysis_calls[-1]["manifest"] if analysis_calls else {}
+            after_fault = stored()
+            events = [json.loads(line) for line in (self.temporary / "observation-faults.jsonl").read_text(encoding="utf-8").splitlines()]
+            proof.update(previews=previews, analysisHttp=analysis_status, analysisResponse=analysis_body,
+                         analysisManifest=manifest, afterFault=after_fault, faultEvents=events)
+            self.branch("EP-01", "real-verification-then-transaction-failure",
+                        any(event.get("status") == "changed" and len(event.get("changes", [])) == 3
+                            and all(len(change) == 3 for change in event["changes"]) for event in events)
+                        and sum(event["event"] == "marker-write-denied" for event in events) >= 2,
+                        events=events)
+            self.branch("EP-01", "preview-history-and-honest-status",
+                        all(status == 200 and history(page) == history(old) and page.get("evidenceStatus") == "verification_required"
+                            for (status, page), old in zip(previews, baseline))
+                        and statuses(previews[0][1]) == ["changed", "verification_required", "verification_required"]
+                        and statuses(previews[1][1]) == ["verification_required"],
+                        httpStatuses=[status for status, _ in previews], rowStatuses=[statuses(page) for _, page in previews])
+            expected = {item["evidence"]["evidenceVersionId"]: item["normalized"]["content"] for page in baseline for item in page["items"]}
+            records = manifest.get("records", [])
+            self.branch("EP-01", "research-reads-A-during-write-failure",
+                        analysis_status == 200 and bool(analysis_body.get("report"))
+                        and len(analysis_calls) == 1 and len(records) == len(expected)
+                        and {record["evidenceVersionId"] for record in records} == set(expected)
+                        and all(record["projection"]["content"] == expected.get(record["evidenceVersionId"]) for record in records)
+                        and sorted(record["observation"]["integrityStatus"] for record in records)
+                        == ["changed", "verification_required", "verification_required", "verification_required"],
+                        httpStatus=analysis_status, modelCalls=len(analysis_calls), recordCount=len(records))
+            self.branch("EP-01", "history-immutable-and-observation-transaction-rolled-back", before == after_fault,
+                        versionsUnchanged=before["versions"] == after_fault["versions"],
+                        observationsUnchanged=before["observations"] == after_fault["observations"],
+                        markersUnchanged=before["markers"] == after_fault["markers"])
+            self.set_control()
+            changed_pages = [self.ok("GET", route) for route in routes]
+            persisted_changed = stored()
+            source.unlink()
+            missing_page = self.ok("GET", routes[0])
+            persisted_missing = stored()
+            source.write_bytes(original)
+            restored_pages = [self.ok("GET", route) for route in routes]
+            restored = stored()
+            proof.update(changedPages=changed_pages, persistedChanged=persisted_changed,
+                         missingPage=missing_page, persistedMissing=persisted_missing,
+                         restoredPages=restored_pages, restored=restored)
+            changed_ids = {row["evidence_version_id"] for row in before["versions"] if row["dataset_id"] == files[0][0]}
+            self.branch("EP-01", "normal-paths-and-durable-recovery",
+                        all(statuses(page) == ["verified"] * len(page["items"]) for page in baseline + restored_pages)
+                        and statuses(changed_pages[0]) == ["changed", "verified", "verified"]
+                        and statuses(changed_pages[1]) == ["verified"]
+                        and changed_pages[0]["evidenceStatus"] == "changed"
+                        and statuses(missing_page) == ["missing"] * 3 and missing_page["evidenceStatus"] == "missing"
+                        and all(history(page) == history(baseline[0]) for page in (changed_pages[0], missing_page, restored_pages[0]))
+                        and all(row["integrity_status"] == "missing" for row in persisted_missing["observations"] if row["evidence_version_id"] in changed_ids)
+                        and sorted(row["integrity_status"] for row in persisted_changed["observations"]) == ["changed", "verified", "verified", "verified"]
+                        and all(row["integrity_status"] == "verified" for row in restored["observations"])
+                        and before["versions"] == persisted_changed["versions"] == persisted_missing["versions"] == restored["versions"],
+                        changedStatuses=[statuses(page) for page in changed_pages], missingStatuses=statuses(missing_page),
+                        restoredStatuses=[statuses(page) for page in restored_pages])
+            self.check("EP-01", all(branch["status"] == "PASS" for branch in self.branches["EP-01"].values()),
+                       artifact="observation-persistence.json")
+        finally:
+            self.set_control()
+            source.write_bytes(original)
+            (self.artifact / "observation-persistence.json").write_text(json.dumps(proof, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    def empty_observation_persistence_failure(self):
+        """Failure matrix: empty changes bypassing persist; secondary exception;
+        stale verified rows; raw fallback (even caught); mutated history/hash/
+        provenance; lost pagination/Research records; non-durable recovery.
+        """
+        case = "EP-01-EMPTY"
+        task, versions = self.ordinary_task("json")
+        assert len(versions) == 4
+        research, _ = self.create("Empty observation persistence failure")
+        self.ok("POST", f"/api/research/{research}/bind", json={"evidenceVersionIds": versions})
+
+        def stored():
+            with sqlite3.connect(self.database) as connection:
+                connection.row_factory = sqlite3.Row
+                return {table: [dict(row) for row in connection.execute(query, (task,))]
+                        for table, query in (
+                            ("versions", "SELECT * FROM evidence_versions WHERE task_id=? ORDER BY evidence_version_id"),
+                            ("observations", "SELECT * FROM evidence_verifications WHERE evidence_version_id IN (SELECT evidence_version_id FROM evidence_versions WHERE task_id=?) ORDER BY evidence_version_id"),
+                            ("markers", "SELECT * FROM evidence_datasets WHERE task_id=? ORDER BY dataset_id"),
+                            ("captures", "SELECT * FROM evidence_captures WHERE task_id=? ORDER BY dataset_id"),
+                            ("files", "SELECT * FROM result_files WHERE task_id=? ORDER BY id"))}
+
+        def history(page):
+            return [{**item, "evidence": {key: value for key, value in item["evidence"].items() if key != "integrityStatus"}}
+                    for item in page.get("items", [])]
+
+        def statuses(page):
+            return [item["evidence"]["integrityStatus"] for item in page.get("items", [])]
+
+        with sqlite3.connect(self.database) as connection:
+            files = connection.execute("SELECT id,path,record_count FROM result_files WHERE task_id=? ORDER BY record_count DESC", (task,)).fetchall()
+        assert len(files) == 2 and [row[2] for row in files] == [3, 1]
+        routes = [f"/api/tasks/{task}/results/{dataset}/records" for dataset, _, _ in files]
+        baseline = [self.ok("GET", route) for route in routes]
+        before = stored()
+        sources = []
+        for _, locator, _ in files:
+            matches = list(self.data.rglob(Path(locator).name))
+            assert len(matches) == 1 and matches[0].suffix == ".json"
+            source = matches[0]
+            original, stamp = source.read_bytes(), source.stat()
+            assert original.startswith(b"[")
+            sources.append((source, original, stamp))
+        proof = {"before": before, "baseline": baseline, "sourceMutations": []}
+        ledger = self.temporary / "observation-faults.jsonl"
+        prior_events = len(ledger.read_text(encoding="utf-8").splitlines()) if ledger.exists() else 0
+        try:
+            for source, original, stamp in sources:
+                source.write_bytes(b"!" + original[1:])
+                os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                proof["sourceMutations"].append({"source": source.name,
+                    "beforeSha256": hashlib.sha256(original).hexdigest(), "afterSha256": sha(source),
+                    "sameLength": source.stat().st_size == stamp.st_size,
+                    "sameMtime": source.stat().st_mtime_ns == stamp.st_mtime_ns})
+            self.set_control(failObservationPersistence=True, guardRawSources=[str(source) for source, _, _ in sources])
+            previews = [self.request("GET", route) for route in routes]
+            page_status, page = self.request("GET", routes[0], params={"offset": 1, "limit": 1})
+            calls_before = len(self.provider.calls)
+            analysis_status, analysis_body = self.action(research, "analyze", idempotencyKey="empty-observation-fault")
+            analysis_calls = self.provider.calls[calls_before:]
+            manifest = analysis_calls[-1]["manifest"] if analysis_calls else {}
+            after_fault = stored()
+            events = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()[prior_events:]]
+            outcomes = [event for event in events if event["event"] == "verification-succeeded"]
+            failures = [event for event in events if event["event"] == "observation-persistence-failed"]
+            opens = [event for event in events if event["event"] == "source-open"]
+            proof.update(previews=previews, paginatedPreview=[page_status, page], analysisHttp=analysis_status,
+                         analysisResponse=analysis_body, analysisManifest=manifest, afterFault=after_fault, faultEvents=events)
+            self.branch(case, "real-empty-outcomes-and-sqlite-failures",
+                        len(outcomes) >= 5 and len(failures) == len(outcomes)
+                        and all(item["sameLength"] and item["sameMtime"] and item["beforeSha256"] != item["afterSha256"]
+                                for item in proof["sourceMutations"])
+                        and {event["datasetId"] for event in outcomes} == {row[0] for row in files}
+                        and all(event["changes"] == [] and event["status"] == "parse_error"
+                                and event["sourceState"] == "unreadable" and event["bounded"] for event in outcomes)
+                        and all(event["error"] == "DatabaseError" and event["message"] == "not authorized" for event in failures)
+                        and sum(event["event"] == "marker-write-denied" for event in events) == len(outcomes),
+                        outcomeCount=len(outcomes), sqliteFailureCount=len(failures))
+            self.branch(case, "http-history-pagination-and-honest-status",
+                        [len(old["items"]) for old in baseline] == [3, 1]
+                        and all(statuses(old) == ["verified"] * len(old["items"]) for old in baseline)
+                        and all(status == 200 and history(current) == history(old)
+                                and current.get("evidenceStatus") == "verification_required"
+                                and statuses(current) == ["verification_required"] * len(old["items"])
+                                for (status, current), old in zip(previews, baseline))
+                        and page_status == 200 and history(page) == history(baseline[0])[1:2]
+                        and page.get("evidenceStatus") == "verification_required" and statuses(page) == ["verification_required"],
+                        httpStatuses=[status for status, _ in previews] + [page_status],
+                        rowStatuses=[statuses(current) for _, current in previews])
+            expected = {item["evidence"]["evidenceVersionId"]: item["normalized"]["content"] for old in baseline for item in old["items"]}
+            expected_projections = {item["evidence"]["evidenceVersionId"]:
+                {key: item["normalized"][key] for key in ("id", "platform", "dataset", "title", "content", "author", "timestamp", "metrics", "source_url")
+                 if key in item["normalized"]} for old in baseline for item in old["items"]}
+            expected_versions = {row["evidence_version_id"]: row for row in before["versions"]}
+            records = manifest.get("records", [])
+            self.branch(case, "research-history-and-honest-status",
+                        analysis_status == 200 and bool(analysis_body.get("report")) and len(analysis_calls) == 1
+                        and len(records) == 4 and {record["evidenceVersionId"] for record in records} == set(expected)
+                        and all(record["projection"] == expected_projections[record["evidenceVersionId"]]
+                                and record["contentHash"] == expected_versions[record["evidenceVersionId"]]["content_hash"]
+                                and record["datasetId"] == expected_versions[record["evidenceVersionId"]]["dataset_id"]
+                                and record["taskId"] == task
+                                and record["observation"]["integrityStatus"] == "verification_required" for record in records),
+                        httpStatus=analysis_status, modelCalls=len(analysis_calls), recordCount=len(records))
+            self.branch(case, "history-hash-provenance-and-observations-unchanged", before == after_fault,
+                        **{table + "Unchanged": before[table] == after_fault[table] for table in before})
+            self.branch(case, "no-raw-source-fallback", len(opens) == len(outcomes)
+                        and all(event["duringVerification"] for event in opens),
+                        verificationSourceOpens=sum(event["duringVerification"] for event in opens),
+                        fallbackSourceOpens=sum(not event["duringVerification"] for event in opens))
+            self.set_control()
+            for source, original, stamp in sources:
+                source.write_bytes(original)
+                os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            recovered_pages = [self.ok("GET", route) for route in routes]
+            recovered = stored()
+            proof.update(recoveredPages=recovered_pages, recovered=recovered)
+            self.branch(case, "durable-recovery",
+                        all(history(current) == history(old) and current.get("evidenceStatus") == "verified"
+                            and statuses(current) == ["verified"] * len(old["items"])
+                            for current, old in zip(recovered_pages, baseline))
+                        and all(row["integrity_status"] == "verified" for row in recovered["observations"])
+                        and all(row["status"] == "verified" for row in recovered["markers"])
+                        and all(before[table] == recovered[table] for table in ("versions", "captures", "files")))
+            self.check(case, all(branch["status"] == "PASS" for branch in self.branches[case].values()),
+                       artifact="empty-observation-persistence.json")
+        finally:
+            self.set_control()
+            for source, original, stamp in sources:
+                source.write_bytes(original)
+                os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            (self.artifact / "empty-observation-persistence.json").write_text(json.dumps(proof, indent=2, ensure_ascii=False), encoding="utf-8")
 
     def execute(self):
         self.start()
@@ -321,6 +568,10 @@ class Acceptance:
             self.branch("A-01", "first-historical-binding-race", sorted(s for s, _ in claims) == [200, 409]
                         and sum(len(self.detail(run)["bindings"]) for run in (left, right)) == len(historical_versions),
                         statuses=[s for s, _ in claims], historicalTask=historical_task, versions=historical_versions)
+        with self.scenario("EP-01"):
+            self.observation_persistence_failure()
+        with self.scenario("EP-01-EMPTY"):
+            self.empty_observation_persistence_failure()
         with self.scenario("C-01"):
             with sqlite3.connect(self.database) as connection:
                 paths = connection.execute("SELECT path FROM result_files WHERE task_id IN (?,?) ORDER BY task_id,id", tuple(t["taskId"] for t in tasks1)).fetchall()

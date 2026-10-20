@@ -261,7 +261,8 @@ class ResultService:
         return records, total
 
     def get_records_page(
-        self, task_id: str, dataset_id: str, offset: int = 0, limit: int = 50, query: str = ""
+        self, task_id: str, dataset_id: str, offset: int = 0, limit: int = 50, query: str = "",
+        *, version_ids: set[str] | None = None,
     ) -> tuple[list[ResultRecord], int, str | None, str | None]:
         """Historical read + explicit evidence status/errorCode for the API.
 
@@ -287,7 +288,7 @@ class ResultService:
             raise EvidenceMetadataMissing(
                 f"result file {file.id} has no valid evidence_mode classification"
             )
-        read = self._managed_read(task, file, adapter, wanted)
+        read = self._managed_read(task, file, adapter, wanted, version_ids=version_ids)
         status = read.status
         error_code = read.error_code
         for _, normalized, raw, evidence in read.records:
@@ -328,6 +329,7 @@ class ResultService:
         file: ResultFile,
         adapter: Any,
         wanted: str = "",
+        *, version_ids: set[str] | None = None,
     ) -> ManagedRead:
         """Managed read: refresh current observations (bounded), then project
         history from EvidenceReadService ONLY."""
@@ -345,7 +347,8 @@ class ResultService:
         if validation.error_code or validation.force_unverifiable:
             # Damaged metadata must not be refreshed into optimistic verified
             # observations. Historical projection proves each row separately.
-            read = self.read_service.read(file, adapter, wanted, dataset=dataset)
+            read = self.read_service.read(file, adapter, wanted, dataset=dataset,
+                                          version_ids=version_ids, validation=validation)
             if validation.error_code == "EVIDENCE_METADATA_CORRUPT":
                 try:
                     self.evidence_repository.observe_dataset(
@@ -363,7 +366,7 @@ class ResultService:
             path = None
         dataset = self._refresh_observations(file, path, dataset)
         read = self.read_service.read(
-            file, adapter, wanted, dataset=dataset
+            file, adapter, wanted, dataset=dataset, version_ids=version_ids
         )
         if read.structural_issue:
             # A managed dataset with a missing/corrupt capture row must
@@ -439,8 +442,8 @@ class ResultService:
             self.verification_service.persist(file, path, dataset, outcome)
             return self._load_managed(file)
         except Exception:
-            # Observation persistence is a cache; the read continues with the
-            # just-computed in-memory statuses.
+            # Keep known observations in memory, but require verification again
+            # when this observation batch could not be durably refreshed.
             return self._apply_outcome(dataset, file, outcome)
 
     @staticmethod
@@ -480,21 +483,28 @@ class ResultService:
     def _apply_outcome(
         dataset: ManagedDataset, file: ResultFile, outcome: VerificationOutcome
     ) -> ManagedDataset:
-        changes = dict(outcome.changes)
+        changes = {version_id: (status, error) for version_id, status, error in outcome.changes}
         verifications = dict(dataset.verifications)
+        required = EvidenceIntegrityStatus.VERIFICATION_REQUIRED.value
+        observed_at = utc_now()
         start = file.start_record
         end = file.start_record + file.record_count
         for ordinal in range(start, end):
             row = dataset.versions.get(ordinal)
             if row is None or row.dataset_id != file.id:
                 continue
-            if row.evidence_version_id in changes:
-                verifications[row.evidence_version_id] = _observation(
-                    row.evidence_version_id, changes[row.evidence_version_id]
-                )
+            status, error = changes.get(row.evidence_version_id, (required, None))
+            if status == EvidenceIntegrityStatus.VERIFIED.value:
+                status = required
+            verifications[row.evidence_version_id] = CurrentSourceObservation(
+                evidence_version_id=row.evidence_version_id,
+                integrity_status=status,
+                last_verified_at=observed_at,
+                verification_error=error,
+            )
         return ManagedDataset(
             dataset.manifest,
-            ResultService._marker_with_observation_status(dataset.marker, outcome.status),
+            ResultService._marker_with_observation_status(dataset.marker, required),
             dataset.versions,
             verifications,
             dataset.version_rows,

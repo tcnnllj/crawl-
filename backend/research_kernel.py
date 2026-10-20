@@ -300,6 +300,7 @@ class ResearchKernelActions:
 
     def _read_versions(self, version_ids: list[str]) -> dict[str, dict]:
         results = self.task_service.result_service
+        requested = set(version_ids)
         try:
             datasets, selected = {}, {}
             for version_id in version_ids:
@@ -311,7 +312,9 @@ class ResearchKernelActions:
                     file = results.repository.get_file(*key)
                     if file.evidence_mode != "managed":
                         raise ValueError()
-                    records, _, _, error = results.get_records_page(*key, 0, file.record_count)
+                    records, _, _, error = results.get_records_page(
+                        *key, 0, file.record_count, version_ids=requested,
+                    )
                     if error:
                         raise ValueError()
                     datasets[key] = {record.evidence.evidence_version_id: record for record in records

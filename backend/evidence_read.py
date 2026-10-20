@@ -29,7 +29,7 @@ from .evidence import (
     EvidenceVersion,
     snapshot_projection,
 )
-from .evidence_repository import SQLiteEvidenceRepository, validate_capture_manifest, worst_integrity_status
+from .evidence_repository import CaptureManifestValidation, SQLiteEvidenceRepository, validate_capture_manifest, worst_integrity_status
 from .result import ResultFile
 
 
@@ -59,6 +59,9 @@ class EvidenceReadService:
         adapter: Any,
         wanted: str = "",
         dataset: Any | None = None,
+        *,
+        version_ids: set[str] | None = None,
+        validation: CaptureManifestValidation | None = None,
     ) -> ManagedRead:
         """Historical projection of one managed dataset (never raw).
 
@@ -66,6 +69,9 @@ class EvidenceReadService:
         possibly observation-refreshed) the state; otherwise it is loaded
         here.  A repository failure raises EvidenceUnavailable - fail
         closed, never the legacy raw read.
+
+        Selection limits projection, never full dataset validation. A supplied
+        validation must belong to this exact dataset, without an intervening reload.
         """
         if dataset is None:
             try:
@@ -75,7 +81,7 @@ class EvidenceReadService:
                 # managed dataset degrade to the legacy raw read.
                 raise EvidenceUnavailable("managed evidence repository is unavailable") from exc
         records: list[tuple[int, dict[str, Any], dict[str, Any], EvidenceReference | None]] = []
-        validation = validate_capture_manifest(file, dataset)
+        validation = validation or validate_capture_manifest(file, dataset)
         observed: list[str] = []
         structural_issue = False
         start = file.start_record
@@ -87,21 +93,28 @@ class EvidenceReadService:
         wanted_text = wanted.casefold().strip()
         for ordinal in range(start, end):
             row = dataset.versions.get(ordinal)
+            selected = version_ids is None or (row is not None and row.evidence_version_id in version_ids)
             if row is None or ordinal in validation.unsafe_ordinals:
                 # Fail closed: no raw-source fallback for a managed dataset
                 # with a missing capture row.
                 structural_issue = True
                 observed.append(EvidenceIntegrityStatus.UNVERIFIABLE.value)
+                if not selected:
+                    continue
                 normalized = self._empty_projection(file, adapter)
                 if wanted_text and not self._matches(normalized, wanted_text):
                     continue
                 records.append((ordinal, normalized, {}, None))
+                continue
+            if not selected and ordinal not in validation.projection_required_ordinals:
                 continue
             snapshot = row.snapshot()
             if not isinstance(snapshot, dict) or not snapshot:
                 # Corrupt snapshot JSON: fail closed, never raw content.
                 structural_issue = True
                 observed.append(EvidenceIntegrityStatus.UNVERIFIABLE.value)
+                if not selected:
+                    continue
                 normalized = self._empty_projection(file, adapter)
                 if wanted_text and not self._matches(normalized, wanted_text):
                     continue
@@ -115,10 +128,14 @@ class EvidenceReadService:
                 # raw content and must not leave a verified response behind.
                 structural_issue = True
                 observed.append(EvidenceIntegrityStatus.UNVERIFIABLE.value)
+                if not selected:
+                    continue
                 normalized = self._empty_projection(file, adapter)
                 if wanted_text and not self._matches(normalized, wanted_text):
                     continue
                 records.append((ordinal, normalized, {}, None))
+                continue
+            if not selected:
                 continue
             current = dataset.verifications.get(row.evidence_version_id)
             status = current.integrity_status if current else row.integrity_status
