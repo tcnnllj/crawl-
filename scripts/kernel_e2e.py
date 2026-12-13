@@ -35,13 +35,14 @@ def main():
     parser.add_argument("--baseline", action="store_true")
     parser.add_argument("--ui", action="store_true")
     parser.add_argument("--phase2", action="store_true")
+    parser.add_argument("--startup-recovery", action="store_true")
     args = parser.parse_args()
     if args.phase2:
         from kernel_phase2_acceptance import run
         return run()
     if not args.baseline:
         from kernel_acceptance import run
-        return run(ui=args.ui)
+        return run(ui=args.ui, startup_recovery=args.startup_recovery)
     artifact = ROOT / "data" / "research-mvp-e2e" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:8])
     artifact.mkdir(parents=True)
     cases = {case: {"status": "NOT_RUN"} for case in CASES}

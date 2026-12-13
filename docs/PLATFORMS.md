@@ -1,33 +1,30 @@
-# Platform Support
+# 平台能力
 
 [架构入口](ARCHITECTURE.md)
 
-This reference describes the current upstream platform surface and the capability combinations registered by MediaCrawler Desktop. Registered support does not imply every live platform flow has been verified.
+`backend/platforms.py` 定义平台、操作、输入限制和结果字段。桌面表单与 `GET /api/platforms` 使用同一份定义。下表表示当前代码接受的组合，实际采集还取决于页面、会话和接口的可用性。
 
-`backend/platforms.py` is the product capability authority. Its `PlatformDefinition` values drive `GET /api/platforms` and Desktop forms; `PlatformAdapter` validates requests, builds commands, identifies runtime markers, discovers result files and normalizes records. TaskService, Scheduler and ResultService retain their shared task, execution and ownership boundaries without platform-specific branches.
+| 平台 | 关键词搜索 | 指定内容 | 作者内容 | 评论与二级评论 | 搜索默认及最小条数 |
+| --- | --- | --- | --- | --- | --- |
+| 小红书 `xhs` | 支持 | 支持 | 支持 | 支持 | 默认 3，最少 1 |
+| 哔哩哔哩 `bili` | 支持 | 支持 | 暂无 | 支持 | 20 |
+| 抖音 `dy` | 支持 | 支持 | 暂无 | 支持 | 10 |
+| 快手 `ks` | 支持 | 支持 | 暂无 | 支持 | 20 |
+| 微博 `wb` | 支持 | 支持 | 暂无 | 支持 | 10 |
+| 百度贴吧 `tieba` | 支持 | 支持 | 支持 | 支持 | 10 |
+| 知乎 `zhihu` | 支持 | 支持 | 暂无 | 支持 | 20 |
+| 公开网页 `web` | 暂无 | 静态 HTML | 暂无 | 暂无 | 给定 URL，最多 10 个 |
 
-## Product capability matrix
+七个社交平台通过 MediaCrawler 执行。账号管理提供扫码登录，后续采集复用应用保存的会话。会话失效时，到账号管理重新登录，再创建任务。平台请求和资源兼容修改见 [上游兼容](UPSTREAM_PATCHES.md)。
 
-`Supported` means the backend registry accepts the capability. Actual platform availability, login requirements and returned data remain subject to the live information source.
-Upstream CLI modes are broader than this product contract: phone login is not exposed; Bilibili Creator is rejected because it does not honor the product limit. Browser ownership and compatibility patches are recorded in [Upstream Compatibility](UPSTREAM_PATCHES.md).
+本轮实际验证范围为哔哩哔哩：2026-12-07 用已有登录资料的隔离副本确认已登录，再由 MediaCrawler 取得一条视频详情，0 个解析错误，原登录资料保持不变。其余六个平台、评论及搜索未在本轮实测。运行摘要和实际记录见[项目审查](REFACTOR_REPORT.md)。
 
-| Platform | Search | Detail | Creator | Comments | Sub-comments | QR | Cookie | Phone | Media |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 小红书 (`xhs`) | supported | supported | supported | supported | supported, real not verified | GUI | backend runtime-only | rejected | config-only |
-| 哔哩哔哩 (`bili`) | supported, min/default 20 | supported | rejected | supported | supported | GUI | backend runtime-only | rejected | config-only |
-| 抖音 (`dy`) | supported, min/default 10 | supported | rejected | supported | supported | GUI | backend runtime-only | rejected | config-only |
-| 快手 (`ks`) | supported, min/default 20 | supported | rejected | supported | supported | GUI | backend runtime-only | rejected | config-only |
-| 微博 (`wb`) | supported, min/default 10 | supported | rejected | supported | supported | GUI | backend runtime-only | rejected | config-only |
-| 百度贴吧 (`tieba`) | supported, min/default 10 | supported | supported | supported | supported | GUI | backend runtime-only | rejected | config-only |
-| 知乎 (`zhihu`) | supported, min/default 20 | supported | rejected | supported | supported | GUI | backend runtime-only | rejected | config-only |
-| 公开网页 (`web`) | rejected | static HTTP(S) HTML, up to 10 URLs | rejected | rejected | rejected | not needed | rejected | rejected | rejected |
+公开网页通过 Crawl4AI 执行，每行输入一个 HTTP(S) URL，URL 数量同时受 `maxItems` 和 10 条上限约束。当前获取页面直接返回的正文，登录页、验证页及正文依赖脚本的页面会返回失败。当前只支持 JSONL、直接网络连接和公开页面。只输入研究问题时，仍需用户提供网页地址，网页关键词发现能力待接入。
 
-The seven social platforms and public web capability are returned by `GET /api/platforms`. Only the seven social platforms appear in account management. Unsupported combinations return `UNSUPPORTED_CAPABILITY`; accepted combinations are defined by the registered contract and do not guarantee unchanged remote behavior.
+可选 yt-dlp 提供 Bilibili 公开详情元数据。可在新建任务的“采集引擎”中选择它，或用 `allowedEngineIds` 限定范围；评论和会话等不支持的参数会在任务创建阶段被拒绝。自动选择优先使用符合完整请求且不需要账号的引擎。源码扩展示例也可注册为公开网页引擎，接入方法见 [多爬虫引擎](ENGINE_LIFECYCLE.md)。
 
-The public web engine is Crawl4AI 0.9.4 with bounded static HTML retrieval, no page scripts, proxy, credentials or subresource requests. URLs are newline-separated; their count must not exceed `maxItems` or 10. It outputs JSONL through the same Task/Result/Evidence pipeline. Successful pages remain available when another page fails; the task reports partial failure. Login walls and JavaScript-only bodies are outside this initial adapter's scope.
+## 结果格式
 
-Social collection uses an existing valid app-owned session. First login and later reauthentication are explicit account operations. The shared profile survives tasks and restarts; validity remains controlled by each platform. Task-start authentication failure reports `ACCOUNT_LOGIN_REQUIRED` instead of opening a QR login flow.
+社交平台表单提供 JSONL、JSON、CSV 和 Excel。结果中心提供 JSONL、JSON、CSV 的记录预览和转换导出，Excel 当前只展示文件信息。
 
-## Result formats
-
-The product UI offers JSONL, JSON, CSV, and Excel. Adapter-owned directory and dataset aliases map upstream differences to `contents`, `comments`, `creators`, or `workbook`; Excel remains metadata-only. Preview records expose the common `id/platform/dataset/author/content/timestamp/metrics/source_url/raw_sanitized` fields while retaining existing compatibility fields. Raw data is sanitized before API/UI/export use.
+平台适配器将不同输出映射为内容、评论、作者或工作簿，并提供统一的标识、作者、正文、时间、互动指标和来源链接字段。新增平台时需要同步输入验证、输出发现和字段映射，详见 [结果中心](RESULT_CENTER.md)。

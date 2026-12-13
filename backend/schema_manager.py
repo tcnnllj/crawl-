@@ -43,14 +43,14 @@ SCHEMA_VERSION = 16
 # Explicit research is an execution mode of the existing root. These are
 # subordinate assets; historical evidence is referenced, never copied here.
 RESEARCH_KERNEL_DDL = (
-    """CREATE TABLE research_plans (
+    """CREATE TABLE IF NOT EXISTS research_plans (
         id TEXT PRIMARY KEY,
         research_id TEXT NOT NULL UNIQUE REFERENCES research_runs(id) ON DELETE CASCADE,
         model_run_id TEXT NOT NULL UNIQUE REFERENCES model_runs(id) ON DELETE RESTRICT,
         payload_json TEXT NOT NULL,
         created_at TEXT NOT NULL
     )""",
-    """CREATE TABLE research_evidence_bindings (
+    """CREATE TABLE IF NOT EXISTS research_evidence_bindings (
         research_id TEXT NOT NULL REFERENCES research_runs(id) ON DELETE CASCADE,
         evidence_version_id TEXT NOT NULL UNIQUE
             REFERENCES evidence_versions(evidence_version_id) ON DELETE RESTRICT,
@@ -59,7 +59,7 @@ RESEARCH_KERNEL_DDL = (
         bound_at TEXT NOT NULL,
         PRIMARY KEY (research_id, evidence_version_id)
     )""",
-    """CREATE TABLE model_runs (
+    """CREATE TABLE IF NOT EXISTS model_runs (
         id TEXT PRIMARY KEY,
         research_id TEXT NOT NULL REFERENCES research_runs(id) ON DELETE CASCADE,
         purpose TEXT NOT NULL CHECK (purpose IN ('planning', 'analysis')),
@@ -78,9 +78,9 @@ RESEARCH_KERNEL_DDL = (
         finished_at TEXT,
         UNIQUE (research_id, purpose, idempotency_key)
     )""",
-    "CREATE UNIQUE INDEX idx_model_runs_active ON model_runs(research_id) WHERE status='running'",
-    "CREATE INDEX idx_model_runs_research ON model_runs(research_id, created_at)",
-    """CREATE TABLE research_reports (
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_model_runs_active ON model_runs(research_id) WHERE status='running'",
+    "CREATE INDEX IF NOT EXISTS idx_model_runs_research ON model_runs(research_id, created_at)",
+    """CREATE TABLE IF NOT EXISTS research_reports (
         id TEXT PRIMARY KEY,
         research_id TEXT NOT NULL UNIQUE REFERENCES research_runs(id) ON DELETE CASCADE,
         model_run_id TEXT NOT NULL UNIQUE REFERENCES model_runs(id) ON DELETE RESTRICT,

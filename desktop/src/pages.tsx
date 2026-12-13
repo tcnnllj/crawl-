@@ -26,7 +26,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { crawlerTypeLabel, ErrorBlock, formatTime, LoadingBlock, StatusTag, TaskTable } from "./components";
-import type { AccountStatus, AgentRunResponse, AiCapability, AiCapabilitySnapshot, AiConnection, AiConnectionInput, AiModelConnectionResult, AiModelProvider, AiProviderPreset, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, EngineCatalogEntry, EngineCapability, EngineDefinition, EngineHealth, EngineInstallationStatus, EngineOperation, EvidenceStatus, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
+import type { AccountStatus, AgentRunResponse, AiCapability, AiCapabilitySnapshot, AiConnection, AiConnectionInput, AiModelConnectionResult, AiModelProfile, AiModelProfileInput, AiModelProvider, AiProviderPreset, AppSettings, CreateTaskRequest, CrawlerType, Diagnostics, EngineCatalogEntry, EngineCapability, EngineDefinition, EngineHealth, EngineInstallationStatus, EngineOperation, EvidenceStatus, PlatformDefinition, PlatformSession, ResultDataset, ResultRecord, SettingsUpdate, Task, TaskLog, TaskResult, TaskStatus } from "./task";
 import { aiCapabilities, ApiError, engineIsBuiltIn, engineIsInstallable, engineIsOptional, engineIsUninstallable, engineLifecycleBusy, engineUpdateAvailable, isEvidenceMode, isEvidenceStatus } from "./task";
 import { useTaskApi, type TaskApiClient } from "./taskApi";
 
@@ -77,6 +77,7 @@ export function NewTaskPage() {
   const { message } = AntApp.useApp();
   const [form] = Form.useForm<CreateTaskRequest>();
   const [platforms, setPlatforms] = useState<PlatformDefinition[]>([]);
+  const [engines, setEngines] = useState<EngineDefinition[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [platformError, setPlatformError] = useState<string | null>(null);
   const platformId = Form.useWatch("platform", form) ?? platforms[0]?.id;
@@ -86,8 +87,8 @@ export function NewTaskPage() {
   const label = platform?.inputs[crawlerType] ?? "采集目标";
   useEffect(() => {
     let active = true;
-    Promise.all([api.listPlatforms(), api.getSettings()]).then(
-      ([items, nextSettings]) => { if (active) { setPlatforms(items); setSettings(nextSettings); setPlatformError(null); } },
+    Promise.all([api.listPlatforms(), api.getSettings(), api.listEngines()]).then(
+      ([items, nextSettings, nextEngines]) => { if (active) { setPlatforms(items); setSettings(nextSettings); setEngines(nextEngines); setPlatformError(null); } },
       (reason: Error) => active && setPlatformError(reason.message),
     );
     return () => { active = false; };
@@ -99,6 +100,7 @@ export function NewTaskPage() {
     const nextType = next.crawlerTypes.includes(currentType) ? currentType : next.crawlerTypes[0];
     form.setFieldsValue({
       platform: id,
+      allowedEngineIds: undefined,
       crawlerType: nextType,
       loginType: next.loginMethods[0] ?? "qrcode",
       maxItems: clampMaxItems(
@@ -114,6 +116,7 @@ export function NewTaskPage() {
     });
   };
   const selectCrawlerType = (nextType: CrawlerType) => {
+    form.setFieldValue("allowedEngineIds", undefined);
     const currentPlatform = platforms.find((item) => item.id === form.getFieldValue("platform"));
     if (!currentPlatform || !settings) return;
     form.setFieldValue(
@@ -127,7 +130,10 @@ export function NewTaskPage() {
   };
   const submit = async (request: CreateTaskRequest) => {
     try {
-      const task = await api.createTask(request);
+      const task = await api.createTask({
+        ...request,
+        allowedEngineIds: request.allowedEngineIds?.length ? request.allowedEngineIds : undefined,
+      });
       message.success("任务已创建，等待手动启动");
       navigate(`/tasks/${task.id}`);
     } catch (error) {
@@ -159,6 +165,16 @@ export function NewTaskPage() {
             <Col span={12}><Form.Item name="platform" label="平台" rules={[{ required: true }]}><Select onChange={selectPlatform} options={platforms.map((item) => ({ value: item.id, label: item.name }))} /></Form.Item></Col>
             <Col span={12}><Form.Item name="crawlerType" label="采集模式" rules={[{ required: true }]}><Select onSelect={selectCrawlerType} options={crawlerOptions.filter((item) => platform?.crawlerTypes.includes(item.value))} /></Form.Item></Col>
           </Row>
+          <Form.Item name="allowedEngineIds" label="采集引擎" extra="留空时按采集要求自动选择可用引擎。">
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="自动选择"
+              options={engines.filter((engine) => engine.enabled && engine.installationStatus === "installed"
+                && engine.health !== "unhealthy" && engine.capabilities.some((capability) => capability.platform === platformId && capability.operation === crawlerType))
+                .map((engine) => ({ value: engine.engineId, label: engine.displayName }))}
+            />
+          </Form.Item>
           <Form.Item name="input" label={label} rules={[{ required: true, whitespace: true, message: `请输入${label}` }]}>
             <Input.TextArea placeholder={`请输入${label}`} maxLength={8192} autoSize={{ minRows: 2, maxRows: 8 }} allowClear />
           </Form.Item>
@@ -933,6 +949,7 @@ export function AiModelSettings() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [credentialDrawerOpen, setCredentialDrawerOpen] = useState(false);
+  const [customConnection, setCustomConnection] = useState<string | null>(null);
   const [editing, setEditing] = useState<AiConnection | null>(null);
   const [saving, setSaving] = useState(false);
   const [credential, setCredential] = useState("");
@@ -1132,7 +1149,8 @@ export function AiModelSettings() {
   if (loading) return <LoadingBlock />;
   return <div className="settings-pane ai-model-settings">
     <Space className="status-alert" wrap>
-      <Typography.Text type="secondary">选择 API 服务并保存 API Key。模型、Endpoint、协议和超时由系统目录管理，API Key 仅保存到当前 Windows 用户的安全凭据存储。</Typography.Text>
+      <Typography.Text type="secondary">选择预设 API 服务，或填写自建服务的地址和模型。API Key 保存到当前 Windows 用户的安全凭据存储。</Typography.Text>
+      <Button onClick={() => setCustomConnection("")}>添加自定义服务</Button>
       <Button onClick={() => void refreshConnections().catch((reason) => setLoadError(safeAiError(reason)))}>刷新</Button>
     </Space>
     {loadError && <Alert className="status-alert" type="error" showIcon title="AI 连接加载失败" description={loadError} />}
@@ -1163,11 +1181,11 @@ export function AiModelSettings() {
             })),
             { key: "catalog", label: "目录版本", children: connection.catalogVersion ?? "兼容连接" },
           ]} />
-          {connection.legacy && <Alert className="status-alert" type="warning" showIcon title="兼容连接" description="该连接来自旧模型配置；普通设置页不会编辑任意 Endpoint，也不会自动迁移或转发 Key。" />}
           <Space wrap className="ai-model-actions">
+            {connection.providerPresetId === "legacy-custom" && <Button onClick={() => setCustomConnection(connection.connectionId)}>配置地址和模型</Button>}
             <Button onClick={() => openCredentialDrawer(connection)}>更新 API Key</Button>
-            {!connection.isDefault && <Button disabled={!connection.enabled || !connection.credentialPresent} loading={actionId === `${connection.connectionId}:default`} onClick={() => void setDefault(connection)}>设为默认</Button>}
-            <Button loading={testing} disabled={!connection.enabled || !connection.credentialPresent} onClick={() => void testConnection(connection)}>测试连接</Button>
+            {!connection.isDefault && <Button disabled={!connection.enabled || (!connection.credentialPresent && connection.providerPresetId !== "legacy-custom")} loading={actionId === `${connection.connectionId}:default`} onClick={() => void setDefault(connection)}>设为默认</Button>}
+            <Button loading={testing} disabled={!connection.enabled || (!connection.credentialPresent && connection.providerPresetId !== "legacy-custom")} onClick={() => void testConnection(connection)}>测试连接</Button>
             <Button loading={actionId === `${connection.connectionId}:enabled`} onClick={() => void toggleEnabled(connection, !connection.enabled)}>{connection.enabled ? "停用" : "启用"}</Button>
             {connection.credentialPresent && <Button danger loading={actionId === `${connection.connectionId}:credential`} onClick={() => deleteCredential(connection)}>删除密钥</Button>}
             <Button danger loading={actionId === `${connection.connectionId}:delete`} onClick={() => deleteConnection(connection)}>删除</Button>
@@ -1184,7 +1202,80 @@ export function AiModelSettings() {
         <Button onClick={closeCredentialDrawer}>取消</Button>
       </Space>
     </Drawer>
+    {customConnection !== null && <CustomModelDrawer profileId={customConnection || undefined} onClose={() => setCustomConnection(null)} onSaved={refreshConnections} />}
   </div>;
+}
+
+function CustomModelDrawer({ profileId, onClose, onSaved }: { profileId?: string; onClose: () => void; onSaved: () => Promise<void> }) {
+  const api = useTaskApi();
+  const { message } = AntApp.useApp();
+  const [form] = Form.useForm<AiModelProfileInput & { credential?: string }>();
+  const [profile, setProfile] = useState<AiModelProfile | null>(null);
+  const [loading, setLoading] = useState(!!profileId);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const enabled = Form.useWatch("enabled", form) ?? true;
+
+  useEffect(() => {
+    if (!profileId) return;
+    let active = true;
+    api.getAiModel(profileId).then((value) => {
+      if (!active) return;
+      setProfile(value);
+      form.setFieldsValue(value);
+      setLoading(false);
+    }).catch((reason) => {
+      if (active) { setError(safeAiError(reason)); setLoading(false); }
+    });
+    return () => { active = false; };
+  }, [api, form, profileId]);
+
+  const save = async (values: AiModelProfileInput & { credential?: string }) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const input: AiModelProfileInput = {
+        name: values.name, provider: "custom", model: values.model,
+        baseUrl: values.baseUrl, timeoutSeconds: values.timeoutSeconds, enabled: values.enabled,
+      };
+      let saved = profile
+        ? await api.updateAiModel(profile.id, input)
+        : await api.createAiModel({ ...input, isDefault: false });
+      setProfile(saved);
+      if (values.credential?.trim()) {
+        await api.setAiModelCredential(saved.id, values.credential);
+        saved = { ...saved, credentialPresent: true };
+        setProfile(saved);
+        form.setFieldValue("credential", "");
+      }
+      await api.updateAiConnection(saved.id, { isDefault: values.enabled === false ? false : !!values.isDefault });
+      message.success("自定义模型连接已保存");
+      onClose();
+      await onSaved();
+    } catch (reason) {
+      setError(safeAiError(reason));
+      await onSaved().catch(() => undefined);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <Drawer title="自定义模型服务" open onClose={saving ? undefined : onClose} destroyOnHidden>
+    <Typography.Paragraph type="secondary">使用兼容 OpenAI Chat Completions 的服务，填写完整请求地址，例如 http://127.0.0.1:8080/v1/chat/completions。本地服务可留空 API Key。</Typography.Paragraph>
+    {error && <Alert type="error" showIcon title={error} />}
+    {loading ? <LoadingBlock /> : <Form name="custom-model" form={form} layout="vertical" onFinish={save} initialValues={{ timeoutSeconds: 120, enabled: true, isDefault: true }}>
+      <Form.Item name="name" label="连接名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
+      <Form.Item name="baseUrl" label="完整请求地址" rules={[{ required: true, type: "url" }]} extra={profile?.credentialPresent ? "更换地址前，请先在连接卡片删除已保存的密钥。" : undefined}><Input disabled={profile?.credentialPresent} maxLength={2048} /></Form.Item>
+      <Form.Item name="model" label="模型名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={200} /></Form.Item>
+      <Form.Item name="timeoutSeconds" label="请求超时（秒）" rules={[{ required: true }]}><InputNumber min={1} max={600} /></Form.Item>
+      <Form.Item name="credential" label="API Key（可选）"><Input.Password autoComplete="new-password" maxLength={16384} /></Form.Item>
+      <Space>
+        <Form.Item name="enabled" label="启用连接" valuePropName="checked"><Switch onChange={(checked) => { if (!checked) form.setFieldValue("isDefault", false); }} /></Form.Item>
+        <Form.Item name="isDefault" label="设为默认连接" valuePropName="checked"><Switch disabled={!enabled} /></Form.Item>
+      </Space>
+      <Button type="primary" htmlType="submit" loading={saving} disabled={!!profileId && !profile}>保存自定义连接</Button>
+    </Form>}
+  </Drawer>;
 }
 
 function connectionStatusLabel(status: AiConnection["connectionStatus"]): string {
@@ -1514,7 +1605,7 @@ function ResultViewer({ result }: { result: TaskResult }) {
         <Space className="result-toolbar" wrap>
           <Input.Search allowClear placeholder="搜索标题、正文或作者" onSearch={(value) => { setQuery(value); setPage(1); }} style={{ width: 320 }} />
           <Select value={exportFormat} onChange={setExportFormat} options={["jsonl", "json", "csv"].map((value) => ({ value, label: value.toUpperCase() }))} style={{ width: 110 }} />
-          <Button onClick={() => setRefreshKey((value) => value + 1)}>刷新证据状态</Button>
+          <Button onClick={() => setRefreshKey((value) => value + 1)}>刷新数据状态</Button>
           <Button icon={<DownloadOutlined />} disabled={!evidenceExportAvailable(evidenceStatus, evidenceErrorCode, evidenceMode)} onClick={() => void exportData()}>导出</Button>
         </Space>
         {error ? <ErrorBlock message={error} /> : <Table<ResultRecord>
@@ -1548,24 +1639,24 @@ function datasetLabel(dataset: ResultDataset): string {
 
 function evidenceStatusDetails(status: ResultDataset["evidenceStatus"], errorCode: ResultDataset["evidenceErrorCode"], mode: ResultDataset["evidenceMode"]) {
   const details: Record<EvidenceStatus, { title: string; type: "success" | "info" | "warning" | "error"; description: string }> = {
-    verified: { title: "证据已验证", type: "success", description: "历史快照与当前来源一致。" },
-    changed: { title: "来源已变化", type: "warning", description: "显示和导出仍基于捕获时的历史快照。" },
-    missing: { title: "来源已缺失", type: "warning", description: "显示和导出仍基于捕获时的历史快照。" },
-    parse_error: { title: "来源无法解析", type: "error", description: "不会改用当前原始数据替代历史快照。" },
-    unverifiable: { title: "证据无法验证", type: "warning", description: "无法确认当前来源完整性，不会回退读取原始数据。" },
-    verification_required: { title: "需要验证", type: "warning", description: "当前来源尚未完成验证，不能视为已验证。" },
-    legacy_unverifiable: { title: "旧数据不可验证", type: "info", description: "此历史数据集没有版本化证据。" },
+    verified: { title: "数据可用", type: "success", description: "已保存的数据与当前来源一致。" },
+    changed: { title: "来源已变化", type: "warning", description: "查看和导出使用采集时保存的数据。" },
+    missing: { title: "来源已缺失", type: "warning", description: "查看和导出使用采集时保存的数据。" },
+    parse_error: { title: "来源无法解析", type: "error", description: "请检查结果文件后刷新。" },
+    unverifiable: { title: "数据状态待确认", type: "warning", description: "暂时无法检查来源，请稍后刷新。" },
+    verification_required: { title: "数据等待检查", type: "warning", description: "刷新数据状态后继续查看。" },
+    legacy_unverifiable: { title: "历史数据", type: "info", description: "此数据集由旧版本保存。" },
   };
-  const fallback = { title: "未知证据状态，需验证", type: "warning" as const, description: "桌面版本无法识别该状态，已按需验证处理。" };
+  const fallback = { title: "数据状态待确认", type: "warning" as const, description: "请刷新数据状态或更新应用。" };
   const detail = isEvidenceStatus(status) ? details[status] : fallback;
   const modeMissing = mode === null || mode === undefined;
   const modeUnknown = !modeMissing && !isEvidenceMode(mode);
   const unavailable = errorCode === "EVIDENCE_UNAVAILABLE";
   const metadataMissing = errorCode === "EVIDENCE_METADATA_MISSING";
   return {
-    title: unavailable ? "证据不可用" : metadataMissing ? "证据元数据不完整" : modeMissing ? "证据模式缺失，需验证" : modeUnknown ? "未知证据模式，需验证" : detail.title,
+    title: unavailable ? "数据暂不可用" : metadataMissing ? "数据索引不完整" : modeMissing || modeUnknown ? "数据格式待确认" : detail.title,
     type: unavailable ? "error" as const : modeMissing || modeUnknown || metadataMissing ? "warning" as const : detail.type,
-    description: <>{unavailable ? "证据暂不可用，不会使用原始数据替代。" : modeMissing || modeUnknown ? "桌面版本无法确认该证据模式，已按需验证处理。" : detail.description}{errorCode && <> <Typography.Text code>{errorCode}</Typography.Text></>}</>,
+    description: <>{unavailable ? "请检查结果文件后刷新。" : modeMissing || modeUnknown ? "请刷新数据状态或更新应用。" : detail.description}{errorCode && <> <Typography.Text code>{errorCode}</Typography.Text></>}</>,
   };
 }
 

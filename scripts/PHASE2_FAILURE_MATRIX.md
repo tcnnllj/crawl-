@@ -1,31 +1,22 @@
-# Phase 2 failure-first acceptance
+# 旧研究读取路径检查
 
-Written before production changes. Run `.venv/Scripts/python.exe scripts/kernel_e2e.py --phase2`.
-Every run creates a new timestamped `data/research-mvp-phase2-e2e` artifact, preserving the baseline.
+本文件供 `kernel_phase2_acceptance.py` 复制到运行记录中。当前产品方向与待完成工作见 [项目审查](../docs/REFACTOR_REPORT.md)。
 
-Failure modes to expose through the real OS backend, HTTP, crawler subprocess,
-SQLite repositories and controlled HTTP model provider:
+在项目根目录运行现有脚本。
 
-- P2-PERF: selecting three versions across two same-type files projects every
-  snapshot; duplicate manifest/marker/version assembly or validation inflates work.
-  Two sizes (500 and 2000 records per file) must record actual SQL fetched rows,
-  row conversion, snapshot decoding, snapshot projections, source locator reads,
-  wall time and Python allocation peak. Kernel and bind project exactly three
-  native snapshots. Full metadata/hash validation and source verification remain
-  dataset-wide; SQL volume is measured, not presumed to shrink.
-- P2-ISOLATION: identical task, platform, type, ordinal and external identifier
-  accidentally resolve evidence from the other file.
-- P2-OWNERSHIP: mixed own/foreign references partially bind before rejection.
-- P2-HISTORY: source A changes to same-length/same-mtime B, disappears, or
-  metadata is damaged; selected history/provenance must not silently become B.
-  Damage outside the selected versions (raw hash, fallback projection shape),
-  absent manifests and contradictory manifests must still be detected.
-- P2-CONSISTENCY: pagination, search, export, Analysis and restarted reads
-  disagree about the immutable captured version or provenance.
-- P2-TRANSACTION: a reused caller connection commits early, opens another
-  snapshot, or fails to roll back after an injected error; batch insertion failure
-  must roll back every binding.
+```powershell
+.venv/Scripts/python.exe scripts/kernel_e2e.py --phase2
+```
 
-No unit tests or known baseline failure assertions are modified. The controlled
-provider and crawler are repeatable boundary fixtures, not live-provider proof.
-Performance instrumentation adds overhead; comparisons use the identical harness.
+脚本使用独立后端、采集子进程、数据库和受控模型服务，检查旧研究路径的数据读取行为。运行记录写入 `data/research-mvp-phase2-e2e/`。
+
+| 场景 | 脚本检查的行为 |
+| --- | --- |
+| P2-PERF | 读取少量记录时的数据库工作量、运行时间和内存占用 |
+| P2-ISOLATION | 同类型文件之间的记录归属 |
+| P2-OWNERSHIP | 混入其他研究的记录时，整批操作能否正确失败 |
+| P2-HISTORY | 原始文件变化或丢失后，分页、搜索、导出、分析与重启后读取是否一致 |
+| P2-METADATA | 无效元数据是否在分析前被拒绝 |
+| P2-TRANSACTION | 批量操作失败后能否完整回滚 |
+
+这些检查服务于现有实现的维护。新的工具链和模型调度应从用户入口完成真实任务，并检查实际输出。

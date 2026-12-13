@@ -108,7 +108,7 @@ class ResearchKernelRepositoryMixin:
                 _fail("RESEARCH_PLAN_EXISTS")
             bound_ids = [binding["evidenceVersionId"] for binding in self._bindings(connection, research_id)]
             if purpose == "analysis":
-                if not bound_ids:
+                if not bound_ids and not manifest.get("datasets"):
                     _fail("RESEARCH_EVIDENCE_REQUIRED")
                 if connection.execute(
                     "SELECT 1 FROM crawler_tasks WHERE research_id=? "
@@ -231,13 +231,21 @@ class ResearchKernelRepositoryMixin:
             bound = {binding["evidenceVersionId"]: binding for binding in self._bindings(connection, research_id)}
             reserved = set(json.loads(model["bound_version_ids_json"]))
             manifest = json.loads(model["manifest_json"])
-            selected = {item["evidenceVersionId"]: item for item in manifest.get("records", [])}
+            dataset_input = bool(manifest.get("datasets"))
+            source_key = "sourceId" if dataset_input else "evidenceVersionId"
+            selected = {item[source_key]: item for item in manifest.get("records", [])}
             citations = report.get("citations", [])
             if not isinstance(citations, list) or not citations:
                 _fail("RESEARCH_INVALID_REPORT")
             for citation in citations:
                 if not isinstance(citation, dict):
                     _fail("RESEARCH_INVALID_CITATION")
+                if dataset_input:
+                    source = selected.get(citation.get("sourceId"))
+                    if not source or any(citation.get(key) != source.get(key)
+                                         for key in ("taskId", "datasetId", "recordId")):
+                        _fail("RESEARCH_INVALID_CITATION")
+                    continue
                 version_id = citation.get("evidenceVersionId")
                 binding = bound.get(version_id)
                 source = selected.get(version_id)

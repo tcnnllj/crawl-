@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
+import certifi
+
 from .path_safety import ensure_directory, ensure_file_target
 from .redactor import is_sensitive_key
 from .safe_serializer import SafePolicy, project
@@ -96,7 +98,9 @@ def fetch_public_html(url: str) -> tuple[str, str]:
             try:
                 connection.sock = socket.create_connection((addresses[0][4][0], port), timeout=min(15, remaining))
                 if parsed.scheme == "https":
-                    connection.sock = ssl.create_default_context().wrap_socket(connection.sock, server_hostname=host)
+                    tls_context = ssl.create_default_context()
+                    tls_context.load_verify_locations(cafile=certifi.where())
+                    connection.sock = tls_context.wrap_socket(connection.sock, server_hostname=host)
                 path = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
                 connection.request("GET", path, headers={
                     "User-Agent": "ResearchDesktop/1.0 (public HTML collection)",

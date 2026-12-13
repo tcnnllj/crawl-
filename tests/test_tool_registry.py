@@ -37,6 +37,7 @@ def test_registered_tool_list_and_exact_allowlist(tmp_path):
         "query_results",
         "analyze_dataset",
         "generate_report",
+        "dataset_overview",
     ]
     assert registry.get("platform_search").input_schema["additionalProperties"] is False
     with pytest.raises(ToolRegistryError) as error:
@@ -62,6 +63,9 @@ def test_platform_tool_schemas_use_the_authoritative_platform_registry(tmp_path)
         assert platform["enum"] == [definition.id for definition in expected]
         assert all(definition.display_name in platform["description"] for definition in expected)
         assert "not a backend outage" in platform["description"]
+        engine = registry.get(name).input_schema["properties"]["engineId"]
+        assert engine["enum"] == ["mediacrawler", None]
+        assert "mediacrawler" in engine["description"]
 
     max_items = registry.get("platform_search").input_schema["properties"]["maxItems"]
     assert "Omit it" in max_items["description"]

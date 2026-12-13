@@ -1,7 +1,7 @@
 """N09-RF architecture invariant suite.
 
 Organized by INVARIANT, not by bug number. These tests encode the Evidence
-architecture invariants (see docs/EVIDENCE.md); a regression in any of them is
+architecture invariants; a regression in any of them is
 an architecture break, not an isolated bug.
 
 Invariants:
@@ -225,7 +225,7 @@ class TestInvariant2ClassificationIrreversible:
                 "SELECT evidence_mode FROM result_files WHERE id=?", (exact["datasetId"],)
             ).fetchone()
         assert row[0] == "managed"
-        assert migrated.SCHEMA_VERSION == 15
+        assert migrated.SCHEMA_VERSION == 16
 
 
 # ------------------------------------------------------------- invariants 3+4

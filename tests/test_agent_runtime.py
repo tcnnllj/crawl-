@@ -8,7 +8,9 @@ import pytest
 from pydantic import BaseModel
 
 from backend.agent_runtime import AgentRequest, AgentRuntime, AgentRuntimeError
-from backend.model_adapter import ModelAdapterError, ModelProvider, ModelRequest, ModelResponse
+from backend.model_adapter import ModelAdapterError, ModelMessage, ModelProvider, ModelRequest, ModelResponse
+from backend.model_dispatch import complete_model
+from backend.research import ResearchBudgetExceeded
 from backend.tool_registry import ToolCall, ToolDefinition, ToolRegistry, ToolRegistryError
 
 
@@ -35,7 +37,7 @@ class FakeTaskService:
         self.created = []
         self.events = []
 
-    async def create_task(self, request, auto_start=False):
+    async def create_task(self, request, auto_start=False, allowed_engine_ids=None):
         index = len(self.created)
         self.created.append((request, auto_start))
         self.events.append(("start", index))
@@ -622,3 +624,39 @@ def test_runtime_has_no_forbidden_imports_or_dynamic_execution():
     })
     called = {node.func.id for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
     assert not called.intersection({"open", "eval", "exec", "getattr", "__import__"})
+
+
+def test_nested_model_budgets_are_isolated_between_concurrent_runs_and_reset():
+    async def scenario():
+        counts = {"limited": 0, "complete": 0}
+
+        async def run(name, budget):
+            async def reserve():
+                await asyncio.sleep(0)
+                if counts[name] == budget:
+                    raise ResearchBudgetExceeded()
+                counts[name] += 1
+
+            nested = FakeModel(completion("Tool model response."), delay=0.01)
+
+            async def model_tool(_arguments):
+                value = await complete_model(nested, ModelRequest(messages=[ModelMessage(role="user", content="Nested.")]))
+                return {"text": value.text}
+
+            registry = ToolRegistry(FakeTaskService())
+            register_handler(registry, "model_tool", model_tool)
+            outer = FakeModel(completion(calls=[tool_call("model_tool")]), completion("Done."), delay=0.01)
+            result = await AgentRuntime(outer, registry).run(
+                AgentRequest(prompt="Use the tool."),
+                observer=SimpleNamespace(before_model_call=reserve, before_tool_call=lambda: None),
+            )
+            direct = FakeModel(completion("Outside scope."))
+            await complete_model(direct, ModelRequest(messages=[ModelMessage(role="user", content="Direct.")]))
+            return result, len(outer.requests) + len(nested.requests)
+
+        limited, completed = await asyncio.gather(run("limited", 1), run("complete", 3))
+        assert limited[0].error_code == "RESEARCH_BUDGET_REACHED"
+        assert completed[0].status == "completed"
+        assert counts == {"limited": limited[1], "complete": completed[1]} == {"limited": 1, "complete": 3}
+
+    asyncio.run(scenario())

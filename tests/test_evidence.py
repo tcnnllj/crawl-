@@ -2,7 +2,7 @@
 
 R04 failure modes were first reproduced against the pre-N09 Result Center
 (path + record range could not prove record content; replacement/reorder/
-truncation were served silently as "available" - see docs/EVIDENCE.md).
+truncation were served silently as "available").
 These tests encode the N09 contract.
 """
 import asyncio

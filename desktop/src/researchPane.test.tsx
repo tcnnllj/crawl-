@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App as AntApp, ConfigProvider } from "antd";
 import { describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import App from "./App";
 import { MockTaskApiClient } from "./mockTaskApi";
 import { ResearchPane } from "./researchPane";
@@ -31,7 +32,7 @@ function clientWithThreeEngines() {
 }
 
 function renderPane(client: MockTaskApiClient) {
-  return render(<ConfigProvider><AntApp><TaskApiProvider client={client}><ResearchPane /></TaskApiProvider></AntApp></ConfigProvider>);
+  return render(<MemoryRouter><ConfigProvider><AntApp><TaskApiProvider client={client}><ResearchPane /></TaskApiProvider></AntApp></ConfigProvider></MemoryRouter>);
 }
 
 async function ready(client: MockTaskApiClient) {
@@ -65,7 +66,7 @@ describe("persistent Research pane", () => {
     expect(screen.getByText("engine-a (engine-a)")).toBeInTheDocument();
     expect(screen.getByText("engine-w (engine-w)")).toBeInTheDocument();
     enterQuestion();
-    fireEvent.click(screen.getByRole("button", { name: "创建 Research" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建研究" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0][0]).toMatchObject({ question: "对比公开资料中的不同观点", depth: "standard", idempotencyKey: expect.any(String) });
     expect(Object.prototype.hasOwnProperty.call(create.mock.calls[0][0], "allowedEngineIds")).toBe(false);
@@ -86,7 +87,7 @@ describe("persistent Research pane", () => {
     fireEvent.click(screen.getByLabelText("自选允许引擎"));
     fireEvent.click(screen.getByRole("checkbox", { name: "engine-z (engine-z)" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "engine-w (engine-w)" }));
-    fireEvent.click(screen.getByRole("button", { name: "创建 Research" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建研究" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0][0].allowedEngineIds?.slice().sort()).toEqual(["engine-w", "engine-z"]);
     expect(create.mock.calls[0][0].depth).toBe("deep");
@@ -100,11 +101,11 @@ describe("persistent Research pane", () => {
     const client = clientWithThreeEngines();
     const create = vi.spyOn(client, "createResearch");
     await ready(client);
-    fireEvent.click(screen.getByRole("button", { name: "创建 Research" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建研究" }));
     expect(await screen.findByText("请输入研究问题")).toBeInTheDocument();
     enterQuestion();
     fireEvent.click(screen.getByLabelText("自选允许引擎"));
-    fireEvent.click(screen.getByRole("button", { name: "创建 Research" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建研究" }));
     expect(await screen.findByText("请至少选择一个允许引擎，或使用服务端默认范围。" )).toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
   });
@@ -120,7 +121,7 @@ describe("persistent Research pane", () => {
     expect(within(region).getByText("engine-z")).toBeInTheDocument();
     client.setEngineState("engine-a", { enabled: false, health: "unhealthy" });
     client.setEngineState("engine-w", { enabled: true });
-    fireEvent.click(screen.getByRole("button", { name: "刷新 Research" }));
+    fireEvent.click(screen.getByRole("button", { name: "刷新研究" }));
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     region = await detail();
     expect(within(region).getByText("engine-a")).toBeInTheDocument();
@@ -154,7 +155,7 @@ describe("persistent Research pane", () => {
     vi.spyOn(client, "createResearch").mockRejectedValue(new ApiError("RESEARCH_ENGINE_UNKNOWN", "Traceback C:\\private token=secret-review", 400));
     await ready(client);
     enterQuestion();
-    fireEvent.click(screen.getByRole("button", { name: "创建 Research" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建研究" }));
     expect(await screen.findByText("所选引擎不在受信目录中，请刷新后重新选择。" )).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/Traceback|private|secret-review/);
   });
@@ -166,7 +167,7 @@ describe("persistent Research pane", () => {
     const create = vi.spyOn(client, "createResearch").mockImplementationOnce(() => pending.promise);
     await ready(client);
     enterQuestion("原始问题");
-    const button = screen.getByRole("button", { name: "创建 Research" });
+    const button = screen.getByRole("button", { name: "创建研究" });
     fireEvent.click(button);
     fireEvent.click(button);
     expect(create).toHaveBeenCalledTimes(1);
@@ -232,12 +233,15 @@ describe("persistent Research pane", () => {
     expect(within(region).getByText("engine-z")).toBeInTheDocument();
   });
 
-  it("adds persistent Research to the existing AI route while retaining its one-shot Agent form", async () => {
+  it("provides persistent Research and retains the separate one-shot Agent form", async () => {
+    window.location.hash = "#/research";
+    const view = render(<App client={new MockTaskApiClient([], false)} />);
+    expect(await screen.findByRole("button", { name: "创建研究" })).toBeInTheDocument();
+    expect(screen.getByLabelText("持久研究问题")).toBeInTheDocument();
+    expect(screen.getByLabelText("自动工具研究")).toBeInTheDocument();
+    view.unmount();
     window.location.hash = "#/ai";
     render(<App client={new MockTaskApiClient([], false)} />);
-    expect(await screen.findByRole("button", { name: "创建 Research" })).toBeInTheDocument();
-    expect(screen.getByLabelText("持久研究问题")).toBeInTheDocument();
-    expect(screen.getByLabelText("研究需求")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /运行 AI/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /运行 AI/ })).toBeInTheDocument();
   });
 });

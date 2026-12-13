@@ -113,3 +113,53 @@ def test_optional_engine_catalog_projects_the_current_release(tmp_path):
     definition = registry.get("yt-dlp")
     assert definition.installation_status is InstallationStatus.NOT_INSTALLED
     assert definition.enabled is False
+
+
+def test_full_request_selection_prefers_public_engine_and_respects_required_features(tmp_path, monkeypatch):
+    from backend.engine import YtDlpAdapter, YT_DLP_PACKAGES
+    from backend.runtime import ProcessManager
+
+    package = YT_DLP_PACKAGES[-1]
+    public = YtDlpAdapter(ProcessManager(), package, tmp_path)
+    monkeypatch.setattr(public, "health_check", lambda: EngineHealth.HEALTHY)
+    registry = EngineRegistry([FakeAdapter("mediacrawler", {("bili", "detail")})])
+    registry.register_catalog(package.catalog, package.capabilities, enabled=True)
+    registry.register(public)
+    request = CrawlerRequest(platform="bili", crawlerType="detail", input="BV1xx411c7mD")
+
+    assert registry.select_for_request(request).engine_id == "yt-dlp"
+    assert registry.select_for_request(request, ["mediacrawler"]).engine_id == "mediacrawler"
+    comments = request.model_copy(update={"comments": True})
+    assert registry.select_for_request(comments).engine_id == "mediacrawler"
+    with pytest.raises(EngineSelectionError) as rejected:
+        registry.select_for_request(comments, ["yt-dlp"])
+    assert rejected.value.code == "ENGINE_CAPABILITY_UNSUPPORTED"
+
+
+@pytest.mark.parametrize("options", [
+    {"comments": True}, {"proxyMode": "system"}, {"saveOption": "csv"},
+    {"browserMode": "existing"}, {"cookies": "session=private"},
+])
+def test_public_video_adapter_rejects_unsupported_request_before_start(tmp_path, options):
+    from backend.engine import YtDlpAdapter, YT_DLP_PACKAGES
+    from backend.runtime import ProcessManager
+
+    adapter = YtDlpAdapter(ProcessManager(), YT_DLP_PACKAGES[-1], tmp_path)
+    request = CrawlerRequest(platform="bili", crawlerType="detail", input="BV1xx411c7mD", **options)
+    with pytest.raises(EngineSelectionError) as rejected:
+        adapter.validate_request(request)
+    assert rejected.value.code == "ENGINE_CAPABILITY_UNSUPPORTED"
+
+
+def test_public_web_rejects_excess_urls_before_selection(tmp_path):
+    from backend.runtime import ProcessManager
+    from backend.web_crawl import Crawl4AIAdapter
+
+    adapter = Crawl4AIAdapter(ProcessManager(), tmp_path)
+    registry = EngineRegistry([adapter])
+    registry.set_health(adapter.engine_id, EngineHealth.HEALTHY)
+    request = CrawlerRequest(platform="web", crawlerType="detail", input="https://example.com", maxItems=1)
+    request = request.model_copy(update={"input": "https://example.com\nhttps://www.python.org"})
+    with pytest.raises(EngineSelectionError) as rejected:
+        registry.select_for_request(request)
+    assert rejected.value.code == "WEB_URL_LIMIT"

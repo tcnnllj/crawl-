@@ -6,8 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from backend.analysis_service import AnalysisRequest, AnalysisService, AnalysisServiceError
+from backend.agent_runtime import AgentRequest, AgentRuntime
 from backend.model_adapter import ModelAdapterError, ModelProvider, ModelRequest, ModelResponse, ModelUsage
 from backend.task import TaskStatus
+from backend.research import ResearchBudgetExceeded
 from backend.task_service import TaskService
 from backend.tool_registry import ToolCall, ToolRegistry
 from tests.test_results import WritingEngine, make_result_service, make_task
@@ -135,6 +137,106 @@ def report_payload(record_id=None, title="Dataset report"):
                       "sourceRecordIds": [record_id]}],
         "limitations": ["Only the supplied records were analyzed."],
     }
+
+
+@pytest.mark.parametrize("budget", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("injected_analysis", [False, True])
+def test_agent_budget_counts_nested_analysis_and_report_requests(tmp_path, budget, injected_analysis):
+    result_service, task, dataset_id = dataset(tmp_path)
+    record_id = record_id_of(result_service, dataset_id)
+
+    class Observer:
+        model_calls = 0
+        tool_calls = 0
+
+        def before_model_call(self):
+            if self.model_calls == budget:
+                raise ResearchBudgetExceeded()
+            self.model_calls += 1
+
+        def before_tool_call(self):
+            self.tool_calls += 1
+
+    def call_response(name, arguments):
+        return ModelResponse(
+            provider=ModelProvider.OPENAI, model="fake-model", text="",
+            finish_reason="tool_calls", tool_calls=[ToolCall(id=name, name=name, arguments=arguments)],
+        )
+
+    first = call_response("analyze_dataset", {
+        "taskId": task.id, "datasetId": dataset_id, "analysisGoal": "Find patterns.",
+    })
+
+    def request_report(model_request):
+        analysis = model_request.messages[-1].tool_result.data
+        return call_response("generate_report", {"analysis": analysis})
+
+    analysis_response = response(analysis_payload(record_id))
+    report_response = response(report_payload(record_id))
+    final = ModelResponse(provider=ModelProvider.OPENAI, model="fake-model", text="Done.", finish_reason="stop")
+    if injected_analysis:
+        inner_model = FakeModel(analysis_response, report_response)
+        model = FakeModel(first, request_report, final)
+        analysis_service = AnalysisService(inner_model, result_service)
+    else:
+        inner_model = None
+        model = FakeModel(first, analysis_response, request_report, report_response, final)
+        analysis_service = None
+    registry = ToolRegistry(FakeTaskService(result_service), result_service, analysis_service)
+    observer = Observer()
+    outcome = asyncio.run(AgentRuntime(model, registry).run(
+        AgentRequest(prompt="Analyze the dataset and create a report."), observer=observer,
+    ))
+
+    actual_calls = len(model.requests) + (len(inner_model.requests) if inner_model else 0)
+    assert actual_calls == observer.model_calls == budget
+    assert outcome.steps == {1: 1, 2: 1, 3: 2, 4: 2, 5: 3}[budget]
+    assert outcome.tool_calls_count == observer.tool_calls == (1 if budget < 3 else 2)
+    assert outcome.status == ("completed" if budget == 5 else "error")
+    assert outcome.error_code == (None if budget == 5 else "RESEARCH_BUDGET_REACHED")
+
+
+def test_cancelling_agent_stops_injected_analysis_model_and_clears_scope(tmp_path):
+    result_service, task, dataset_id = dataset(tmp_path)
+
+    async def scenario():
+        entered = asyncio.Event()
+        cleaned = asyncio.Event()
+        cancelled = asyncio.Event()
+        calls = []
+
+        async def blocked(_request):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleaned.set()
+
+        observer = SimpleNamespace(before_model_call=lambda: calls.append("model"), before_tool_call=lambda: None)
+        inner = FakeModel(blocked)
+        outer = FakeModel(ModelResponse(
+            provider=ModelProvider.OPENAI, model="fake-model", text="", finish_reason="tool_calls",
+            tool_calls=[ToolCall(id="analyze", name="analyze_dataset", arguments={
+                "taskId": task.id, "datasetId": dataset_id, "analysisGoal": "Find patterns.",
+            })],
+        ))
+        registry = ToolRegistry(FakeTaskService(result_service), result_service, AnalysisService(inner, result_service))
+        running = asyncio.create_task(AgentRuntime(outer, registry).run(
+            AgentRequest(prompt="Analyze."), observer=observer, cancel_event=cancelled,
+        ))
+        await asyncio.wait_for(entered.wait(), 2)
+        cancelled.set()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        assert cleaned.is_set()
+        assert calls == ["model", "model"]
+        assert len(outer.requests) == len(inner.requests) == 1
+        direct_model = FakeModel(response(analysis_payload(record_id_of(result_service, dataset_id))))
+        direct = await AnalysisService(direct_model, result_service).analyze(request(task, dataset_id))
+        assert direct.record_count == 1
+        assert calls == ["model", "model"]
+
+    asyncio.run(scenario())
 
 
 def test_small_dataset_uses_result_service_sanitizes_data_and_returns_sources(tmp_path):

@@ -119,6 +119,9 @@ class CapabilityProbe:
             ModelCapability.AUDIO_INPUT: "8000",
             ModelCapability.TEXT: "OK",
         }[capability]
-        if str(getattr(response, "text", "")).strip() == expected:
+        text = str(getattr(response, "text", "")).strip()
+        if capability is ModelCapability.TEXT:
+            text = text.rstrip(".!。！").strip()
+        if text == expected:
             return CapabilityProbeResult(True)
         return CapabilityProbeResult(False, "MODEL_CAPABILITY_NOT_VERIFIED")

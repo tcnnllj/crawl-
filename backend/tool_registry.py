@@ -7,6 +7,7 @@ from typing import Any, Awaitable, Callable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .contract import CrawlerRequest
+from .engine import EngineHealth, InstallationStatus
 from .safe_serializer import SafePolicy, project
 from .model_capabilities import DEFAULT_MODEL_RESOURCE_LIMITS
 from .platforms import list_platforms
@@ -57,6 +58,7 @@ class _PlatformSearchInput(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     platform: str
+    engine_id: str | None = Field(default=None, alias="engineId", max_length=128)
     keywords: str = Field(min_length=1, max_length=500)
     max_items: int | None = Field(default=None, ge=1, le=200, alias="maxItems")
     comments: bool = False
@@ -67,6 +69,7 @@ class _PlatformDetailInput(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     platform: str
+    engine_id: str | None = Field(default=None, alias="engineId", max_length=128)
     content_id: str = Field(alias="contentId", min_length=1, max_length=8192)
     comments: bool = False
     sub_comments: bool = Field(False, alias="subComments")
@@ -76,6 +79,7 @@ class _PlatformCommentsInput(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     platform: str
+    engine_id: str | None = Field(default=None, alias="engineId", max_length=128)
     content_id: str = Field(alias="contentId", min_length=1, max_length=8192)
     sub_comments: bool = Field(False, alias="subComments")
 
@@ -179,6 +183,32 @@ class ToolRegistry:
             _PlatformCommentsInput,
             self._platform_comments,
         )
+        engine_registry = getattr(task_service, "engine_registry", None)
+        engines = engine_registry.definitions() if engine_registry is not None else []
+        allowed_engine_ids = (
+            research_context.repository.get(research_context.research_id).allowed_engine_ids or ()
+            if research_context is not None else None
+        )
+        for name in ("platform_search", "platform_detail", "platform_comments"):
+            operation = "search" if name == "platform_search" else "detail"
+            candidates = [
+                engine for engine in engines
+                if engine.enabled and engine.installation_status is InstallationStatus.INSTALLED
+                and engine.health is not EngineHealth.UNHEALTHY
+                and (allowed_engine_ids is None or engine.engine_id in allowed_engine_ids)
+                and any(capability.operation == operation for capability in engine.capabilities)
+            ]
+            choices = "; ".join(
+                f"{engine.engine_id} ({', '.join(sorted({capability.platform for capability in engine.capabilities if capability.operation == operation}))})"
+                for engine in candidates
+            )
+            self.get(name).input_schema["properties"]["engineId"].update(
+                enum=[engine.engine_id for engine in candidates] + [None],
+                description=(
+                    "Optional. Select an installed engine ID, or omit for automatic selection. "
+                    f"Available engines and platforms: {choices or 'none'}."
+                ),
+            )
         self.register(
             _definition(
                 "get_task_status",
@@ -204,6 +234,8 @@ class ToolRegistry:
             _GenerateReportInput,
             self._generate_report,
         )
+        from .research_tools import register_tools
+        register_tools(self)
 
     def bind_model(self, model) -> None:
         """Lazily bind AI-4 to the Runtime model without adding a second Agent loop."""
@@ -360,7 +392,10 @@ class ToolRegistry:
             return await self.research_context.create_collection_task(
                 self.task_service, tool_name, value, request
             )
-        return await self.task_service.create_task(request, auto_start=True)
+        engine_id = value.engine_id
+        return await self.task_service.create_task(
+            request, auto_start=True, allowed_engine_ids=[engine_id] if engine_id else None,
+        )
 
     async def _get_task_status(self, value: _TaskStatusInput) -> dict:
         if self.result_service is None:

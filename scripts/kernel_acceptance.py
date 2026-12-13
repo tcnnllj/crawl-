@@ -122,11 +122,12 @@ class Provider:
 
 
 class Acceptance:
-    def __init__(self, artifact, temporary, provider, ui):
+    def __init__(self, artifact, temporary, provider, ui, startup_recovery=False):
         self.artifact, self.temporary, self.provider, self.ui = artifact, temporary, provider, ui
+        self.startup_recovery = startup_recovery
         self.data = temporary / "app"
         self.database = self.data / "app.db"
-        self.cases = {case: {"status": "NOT_RUN"} for case in CASES}
+        self.cases = {case: {"status": "NOT_RUN"} for case in (["P3-P1"] if startup_recovery else CASES)}
         self.trace, self.processes, self.graph, self.source_mutations = [], [], {}, []
         self.branches = {}
         self.token = secrets.token_urlsafe(32)
@@ -500,6 +501,120 @@ class Acceptance:
                 source.write_bytes(original)
                 os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
             (self.artifact / "empty-observation-persistence.json").write_text(json.dumps(proof, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    def execute_startup_recovery(self):
+        """Exercise the prewritten Phase 3 P1 failure matrix across two restarts."""
+        self.start()
+        profile = self.ok("POST", "/api/ai/models", json={"name": "Recovery controlled HTTP", "provider": "custom", "model": "fixture-model",
+                          "baseUrl": self.provider.endpoint, "timeoutSeconds": 1.5, "isDefault": True})
+        self.connection = profile["id"]
+        template_id, _ = self.create("Recovery template")
+        self.stop()
+        old = "2020-01-01T00:00:00+00:00"
+        newer = "2021-01-01T00:00:00+00:00"
+        targets = {}
+        with sqlite3.connect(self.database) as connection:
+            connection.row_factory = sqlite3.Row
+            template = dict(connection.execute("SELECT * FROM research_runs WHERE id=?", (template_id,)).fetchone())
+
+            def seed(label, mode, state, created_at=old, attempt=False):
+                identifier = "research_" + uuid4().hex
+                row = {**template, "id": identifier, "question": label, "mode": mode, "state": state,
+                       "created_at": created_at, "updated_at": created_at, "current_attempt": int(attempt),
+                       "idempotency_key": identifier, "request_fingerprint": identifier}
+                connection.execute(f"INSERT INTO research_runs ({','.join(row)}) VALUES ({','.join('?' for _ in row)})", tuple(row.values()))
+                if attempt:
+                    connection.execute(
+                        """INSERT INTO research_attempts
+                           (id,research_id,ordinal,status,checkpoint_fingerprint)
+                           VALUES (?,?,1,'running',?)""",
+                        ("research_attempt_" + uuid4().hex, identifier, identifier))
+                return identifier
+
+            for mode in ("legacy", "explicit"):
+                for state in ("queued", "running", "cancelling", "paused"):
+                    label = mode + "-" + state
+                    targets[label] = seed(label, mode, state, attempt=mode == "legacy" and state in {"running", "cancelling"})
+            targets["legacy-queued-later-rowid"] = seed("legacy-queued-later-rowid", "legacy", "queued")
+            cancellations = [targets["legacy-cancelling"], targets["explicit-cancelling"]]
+            cancellations += [seed(f"bulk-cancel-{i}", "legacy" if i % 2 else "explicit", "cancelling") for i in range(999)]
+            for i in range(1005):
+                seed(f"terminal-{i}", "legacy" if i % 2 else "explicit",
+                     ("completed", "partial", "failed", "cancelled")[i % 4], newer)
+            latest = {row["id"] for row in connection.execute(
+                "SELECT id FROM research_runs ORDER BY created_at DESC,rowid DESC LIMIT 1000")}
+            assert not latest.intersection([*targets.values(), *cancellations])
+            assert len(cancellations) + 2 > 1000
+            untouched_ids = [row["id"] for row in connection.execute(
+                "SELECT id FROM research_runs WHERE state IN ('paused','completed','partial','failed','cancelled')")]
+
+        def snapshot():
+            with sqlite3.connect(self.database) as connection:
+                connection.row_factory = sqlite3.Row
+                return {row["id"]: dict(row) for row in connection.execute("SELECT * FROM research_runs")}
+
+        before = snapshot()
+        shutil.copyfile(self.database, self.artifact / "recovery-seed.db")
+        self.graph = {"targets": targets, "cancellingIds": cancellations, "newerTerminalCount": 1005,
+                      "recoverableCount": len(cancellations) + 2, "excludedFromLatest1000": True}
+        self.start()
+        queued = [targets["legacy-queued"], targets["legacy-queued-later-rowid"]]
+        deadline = time.monotonic() + 15
+        while True:
+            details = {label: self.ok("GET", f"/api/research/{identifier}") for label, identifier in targets.items()}
+            if all(details[label]["state"] == "completed" for label in ("legacy-queued", "legacy-queued-later-rowid")):
+                break
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+        recovered = snapshot()
+        queued_details = [details[label] for label in ("legacy-queued", "legacy-queued-later-rowid")]
+        call_questions = [call["manifest"].get("question") for call in self.provider.calls]
+        self.branch("P3-P1", "old-queued-and-order",
+                    all(run["state"] == "completed" and len(run["attempts"]) == 1
+                        and run["attempts"][0]["status"] == "completed" for run in queued_details)
+                    and call_questions == ["legacy-queued-later-rowid", "legacy-queued"],
+                    researchIds=queued, states=[run["state"] for run in queued_details], callQuestions=call_questions)
+        cancelled_count = sum(recovered[identifier]["state"] == "cancelled" for identifier in cancellations)
+        attempt = details["legacy-cancelling"]["attempts"][0]
+        self.branch("P3-P1", "all-cancelling-beyond-1000",
+                    cancelled_count == len(cancellations)
+                    and all(recovered[identifier]["finished_at"] and not recovered[identifier]["resumable"]
+                            and recovered[identifier]["stop_reason"] == "CANCELLED_BY_USER" for identifier in cancellations)
+                    and attempt["status"] == "cancelled" and attempt["errorCode"] == "RESEARCH_CANCELLED",
+                    expected=len(cancellations), cancelled=cancelled_count,
+                    legacyState=details["legacy-cancelling"]["state"], explicitState=details["explicit-cancelling"]["state"],
+                    legacyAttempt=attempt)
+        interrupted = details["legacy-running"]
+        self.branch("P3-P1", "interrupted-and-explicit-no-replay",
+                    interrupted["state"] == "paused" and interrupted["resumable"]
+                    and interrupted["errorCode"] == "RESEARCH_INTERRUPTED"
+                    and interrupted["attempts"][0]["status"] == "interrupted"
+                    and interrupted["attempts"][0]["outcomeUnknown"]
+                    and all(details[label]["state"] == "paused" and not details[label]["resumable"]
+                            and details[label]["errorCode"] == "RESEARCH_INTERRUPTED" and not details[label]["attempts"]
+                            for label in ("explicit-queued", "explicit-running"))
+                    and len(self.provider.calls) <= 2
+                    and self.scalar("SELECT count(*) FROM model_runs") == 0,
+                    legacy=interrupted, explicit=[details["explicit-queued"], details["explicit-running"]])
+        self.branch("P3-P1", "terminal-and-paused-unchanged",
+                    all(before[identifier] == recovered[identifier] for identifier in untouched_ids),
+                    checked=len(untouched_ids))
+        calls_before_restart = len(self.provider.calls)
+        with sqlite3.connect(self.database) as connection:
+            attempts_before = connection.execute("SELECT * FROM research_attempts ORDER BY id").fetchall()
+        self.stop()
+        self.start()
+        restarted = {label: self.ok("GET", f"/api/research/{identifier}") for label, identifier in targets.items()}
+        with sqlite3.connect(self.database) as connection:
+            attempts_after = connection.execute("SELECT * FROM research_attempts ORDER BY id").fetchall()
+        self.branch("P3-P1", "second-restart-no-replay",
+                    restarted == details and snapshot() == recovered and attempts_after == attempts_before
+                    and len(self.provider.calls) == calls_before_restart,
+                    providerCallsBefore=calls_before_restart, providerCallsAfter=len(self.provider.calls),
+                    attemptsBefore=len(attempts_before), attemptsAfter=len(attempts_after))
+        self.check("P3-P1", all(branch["status"] == "PASS" for branch in self.branches["P3-P1"].values()),
+                   branches=self.branches["P3-P1"], fixture=self.graph)
 
     def execute(self):
         self.start()
@@ -951,22 +1066,30 @@ class Acceptance:
             shutil.copyfile(self.temporary / "launches.jsonl", self.artifact / "crawler-launches.jsonl")
         for filename, content in (("http-trace.json", self.trace), ("relation-manifest.json", self.graph), ("provider-calls.json", self.provider.calls), ("source-mutations.json", self.source_mutations)):
             (self.artifact / filename).write_text(json.dumps(content, indent=2, ensure_ascii=False), encoding="utf-8")
-        verdict = {"command": [".venv/Scripts/python.exe", "scripts/kernel_e2e.py", *(["--ui"] if self.ui else [])],
+        verdict = {"command": [".venv/Scripts/python.exe", "scripts/kernel_e2e.py",
+                               *(["--startup-recovery"] if self.startup_recovery else ["--ui"] if self.ui else [])],
                    "sourceSha256": {str(p.relative_to(ROOT)).replace("\\", "/"): sha(p) for folder in ("backend", "scripts") for p in (ROOT / folder).glob("*.py")},
                    "matrixSha256": sha(ROOT / "docs/RESEARCH_MVP_ACCEPTANCE_MATRIX.md"), "databaseSha256": sha(self.database) if self.database.exists() else None,
                    "cases": self.cases, "processes": self.processes, "scope": "Real OS backend, HTTP, SQLite, actual model adapter with controlled HTTP responses, crawler subprocess fixture; UI when --ui. Not live platform/provider/installer proof."}
+        if self.startup_recovery:
+            verdict["matrixSha256"] = sha(ROOT / "scripts/PHASE3_P1_FAILURE_MATRIX.md")
+            shutil.copyfile(ROOT / "scripts/PHASE3_P1_FAILURE_MATRIX.md", self.artifact / "failure-matrix.md")
+            verdict["scope"] = "Real OS startup, HTTP and SQLite with a controlled HTTP model; offline isolated seeds, two restarts, no report or crawler actions."
         (self.artifact / "verdict.json").write_text(json.dumps(verdict, indent=2), encoding="utf-8")
         (self.artifact / "sha256.json").write_text(json.dumps({p.relative_to(self.artifact).as_posix(): sha(p) for p in self.artifact.rglob("*") if p.is_file() and p.name != "sha256.json"}, indent=2), encoding="utf-8")
 
 
-def run(ui=False):
+def run(ui=False, startup_recovery=False):
     artifact = ROOT / "data/research-mvp-e2e" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:8])
     artifact.mkdir(parents=True)
     provider = Provider()
     with tempfile.TemporaryDirectory(prefix="kernel-e2e-", ignore_cleanup_errors=True) as name:
-        acceptance = Acceptance(artifact, Path(name), provider, ui)
+        acceptance = Acceptance(artifact, Path(name), provider, ui, startup_recovery=startup_recovery)
         try:
-            acceptance.execute()
+            if startup_recovery:
+                acceptance.execute_startup_recovery()
+            else:
+                acceptance.execute()
         except Exception as exc:
             acceptance.cases["HARNESS"] = {"status": "FAIL", "error": type(exc).__name__, "message": str(exc)[:1200]}
         finally:
@@ -975,4 +1098,4 @@ def run(ui=False):
             acceptance.artifacts()
             acceptance.client.close()
     print(json.dumps({"artifact": str(artifact), "cases": acceptance.cases}, ensure_ascii=False))
-    return int(any(c["status"] == "FAIL" for c in acceptance.cases.values()))
+    return int(any(c["status"] != "PASS" if startup_recovery else c["status"] == "FAIL" for c in acceptance.cases.values()))

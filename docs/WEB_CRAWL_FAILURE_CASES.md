@@ -1,23 +1,21 @@
-# Public web collection failure cases
+# 公开网页采集与故障处理
 
-Defined before implementation, 2026-10-13. Acceptance uses the collection E2E
-harness, separate backend and worker processes, real HTTP and Crawl4AI 0.9.4.
+公开网页使用 Crawl4AI 0.9.4 提取静态正文，通过正常任务入口执行。一次可提供最多 10 个公开 HTTP(S) URL，每页 HTML 上限为 2 MiB。
 
-- Reject non-HTTP(S), URL credentials, sensitive query parameters, malformed
-  authorities, local/private/reserved addresses, DNS answers mixing public and
-  private addresses, and redirects to any such target. Pin the validated IP for
-  the connection while retaining the hostname for TLS verification.
-- Ignore environment proxies, cookies and browser sessions. Do not execute
-  page JavaScript or fetch subresources. A fixture exception is injected by
-  Python in the E2E worker only; production has no option to allow local URLs.
-- Bound URL count, redirects, response bytes, output bytes and total time per
-  page. Reject HTTP failures, downloads, empty bodies, login/challenge pages and
-  pages whose meaningful body requires JavaScript. No automatic retry.
-- Keep successful records from a multi-page task when a later page fails, but
-  mark the task failed with a partial-result code. Cancellation cannot become
-  success. Write each completed output atomically in its own task directory.
-- Preserve Task -> Result -> immutable Evidence ownership and cross-restart
-  identity. Never put raw response bodies or exception strings in logs.
-- A missing/mismatched Crawl4AI dependency is an unhealthy engine, not a fake
-  successful extractor. Public static HTML is the explicit initial scope;
-  Chromium authentication persistence is tested separately in MediaCrawler.
+| 情况 | 当前行为 |
+| --- | --- |
+| 本地地址、私有地址、无效 URL 或含凭据的 URL | 拒绝采集，重定向目标也执行地址检查 |
+| 页面要求登录或验证 | 返回访问受限状态 |
+| 正文依赖页面脚本、正文为空或内容过短 | 返回正文不可用状态 |
+| 超出页面大小、URL 数量或时间限制 | 返回对应失败状态 |
+| 多个 URL 中部分失败 | 保存已完成页面，任务显示部分失败 |
+| 用户停止任务 | 停止进程，已完成记录仍可查看 |
+| DNS、连接或 HTTPS 证书错误 | 当前统一显示 `WEB_NETWORK_ERROR` |
+
+2026-12-02 已通过真实后端创建并启动公开网页任务，抓取 `https://example.com/`，任务完成，结果接口返回 1 条标题为 Example Domain 的记录。本次修复为默认 HTTPS 信任设置补充项目安装的证书包。本地结果记录为 `data/project-review-764bb06b/summary.json`，不随仓库提供。
+
+2026-12-07，现有 DeepSeek 连接已通过 Crawl4AI 和独立示例引擎分别完成该页面采集，均保存一条 `Example Domain`；模型随后调用注册的 `dataset_overview` 读回结果并生成报告。直接选择已有数据的分析报告及两份报告的重启读取也已通过，本地记录位于 `data/real-research-20261206/existing-model-20261207/`，不随仓库提供。验证摘要见[项目审查](REFACTOR_REPORT.md)。
+
+后续仍需给证书错误提供明确提示，并为自定义证书提供配置入口。当前工作进程使用精简环境，启动进程中的 `SSL_CERT_FILE`、`SSL_CERT_DIR` 和代理环境变量不会传入。界面中的网页采集也要求直接网络连接。
+
+真实验证入口及运行步骤见 [开始使用](GETTING_STARTED.md)。本地受控站点脚本用于复现失败情况，其通过状态只覆盖对应脚本场景。

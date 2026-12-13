@@ -368,6 +368,14 @@ class SQLiteResearchRepository(ResearchKernelRepositoryMixin):
             ).fetchall()
         return [self._run(row) for row in rows]
 
+    def list_recoverable(self) -> list[ResearchRun]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM research_runs WHERE state IN ('queued', 'cancelling') "
+                "ORDER BY created_at DESC, rowid DESC"
+            ).fetchall()
+        return [self._run(row) for row in rows]
+
     def count(self) -> int:
         with self._connect() as connection:
             return int(connection.execute("SELECT COUNT(*) FROM research_runs").fetchone()[0])
@@ -654,6 +662,9 @@ class ResearchExecutionContext:
             # Historical rows have no provable creation context. Existing
             # operations above can be read, but new collection fails closed.
             raise ResearchError("RESEARCH_ENGINE_SNAPSHOT_MISSING")
+        selected_engine = getattr(value, "engine_id", None)
+        if selected_engine and selected_engine not in run.allowed_engine_ids:
+            raise ResearchError("RESEARCH_ENGINES_UNAVAILABLE")
         if run.phase is not ResearchPhase.COLLECTING:
             self.repository.save(run.model_copy(update={
                 "phase": ResearchPhase.COLLECTING, "updated_at": datetime.now(timezone.utc),
@@ -668,7 +679,7 @@ class ResearchExecutionContext:
                 operation_fingerprint=fingerprint,
                 max_collection_tasks=self.budget.max_collection_tasks,
                 require_research_running=True,
-                allowed_engine_ids=run.allowed_engine_ids,
+                allowed_engine_ids=[selected_engine] if selected_engine else run.allowed_engine_ids,
             )
             attempt = self.repository.current_attempt(self.research_id, run.current_attempt)
             if attempt and attempt.engine_id is None and task.engine_id:
@@ -734,7 +745,7 @@ class ResearchService(ResearchKernelActions):
             self.repository.reconcile_interrupted()
             self.repository.reconcile_kernel_interrupted()
             self.repository.sync_all_collection_usage()
-            for run in self.repository.list(1000, 0):
+            for run in self.repository.list_recoverable():
                 if run.mode == "explicit":
                     if run.state is ResearchState.CANCELLING:
                         await self.cancel(run.id)

@@ -94,9 +94,9 @@ def test_platform_registry_is_authenticated_and_explicit(tmp_path):
         platforms = client.get("/api/platforms", headers=AUTH).json()
 
     assert [platform["id"] for platform in platforms] == [
-        "xhs", "bili", "dy", "ks", "wb", "tieba", "zhihu"
+        "web", "xhs", "bili", "dy", "ks", "wb", "tieba", "zhihu"
     ]
-    bili = platforms[1]
+    bili = next(platform for platform in platforms if platform["id"] == "bili")
     assert bili["crawlerTypes"] == ["search", "detail"]
     assert bili["loginMethods"] == ["qrcode"]
     assert bili["browserModes"] == ["managed", "existing"]

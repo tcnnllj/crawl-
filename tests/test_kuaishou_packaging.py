@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 
-ENGINE_ROOT = Path(__file__).resolve().parents[2] / "MediaCrawler-main"
+ENGINE_ROOT = Path(__file__).resolve().parents[1] / "vendor" / "mediacrawler"
 GRAPHQL_FILES = {
     "search_query.graphql",
     "video_detail.graphql",
@@ -37,7 +37,7 @@ def test_packaging_gate_verifies_the_audited_source_tree():
     )
 
     assert completed.returncode == 0, completed.stderr
-    assert completed.stdout.strip() == "30a77952d7e195a3adf5a38bd52f2a737dea1028a76d8e88f3964bc26caabc26"
+    assert completed.stdout.strip() == "7df226ac3688e857e34f35d9986ef4c4797c9897cce352206205e0a4d9af2c3e"
 
 
 def test_packaging_uses_a_clean_locked_environment_and_allowlisted_resets():
@@ -62,7 +62,7 @@ def test_packaged_runtime_manifest_is_complete_and_verifiable():
     )
 
     assert manifest["schemaVersion"] == 2
-    assert manifest["pythonVersion"].startswith("3.11.")
+    assert manifest["pythonVersion"].startswith("3.12.")
     assert manifest["pyinstallerVersion"] == "6.22.2"
     assert len(manifest["sourceTreeSha256"]) == 64
     assert len(manifest["productSourceTreeSha256"]) == 64

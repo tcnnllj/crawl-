@@ -82,7 +82,7 @@ class Crawl4AIAdapter:
     def runtime_parser(self, config) -> WebRuntimeParser:
         return WebRuntimeParser()
 
-    def _spec(self, config, output_directory: Path, log_sink=None) -> ProcessSpec:
+    def validate_request(self, config) -> list[str]:
         if (
             not self.supports(config.platform, config.crawler_type)
             or config.cookies or config.comments or config.sub_comments
@@ -91,9 +91,12 @@ class Crawl4AIAdapter:
         ):
             raise EngineSelectionError("公开网页只支持无代理、无需登录的静态正文。", "ENGINE_CAPABILITY_UNSUPPORTED")
         try:
-            urls = parse_urls(config.input, config.max_items)
+            return parse_urls(config.input, config.max_items)
         except WebCrawlError as exc:
             raise EngineSelectionError(WEB_ERRORS[exc.code], exc.code) from None
+
+    def _spec(self, config, output_directory: Path, log_sink=None) -> ProcessSpec:
+        urls = self.validate_request(config)
         task_root = ensure_directory(output_directory, output_directory)
         output = ensure_directory(task_root, task_root / "engine-output", create=True)
         work = ensure_directory(output, output / "work", create=True)

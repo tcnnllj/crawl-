@@ -41,6 +41,7 @@ export function ResearchPane() {
   const [research, setResearch] = useState<Research | null>(null);
   const [question, setQuestion] = useState("");
   const [depth, setDepth] = useState<ResearchDepth>("standard");
+  const [mode, setMode] = useState<"legacy" | "explicit">("legacy");
   const [explicit, setExplicit] = useState(false);
   const [allowedIds, setAllowedIds] = useState<string[]>([]);
   const [researchId, setResearchId] = useState(search.get("research") ?? "");
@@ -85,7 +86,7 @@ export function ResearchPane() {
     void refresh();
   }, [search, refresh]);
 
-  const changing = research?.state === "running" || research?.ownedTasks.some((task) => !["completed", "failed", "cancelled"].includes(task.status));
+  const changing = research && ["queued", "running", "cancelling"].includes(research.state) || research?.ownedTasks.some((task) => !["completed", "failed", "cancelled"].includes(task.status));
   useEffect(() => {
     if (!changing) return;
     const timer = window.setInterval(() => void refresh(), 2_000);
@@ -111,7 +112,7 @@ export function ResearchPane() {
         return;
       }
       request = {
-        mode: "explicit",
+        mode,
         question: question.trim(), depth, idempotencyKey: `research-ui-${crypto.randomUUID()}`,
         ...(explicit ? { allowedEngineIds: [...allowedIds] } : {}),
       };
@@ -149,7 +150,7 @@ export function ResearchPane() {
 
   const locked = submitting || unknownOutcome;
   return <Card className="section-card" title="研究工作台" extra={<Button onClick={() => void refresh()}>刷新研究</Button>}>
-    <Typography.Paragraph type="secondary">从问题开始，依次生成计划、采集材料、分析证据并保存报告。创建研究不会自动调用模型或启动采集。</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">自动研究由模型选择已注册工具，完成采集和分析。分步研究由你分别发起规划、采集和结果分析。</Typography.Paragraph>
     {error && <Alert className="status-alert" type="error" showIcon title={error} />}
     {unknownOutcome && <Alert className="status-alert" type="warning" showIcon title="创建结果尚未确认；重试会使用原请求，避免重复创建。" action={<Button loading={submitting} onClick={() => void create(true)}>重试原请求</Button>} />}
     <Form layout="vertical" onFinish={() => void create()}>
@@ -159,6 +160,11 @@ export function ResearchPane() {
       <Form.Item label="研究深度">
         <Radio.Group value={depth} disabled={locked} onChange={(event) => setDepth(event.target.value as ResearchDepth)}>
           <Radio value="standard">标准研究</Radio><Radio value="deep">深入研究</Radio>
+        </Radio.Group>
+      </Form.Item>
+      <Form.Item label="执行方式">
+        <Radio.Group value={mode} disabled={locked} onChange={(event) => setMode(event.target.value)}>
+          <Radio value="legacy">自动工具研究</Radio><Radio value="explicit">分步研究</Radio>
         </Radio.Group>
       </Form.Item>
       <Form.Item label="允许引擎">
@@ -193,7 +199,18 @@ export function ResearchPane() {
           : <Space wrap>{research.allowedEngineIds.map((id) => <Tag key={id}>{id}</Tag>)}</Space> },
       ]} />
       {research.mode === "explicit" ? <ResearchKernel key={research.researchId} research={research} onRefresh={refresh} />
-        : <Alert className="status-alert" type="info" title="旧版自动研究" description={research.resultText ?? "此记录保留旧版 Agent 的执行方式与历史。"} />}
+        : <Card title="自动工具研究" className="section-card">
+          <Typography.Paragraph>模型调用 {research.usage.modelCalls} 次，工具执行 {research.usage.toolCalls} 次，采集任务 {research.usage.collectionTasks} 项。</Typography.Paragraph>
+          <Typography.Paragraph style={{ whiteSpace: "pre-wrap" }}>{research.resultText ?? "模型会从已注册工具中选择操作，进度自动更新。"}</Typography.Paragraph>
+          <Space wrap>
+            {research.cancellable && <Button onClick={() => void api.cancelResearch(research.researchId).then(refresh).catch((reason) => setError(safeResearchError(reason)))}>取消研究</Button>}
+            {research.resumable && <Button onClick={() => void api.resumeResearch(research.researchId).then(refresh).catch((reason) => setError(safeResearchError(reason)))}>继续研究</Button>}
+            {research.resultText && <Button onClick={() => {
+              const url = URL.createObjectURL(new Blob([research.resultText!], { type: "text/markdown;charset=utf-8" }));
+              const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${research.researchId}.md`; anchor.click(); URL.revokeObjectURL(url);
+            }}>下载报告</Button>}
+          </Space>
+        </Card>}
     </section>}
   </Card>;
 }

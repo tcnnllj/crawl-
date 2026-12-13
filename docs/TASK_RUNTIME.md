@@ -1,48 +1,38 @@
-# Task Runtime
+# 任务运行
 
 [架构入口](ARCHITECTURE.md)
 
-## Task and run
+任务服务统一接收桌面、研究流程和模型工具的采集请求。`CrawlerTask` 保存请求、状态和选中的引擎，`CrawlerRun` 保存一次运行的进程信息。SQLite 是任务状态的存储入口。
 
-`CrawlerTask` is the persisted collection intent and history. `CrawlerRun` remains an in-memory process handle. Task code calls the registry-backed engine adapter and never subprocesses, shell commands, or CLI flags directly. New tasks freeze nullable-safe `engine_id`/`engine_version` provenance at selection time; old tasks remain unattributed and are never assigned a fabricated version. A task may have nullable `research_id` and `operation_fingerprint`: both are set together only when ResearchService creates it through its server-side context. Existing/manual tasks remain unowned (`research_id=null`) and are never retroactively adopted.
+## 创建与执行
 
-## States
-
-`PENDING` means created but not requested to run. `QUEUED` means requested and eligible for FIFO scheduling. The main path is:
+普通任务创建后等待手动启动。启动后进入队列，当前调度器每次运行一个采集任务，适合个人在本机顺序采集。
 
 ```text
-PENDING → QUEUED → STARTING → WAITING_LOGIN|RUNNING → COMPLETED|FAILED
-STARTING|WAITING_LOGIN|RUNNING → STOPPING → CANCELLED
+pending → queued → starting → running → completed / failed
+starting / running → stopping → cancelled
 ```
 
-`WAITING_LOGIN` remains a compatible parser state. Managed collection now reuses the platform profile and fails with `ACCOUNT_LOGIN_REQUIRED` when login is absent or expired; interactive login is an explicit Account Center operation. Terminal states cannot restart, and stopping one is an idempotent no-op.
+兼容状态 `waiting_login` 仍用于解析旧流程。当前社交采集使用已保存会话，缺少有效登录时返回 `ACCOUNT_LOGIN_REQUIRED`。用户完成账号登录后可创建新任务。终态任务目前需要通过新建任务重采。
 
-`ProcessManager` launches product-owned argv directly, drains stdout and stderr separately, and stops only the owned PID tree; it never terminates processes by name. It waits before killing remaining descendants. Lines over 64 KiB are omitted rather than persisted as partially redacted text. A child detached before tree discovery may escape cleanup. Process runs remain in memory while TaskService persists task state and redacted logs.
+任务创建时检查完整请求与引擎能力，保存引擎 ID、版本、请求参数和研究归属。新建任务可手动限制引擎范围，自动选择时优先使用符合请求且不需要账号的引擎。研究流程的重复操作可返回已有任务，减少重复采集。启动队列中或运行中的同一个任务也会返回其当前状态。
 
-## Persistence
+## 数据与日志
 
-`SQLiteTaskRepository` uses short standard-library `sqlite3` connections and atomic transactions. SQLite is authoritative and stays at the startup database path (development default: `data/app.db`). Research tables preserve run/attempt state and task ownership; an additive engine-provenance table retains selected engine identity/version without fabricating attribution for older rows. Settings resolves writable task storage to an owned `MediaCrawlerDesktop` child; trusted roots bind a registered `owner_id` to the marker root ID. `<effective-data-root>/tasks/<task-id>/task.json` is only a redacted diagnostic snapshot. Ownership and historical result boundaries are described in [Evidence](EVIDENCE.md).
+开发模式默认数据库位于 `data/app.db`。任务目录包含任务摘要、脱敏日志及该任务的引擎输出。设置中的存储目录影响后续任务，已有数据继续按登记位置读取。
 
-For Research-created tasks, the repository preserves ownership immutably: a task cannot be reassigned to another Research or changed into/out of Research ownership. The `(research_id, operation_fingerprint)` uniqueness boundary returns the existing task on replay. Legacy Agent fingerprints retain their existing semantics. Explicit Kernel plans freeze the complete validated request, resolved defaults, time range and allowed engines before collection; their fingerprints include the Research and plan identities, and TaskService does not apply newer defaults again. ResearchService may list/stop only its owned nonterminal tasks through TaskService; TaskService/Scheduler remain authoritative for validation, task transitions, account locking and process control.
+研究服务负责研究计划及所属任务，任务服务负责参数验证、队列和进程状态。模型工具通过任务服务发起采集，并通过任务 ID 查询完成状态。不同引擎复用相同任务入口。
 
-Runtime-only credentials, including cookies, stay in current service memory. SQLite and snapshots store `***` plus `requiresRuntimeSecret`; queued or restarted tasks with missing runtime secrets are rejected with `MISSING_RUNTIME_SECRET`.
+`ProcessManager` 直接以参数数组启动进程，分别读取标准输出和错误输出。停止操作只处理本应用拥有的进程树。日志附带时间和来源，并经过脱敏后写入任务目录。
 
-## Scheduler and results
+结果服务在执行前后观察输出，将新增文件或新增记录范围登记到任务。扩展引擎输出位置为 `<task-directory>/engine-output/records.jsonl`。任务失败或取消后，已写出的可读记录仍可在结果中心查看，并标为部分结果。
 
-One event-driven worker selects the oldest queued row by `created_at, rowid`, asks `EngineSelector` for the frozen task engine, runs one crawler process through the matching adapter, and persists every state boundary. Task creation takes the same engine-change boundary used by the optional-engine lifecycle, so selection/provenance cannot race an install, update, or uninstall.  A lifecycle mutation rejects any nonterminal task already pinned to that optional engine. Duplicate start is idempotent while queued or active; retry remains unimplemented. TaskService applies defaults and account availability rules for both HTTP and AI entrypoints.
+## 关闭与恢复
 
-`ResultService` owns result attribution. The scheduler captures a ResultService snapshot immediately before launch and another after the task reaches a terminal state, then indexes task-owned record ranges without moving or rewriting upstream output files.  An external adapter may emit only the adapter-neutral
-`<task-directory>/engine-output/records.jsonl` contract; its selected engine ID
-and version remain frozen on the task.  A cancellation or nonzero exit with a
-safely written record stays cancelled/failed while Result Center reports the
-records as partial rather than upgrading the task to success.
+正常关闭会取消活动任务，保留排队任务。下次启动将上次中断的运行任务标为 `APP_INTERRUPTED`，并继续处理队列。仅在内存中的临时 Cookie 丢失时，相关任务返回 `MISSING_RUNTIME_SECRET`。
 
-Normal shutdown cancels the active task and preserves queued tasks. Startup marks stale `STARTING`, `WAITING_LOGIN`, `RUNNING`, and `STOPPING` tasks as `FAILED / APP_INTERRUPTED`. Queued tasks resume unless their runtime-only credentials are missing. Research recovery is separate: an interrupted Research/attempt becomes paused with an unknown-outcome marker and requires explicit Research resume, rather than replaying its entire Agent execution.
+研究流程另行恢复自身状态。中断的模型调用和结果未知的研究动作会显示相应状态，用户可以先查任务和报告，再决定下一步。
 
-## Logs and events
+数据库读写异常会使调度器进入 `degraded`，停止启动后续任务。健康接口提供该状态和错误提示。日志或界面事件传递失败会留下诊断信息，任务状态仍以数据库为准。
 
-`<effective-data-root>/tasks/<task-id>/logs/crawler.log` receives a sink installed before process launch, with UTC timestamp and `STDOUT`/`STDERR` source. The persistence boundary redacts again before append. Task directory, snapshot target and log target reuse the shared raw-root/reparse boundary; an unsafe replacement produces a bounded diagnostic rather than an external write.
-
-State persistence and log append emit best-effort API/WebSocket events. Event delivery, task snapshot writes, task log appends, and Result Center capture diagnostics never replace SQLite as authority and never block scheduler progress. Any authoritative scheduler read or write failure enters `degraded`, prevents all further launches (including an already-woken queue), and keeps an already-started crawler under controlled stop/reap ownership. A degraded or unexpectedly completed worker is never blindly restarted.
-
-Scheduler health is exposed through the local health API as `schedulerHealth.status` plus a safe last error code/message. A completed worker is diagnosed on start; degraded state prevents automatic relaunch that could duplicate an existing crawler run.
+普通任务、自动研究工具和分步采集已使用同一任务入口。DeepSeek 已完成两种引擎采集、自动报告及直接数据分析报告，后端重启后两份报告保持一致。另已验证哔哩哔哩已有登录资料的隔离副本，并完成一条视频详情实采；其他平台和评论未验证。新构建的打包后端也通过公开网页、真实模型报告和重启检查，安装后的桌面已通过启动、真实采集、重启和可选引擎卸载检查。相关边界见 [引擎](ENGINE_LIFECYCLE.md)、[研究编排](RESEARCH_KERNEL_ARCHITECTURE.md) 和 [本地接口](API_CONTROL_PLANE.md)。

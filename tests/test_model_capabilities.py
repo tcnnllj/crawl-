@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from backend.capability_probe import CapabilityProbe
 from backend.credential_store import FakeCredentialStore
 from backend.model_adapter import ModelProvider, ModelResponse
@@ -12,6 +14,28 @@ from backend.model_settings import (
 )
 from backend.task_repository import SQLiteTaskRepository
 from backend.tool_registry import ToolCall
+
+
+@pytest.mark.parametrize("text,available", [
+    ("OK", True), ("  OK.\n", True), ("OK!", True), ("OK。", True),
+    ("", False), ("NOT OK", False), ("OK, but unavailable", False),
+])
+def test_text_probe_accepts_acknowledgment_punctuation_only(text, available):
+    response = ModelResponse(
+        provider=ModelProvider.CUSTOM, model="local-model", text=text, finish_reason="stop",
+    )
+    probe = CapabilityProbe(None)
+    assert probe._validate(ModelCapability.TEXT, response).available is available
+
+
+@pytest.mark.parametrize("capability,text", [
+    (ModelCapability.VISION, "RED."), (ModelCapability.AUDIO_INPUT, "8000."),
+])
+def test_nontext_probe_keeps_exact_answer_requirement(capability, text):
+    response = ModelResponse(
+        provider=ModelProvider.CUSTOM, model="local-model", text=text, finish_reason="stop",
+    )
+    assert not CapabilityProbe(None)._validate(capability, response).available
 
 
 class ProbeModel:

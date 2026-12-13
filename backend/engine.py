@@ -525,10 +525,12 @@ class EngineSelector:
         self.registry = registry
 
     def select(
-        self, platform: str, operation: str, allowed_engine_ids: Iterable[str] | None = None
+        self, platform: str, operation: str, allowed_engine_ids: Iterable[str] | None = None,
+        *, request: CrawlerRequest | None = None,
     ) -> EngineSelection:
         allowed = set(allowed_engine_ids) if allowed_engine_ids is not None else None
         candidates: list[EngineDefinition] = []
+        rejected: list[EngineSelectionError] = []
         for definition in sorted(self.registry.definitions(), key=lambda item: item.engine_id):
             if allowed is not None and definition.engine_id not in allowed:
                 continue
@@ -543,17 +545,33 @@ class EngineSelector:
                 self.registry.refresh_health(definition.engine_id)
                 definition = self.registry.get(definition.engine_id)
             if definition.health is EngineHealth.HEALTHY:
+                validator = getattr(self.registry.adapter(definition.engine_id), "validate_request", None)
+                if request is not None and validator is not None:
+                    try:
+                        validator(request)
+                    except EngineSelectionError as exc:
+                        rejected.append(exc)
+                        continue
                 candidates.append(definition)
         if not candidates:
+            if rejected:
+                raise rejected[0]
             code = "ENGINE_NOT_ALLOWED" if allowed is not None else "ENGINE_UNAVAILABLE"
             raise EngineSelectionError(
                 f"No healthy enabled engine supports {platform}/{operation}.", code
             )
+        if request is not None:
+            # Public requests can run without taking ownership of a login session.
+            candidates.sort(key=lambda definition: any(
+                capability.requires_account
+                for capability in definition.capabilities
+                if capability.platform == platform and capability.operation == operation
+            ))
         chosen = candidates[0]
         return EngineSelection(
             chosen.engine_id,
             chosen.installed_version or "unknown",
-            f"eligible:{chosen.engine_id};ordered-engine-id",
+            f"eligible:{chosen.engine_id};{'request-capabilities' if request is not None else 'ordered-engine-id'}",
         )
 
 
@@ -737,6 +755,11 @@ class EngineRegistry:
     def select(self, platform: str, operation: str, allowed_engine_ids=None) -> EngineSelection:
         return self.selector.select(platform, operation, allowed_engine_ids)
 
+    def select_for_request(self, request: CrawlerRequest, allowed_engine_ids=None) -> EngineSelection:
+        return self.selector.select(
+            request.platform, request.crawler_type, allowed_engine_ids, request=request
+        )
+
 
 class RegistryTaskEngine:
     """One scheduler-facing dispatcher; the registry owns engine resolution."""
@@ -759,7 +782,7 @@ class RegistryTaskEngine:
         return run
 
     async def start(self, config, log_sink=None, *, output_directory: Path | None = None):
-        selection = self.registry.select(config.platform, config.crawler_type)
+        selection = self.registry.select_for_request(config)
         return await self.start_for(
             selection.engine_id, config, log_sink, output_directory=output_directory
         )
@@ -1378,10 +1401,12 @@ class YtDlpAdapter:
             raise EngineSelectionError("Bilibili detail input is invalid.", "ENGINE_INPUT_INVALID")
         return value
 
-    def _validate_config(self, config: CrawlerRequest) -> str:
+    def validate_request(self, config: CrawlerRequest) -> str:
         if not self.supports(config.platform, config.crawler_type):
             raise EngineSelectionError("Selected engine does not support this operation.", "ENGINE_CAPABILITY_UNSUPPORTED")
-        if config.comments or config.sub_comments or config.cookies:
+        if (config.comments or config.sub_comments or config.cookies
+                or config.proxy_mode != "none" or config.browser_mode != "managed"
+                or config.save_option != "jsonl"):
             raise EngineSelectionError(
                 "Selected engine only supports public Bilibili detail metadata.",
                 "ENGINE_CAPABILITY_UNSUPPORTED",
@@ -1396,7 +1421,7 @@ class YtDlpAdapter:
                 active = self._runs[self._active_id]
                 if self.manager.is_running(active.process):
                     raise CrawlerAlreadyRunningError("an optional engine is already running")
-            url = self._validate_config(config)
+            url = self.validate_request(config)
             launcher = _verified_engine_runtime(self.install_root, self.package)
             runtime_directory = ensure_directory(self.install_root, launcher.parent)
             task_root = ensure_directory(Path(output_directory), Path(output_directory))

@@ -279,6 +279,7 @@ export type ResearchAction = "plan" | "collect" | "bind" | "analyze";
 export interface ResearchActionInput {
   idempotencyKey?: string;
   evidenceVersionIds?: string[];
+  datasets?: { taskId: string; datasetId: string }[];
 }
 export interface ResearchKernelDetail {
   plan: {
@@ -305,7 +306,7 @@ export interface ResearchKernelDetail {
     modelRunId: string;
     markdown: string;
     contentHash: string;
-    citations: { evidenceVersionId: string; taskId: string; datasetId: string; contentHash: string }[];
+    citations: { evidenceVersionId?: string; sourceId?: string; taskId: string; datasetId: string; contentHash?: string; recordId?: string }[];
     createdAt: string;
   } | null;
 }
@@ -431,6 +432,7 @@ export interface PlatformSession {
 }
 
 export interface CreateTaskRequest {
+  allowedEngineIds?: string[];
   platform: Platform;
   crawlerType: CrawlerType;
   input: string;

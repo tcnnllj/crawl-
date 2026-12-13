@@ -1,32 +1,33 @@
-# Collection E2E failure cases
+# 采集与登录运行检查
 
-Defined before implementation, 2026-10-12. Full controlled E2E run on 2026-10-14: **13/13 PASS**, archived on 2026-10-16. See [verdict](validation/20261016/collection/verdict.json), [failure baseline](validation/20261016/collection/red-baseline-verdict.json), and [scope/provenance](validation/20261016/collection/README.md). No unit tests were added.
+本文件描述现有脚本覆盖的采集、任务结果和登录行为。2026-10-14 的受控场景运行记录为 13/13 通过，归档日期为 2026-10-16。该成绩对应归档版本。结果见 [历史记录](validation/20261016/collection/README.md)。
 
-The original `uv run --no-sync python scripts/collection_e2e.py --baseline` run preceded implementation. The
-baseline launches a separate backend OS process, isolated SQLite, real HTTP and
-a failing account child process. It records unsupported web input and the old
-false-positive account state. Subsequent full runs add a real Chromium browser,
-a controlled HTTP site and the actual Crawl4AI extractor. The site permission is
-injected by the harness only; there is no product environment bypass for SSRF.
+## 当前脚本覆盖
 
-| ID | Failure condition defined in advance | Required result | Observed |
-| --- | --- | --- | --- |
-| C-01 | Web URL tasks cannot reach the engine | `web/detail` is accepted and selects Crawl4AI through the existing registry and scheduler. | `PASS` |
-| C-02 | Extractor bypasses Task/Result/Evidence or fabricates content | Two static pages become task-owned files, records and exact Evidence versions through real Crawl4AI. A JS-only page is explicitly unsupported, never fabricated. Static-only engine scope was chosen before its implementation. | `PASS` |
-| C-03 | URL redirects/subresources access private networks or authenticated state | Production policy rejects private targets, unsafe schemes, credentials and redirects; static extraction executes no scripts or subresources and reads no profile. The fixture has an explicit narrow injected allowlist. | `PASS` |
-| C-04 | Failed page makes a multi-URL task look fully successful | Valid records remain available with an honest partial/failure result; secrets and raw error bodies are absent. | `PASS` |
-| C-05 | Concurrent tasks overwrite output or skip scheduling | Two tasks have distinct output and evidence, bounded serialized execution and replay-safe persisted identity. | `PASS` |
-| C-06 | Restart loses collected evidence | New backend PID, same database, identical result/evidence IDs and immutable content hashes. | `PASS` |
-| C-07 | Progress marker proves saved login even when child fails | Marker followed by child exit 17 never yields `logged_in`. Successful close and `MEDIACRAWLER_SESSION_SAVED` are required. | `PASS` |
-| C-08 | Sessions live in source checkout or differ across tasks | One product-owned platform profile is used by login, two collection tasks and a post-restart task. Cookie and localStorage are recovered by real Chromium without another login. | `PASS` |
-| C-09 | Expired/revoked credentials silently launch another login | Verification is noninteractive; collection exposes stable login-required status; explicit relogin restores access. | `PASS` |
-| C-10 | Platforms share state or logout deletes another profile | Two platform identities have separate profiles. Logout clears only the selected product-owned profile; collection/account exclusion holds. | `PASS` |
-| C-11 | Forced stop/browser close failure yields a persisted success | No saved/login marker means unknown/error, including after restart. | `PASS` |
-| C-12 | Credentials leak | Scan API, SQLite, logs, result snapshots and artifacts for runtime canaries. Raw profiles are outside retained artifacts and excluded from Git. | `PASS` |
-| C-13 | Browser UI reports another task's result after switching | Real browser task selection, reload and backend restart preserve correct task/result identity. | `PASS` |
+| 场景 | 可观察结果 |
+| --- | --- |
+| 创建公开网页任务 | 接受 `web/detail`，经过任务调度选择 Crawl4AI |
+| 提取静态正文 | 返回页面标题、正文和来源网址 |
+| 纯脚本正文或登录页面 | 明确说明当前无法取得正文 |
+| 地址和重定向检查 | 拒绝本机地址、私网地址和携带凭据的网址 |
+| 多网址部分失败 | 保留已经取得的记录，任务说明部分失败 |
+| 多任务运行 | 每个任务有独立结果目录，按当前队列顺序执行 |
+| 重启后读取 | 已有任务和结果可以重新查看 |
+| 登录子进程失败 | 页面不显示登录成功 |
+| 会话复用 | 同平台登录与后续任务使用同一应用管理的浏览器目录 |
+| 会话过期 | 提示重新登录，用户登录后再创建采集任务 |
+| 平台会话隔离 | 一个账号操作只影响所选平台的会话 |
+| 停止与浏览器关闭失败 | 任务和账号状态准确反映失败 |
+| 页面切换与刷新 | 显示当前所选任务的结果 |
 
-Every run retains command, source SHA-256, safe HTTP trace, PIDs, database identity,
-per-case PASS/FAIL/NOT_RUN, result/evidence manifest and artifact SHA-256 under
-`data/collection-e2e/<run-id>/`. Failed runs are retained. Unknown or unexecuted
-coverage stays NOT_RUN. Controlled sessions do not establish real-platform QR
-login, anti-bot reliability, public-site compatibility or installed-app behavior.
+## 运行方式
+
+在项目根目录运行现有检查脚本。
+
+```powershell
+uv run --no-sync python scripts/collection_e2e.py --ui
+```
+
+每次运行的结果写入 `data/collection-e2e/`。脚本使用独立后端、浏览器、实际正文提取器和受控站点，适合重复检查任务及会话行为。真实站点采集还需使用当前网络和平台会话实际运行，记录成功数量、失败原因和人工登录次数。
+
+本轮真实公网采集结果见 [审查记录](REFACTOR_REPORT.md)。具体网页和会话失败处理见 [网页采集](WEB_CRAWL_FAILURE_CASES.md) 与 [账号会话](SESSION_FAILURE_CASES.md)。

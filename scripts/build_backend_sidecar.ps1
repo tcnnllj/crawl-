@@ -42,10 +42,19 @@ function Reset-BuildDirectory([string]$Path, [string[]]$AllowedPaths) {
 }
 
 function Get-SourceTreeDigest([string]$Root, [string[]]$ExcludedDirectories) {
-    $files = @(Get-ChildItem -LiteralPath $Root -Recurse -File | Where-Object {
-        $relativePath = $_.FullName.Substring($Root.Length + 1)
-        $parts = $relativePath -split '[\\/]'
-        -not ($parts | Where-Object { $ExcludedDirectories -contains $_ })
+    $directories = [System.Collections.Generic.Stack[string]]::new()
+    $directories.Push($Root)
+    $files = @(while ($directories.Count -gt 0) {
+        foreach ($item in Get-ChildItem -LiteralPath $directories.Pop()) {
+            if ($ExcludedDirectories -contains $item.Name) { continue }
+            if ($item.PSIsContainer) {
+                if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    $directories.Push($item.FullName)
+                }
+            } else {
+                $item
+            }
+        }
     })
     $entries = [string[]]@($files | ForEach-Object {
         $relativePath = $_.FullName.Substring($Root.Length + 1).Replace('\', '/')

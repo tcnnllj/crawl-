@@ -280,6 +280,17 @@ class ResearchActionRequest(BaseModel):
     idempotency_key: str | None = Field(default=None, alias="idempotencyKey", min_length=1, max_length=200)
 
 
+class ResearchDatasetInput(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    task_id: str = Field(alias="taskId", min_length=1, max_length=128)
+    dataset_id: str = Field(alias="datasetId", min_length=1, max_length=128)
+
+
+class ResearchAnalysisRequest(ResearchActionRequest):
+    datasets: list[ResearchDatasetInput] | None = Field(default=None, min_length=1, max_length=20)
+
+
 class ResearchBindRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid", hide_input_in_errors=True)
 
@@ -692,6 +703,8 @@ def create_app(
             "RESEARCH_MODE_INVALID": 409,
             "RESEARCH_MODE_MISMATCH": 409,
             "RESEARCH_COLLECTION_ACTIVE": 409,
+            "RESEARCH_DATASET_INVALID": 400,
+            "RESEARCH_DATASET_EMPTY": 409,
             "RESEARCH_EVIDENCE_INVALID": 400,
             "RESEARCH_EVIDENCE_OWNERSHIP": 409,
             "RESEARCH_EVIDENCE_REQUIRED": 409,
@@ -1020,8 +1033,9 @@ def create_app(
         return research.bind_explicit(research_id, request.evidence_version_ids)
 
     @app.post("/api/research/{research_id}/analyze", dependencies=[Depends(require_token)])
-    async def analyze_research(research_id: str, request: ResearchActionRequest):
-        return await research.analyze_explicit(research_id, request.idempotency_key)
+    async def analyze_research(research_id: str, request: ResearchAnalysisRequest):
+        datasets = [item.model_dump(by_alias=True) for item in request.datasets] if request.datasets else None
+        return await research.analyze_explicit(research_id, request.idempotency_key, datasets=datasets)
 
     @app.post(
         "/api/ai/agent/run",

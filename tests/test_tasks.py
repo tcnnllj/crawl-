@@ -84,6 +84,34 @@ def make_service(tmp_path, engine=None):
     return TaskService(repository, engine or FakeEngine(), tmp_path / "data"), repository
 
 
+def test_create_task_checks_engine_request_before_persisting(tmp_path, monkeypatch):
+    from backend.engine import EngineHealth, EngineRegistry, EngineSelectionError, YtDlpAdapter, YT_DLP_PACKAGES
+    from backend.runtime import ProcessManager
+
+    async def scenario():
+        repository = SQLiteTaskRepository(tmp_path / "app.db")
+        package = YT_DLP_PACKAGES[-1]
+        adapter = YtDlpAdapter(ProcessManager(), package, tmp_path)
+        monkeypatch.setattr(adapter, "health_check", lambda: EngineHealth.HEALTHY)
+        registry = EngineRegistry()
+        registry.register_catalog(package.catalog, package.capabilities, enabled=True)
+        registry.register(adapter)
+        service = TaskService(repository, FakeEngine(), tmp_path / "data", registry=registry)
+        try:
+            request = CrawlerRequest(platform="bili", crawlerType="detail", input="BV1xx411c7mD", comments=True)
+            with pytest.raises(EngineSelectionError):
+                await service.create_task(request, allowed_engine_ids=["yt-dlp"])
+            assert repository.list_all() == []
+            valid = request.model_copy(update={"comments": False})
+            task = await service.create_task(valid, allowed_engine_ids=["yt-dlp"])
+            assert task.engine_id == "yt-dlp"
+            assert task.status is TaskStatus.PENDING
+        finally:
+            await service.shutdown()
+
+    asyncio.run(scenario())
+
+
 async def wait_for(service, task_id, *statuses):
     task = None
     for _ in range(200):

@@ -1,54 +1,58 @@
-# 整体重构交付记录
+# 项目审查与完成记录
 
-工作目录：`E:\llm crawl\MediaCrawler-Desktop`。原始目录 `E:\crawl` 保持不变；桌面 155 个基线文件与引擎 191 个导入源码文件已逐项核对 SHA-256。目标仓库为 `tcnnllj/crawl-`，分支为 `refactor/research-kernel-20261012`。
+更新于 2026-12-11。项目定位已调整为面向个人研究者的本机爬虫研究平台框架，文档与主要界面围绕可拓展工具链、多爬虫引擎、大模型统一调度组织。
 
-## 完成的结构调整
+本文保留本机验证的日期、结果与范围。下列 `data/`、`build/`、`dist/` 和 `desktop/src-tauri/target/` 内的运行记录、报告及安装包属于本地产物，不随公开仓库上传，也不是下载入口；路径均相对仓库根目录。已收录的旧版验证摘要见[历史记录](validation/20261016/README.md)，只代表当时版本。
 
-项目按“问题 → 研究 → 计划 → 采集任务 → 结果文件 → 精确证据 → 模型调用 → 报告”组织。沿用唯一 ResearchRun 根、原 TaskService、ResultService、Evidence 和 ModelAdapter；不引入并行研究状态机、Provider 框架、RAG、Redis 或远程服务。新模式是显式步骤，旧 Agent 模式按持久 mode 隔离并保留兼容。
+## 本次完成
 
-| 层面 | 结果 |
+| 原问题 | 已完成的改动 |
 | --- | --- |
-| 研究内核 | 接受计划后冻结参数与操作身份；规划、分析分别单次调用文本模型，调用前登记账本，失败/中断不自动重放。 |
-| 数据与证据 | Schema v16 增加从属计划、绑定、调用与报告。绑定严格检查来源和归属；分析读取历史版本，当前源变化不会替换历史内容。报告与研究完成状态原子提交。 |
-| 采集引擎 | Crawl4AI 0.9.4 承担无需账号的公开静态 HTML 正文；七个平台继续使用仓库内受控修改的 MediaCrawler。统一任务、错误、结果和证据链路。 |
-| 账号 | 明确分开登录、验证、采集；同平台复用同一托管浏览器目录，保存会话 Cookie。只有浏览器关闭和持久化成功后才确认登录成功。 |
-| 桌面 | 独立研究导航，展示计划、任务、精确证据、报告和调用记录；支持重新加载及 Markdown 下载。浏览器演示不会伪造报告。 |
-| 运行与维护 | 引擎随项目源码交付；Python 3.12 与依赖锁定；Windows 时区数据随包分发。开发、打包、说明文档采用同一运行边界。 |
+| 新工具无法从桌面研究使用 | 默认自动工具研究使用统一工具注册表，加入可直接运行的 `dataset_overview` 扩展示例 |
+| 工具内部模型请求漏计数 | 外层调度、分析工具和报告工具共用调用额度与取消信号，发出请求前计数 |
+| 引擎选择忽略完整要求 | 任务创建时检查完整请求，公开任务优先匹配免账号引擎，桌面可指定引擎 |
+| 研究操作包含多余绑定步骤 | 分步研究直接选择已有采集数据集；报告保存、下载和重启读取沿用原有存储 |
+| 扩展与自定义模型缺少入口 | 提供独立公开 HTML 引擎示例；设置页支持自定义端点、模型名和无密钥的本地服务 |
+| 真实联合运行未验证 | 已有 DeepSeek 连接完成两种引擎采集、调用注册工具和自动报告；直接选择已有数据生成报告及重启读取也已通过 |
 
-同时修复了结果根目录与发现服务不同步、证据归并错误调用、重复保存结果破坏被引用文件身份、规划输入冻结及取消/清理竞争等集成问题。
+同时修复了 HTTPS 证书加载、重复迁移、模型连接探测的句号误判、自定义模型密钥输入标签冲突、把报告中的 HTTPS 网址误判为本地路径，以及打包时误入无关数据目录的问题。
 
-## 验证与复现
+## 已通过的检查
 
-测试遵循先记录失败方式、运行失败基线、再实现的顺序；本轮没有新增单元测试。完整验收使用独立后端进程、真实 HTTP、SQLite、采集子进程和 Chromium 界面。可复现命令：
+- 后端测试：普通测试 650 项通过；当时跳过的 4 项条件检查已用实际打包程序补跑通过，累计 654 个不同检查通过。打包专项显示 7 项通过，其中 3 项与普通测试重复。
+- 桌面测试：90 项通过，默认和串行执行均成功；桌面构建成功。
+- 真实公开网页：Crawl4AI 和示例引擎各完成一个 `https://example.com/` 任务，各返回 1 条标题为 `Example Domain` 的记录。
+- 自动研究：现有 DeepSeek 连接创建两种引擎的真实任务，等待完成，再分别调用已注册的 `dataset_overview`；最终报告中的标题和条数与实际结果一致。共计 4 次模型调用、6 次工具调用、2 项采集任务。
+- 直接分析：选中两份已经采集的数据，由 DeepSeek 生成报告，保存了两份来源引用，并说明仅代表本次网页样本。
+- 重启读取：后端重启后再次获取自动报告与直接分析报告，两份内容均与重启前一致。
+- 社交平台实采：隔离复制已有哔哩哔哩登录资料，验证显示已登录；MediaCrawler 完成 `BV13x41117TL` 视频详情采集，得到 1 条记录、0 个解析错误。原登录资料保持不变，本次未采集评论。
+- 打包后端：实际运行新构建的 `backend.exe`，9 项检查全部通过，覆盖启动、公开网页采集、部分失败、七个平台模块加载、重启、退出，以及现有 DeepSeek 连接生成真实报告和重启保留。
+
+本地研究记录目录：`data/real-research-20261206/existing-model-20261207/`。其中 `automatic-report.md` 为自动研究报告，`selected-data-report.md` 为所选数据分析报告；`automatic.json`、`analysis.json`、`restart-check.json` 分别记录自动研究过程与用量、所选数据与来源引用、重启读取结果。
+
+本地社交平台结果：运行摘要为 `data/social-live-20261207/summary.json`，实际视频记录为 `data/social-live-20261207/results/bili/jsonl/detail_contents_2026-12-07.jsonl`。本次只验证哔哩哔哩的一条视频详情，不代表其他平台、搜索、评论或长时间连续采集均已验证。
+
+本地打包后端结果目录：`data/packaged-real-report-20261206/20261207T144055Z/`。其中 `verdict.json` 记录 9 项实际检查，`report.md` 为打包程序生成的模型报告，`research-report.json` 为报告原始记录。七个平台模块加载成功仅代表程序资源完整，实际账号采集范围仍以上述哔哩哔哩记录为准。
+
+本地检查日志：`data/backend-final-20261207.log`（后端测试）、`data/packaged-tests-20261207.log`（打包专项）、`data/ui-default-tests-final.log`（桌面测试）、`data/ui-build-final.log`（桌面构建）。上述模型研究只覆盖 `example.com` 的简单静态网页，不能据此推断复杂页面的效果。
+
+## 本轮结论
+
+本轮要求的修改和验证均已完成。2026-12-08，同一源码的隔离安装版成功安装并启动，安装 yt-dlp 后完成一条 B 站视频详情采集；重启后结果仍可读取，卸载可选引擎后结果仍保留，内置引擎可启动和取消。检查通过安装版 WebView2 调用应用接口完成，未逐按钮人工点击。测试应用及其临时数据已清理，原应用和账号资料未改动。
+
+本地安装版运行记录：`data/n07-tauri-installed/20261208T051212Z-6d8f612a83da4cfcaf55f49ba844fd35/artifact.json`。本地正式安装包：`desktop/src-tauri/target/release/bundle/nsis/MediaCrawler Desktop_1.0.0_x64-setup.exe`。
+
+## 亲自确认
+
+在“新建任务”选择公开网页、指定 Crawl4AI、输入网址并启动，随后到结果中心查看正文。到“设置 → AI / 模型设置”添加自定义服务或已有连接，再到研究工作台选择自动工具研究或分步研究。分步研究可以直接选择以前采集的数据集，完成分析后查看并下载报告。
+
+扩展示例可从仓库根目录执行：
 
 ```powershell
-uv sync --frozen
-uv sync --frozen --project vendor/mediacrawler
-uv run python -m playwright install chromium
-npm --prefix desktop ci
-uv run --no-sync python scripts/collection_e2e.py --ui
-uv run --no-sync python scripts/kernel_e2e.py --ui
-.\scripts\build_tauri_portable.ps1
-uv run --no-sync python scripts/packaged_e2e.py --executable dist/backend/backend.exe
+.venv/Scripts/python.exe -m examples.public_html_engine
+.venv/Scripts/python.exe -m examples.public_html_engine --engine crawl4ai
 ```
 
-每次验收在 `data/collection-e2e/`、`data/research-mvp-e2e/` 或 `data/packaged-e2e/` 留下独立目录，包含命令、源码/可执行文件指纹、请求轨迹、逐项结果和相关截图/证据清单。失败工件同样保留。精选工件位于 `docs/validation/20261016/`；逐项状态以[研究矩阵](RESEARCH_MVP_ACCEPTANCE_MATRIX.md)、[采集验收](COLLECTION_E2E_CASES.md)、[打包验收](PACKAGED_E2E_CASES.md)为准。
+## 后续功能方向
 
-| 验证 | 实际结果与工件 |
-| --- | --- |
-| 采集与托管登录 E2E | 13/13 PASS；[工件](validation/20261016/collection/verdict.json)。一次登录、跨任务与重启复用、失效处理、双平台隔离及浏览器界面均有断言。 |
-| Research Kernel E2E | 18/18 PASS，21 个附加分支及 18 种非法输出分支通过；见[矩阵](RESEARCH_MVP_ACCEPTANCE_MATRIX.md)与[工件](validation/20261016/kernel/verdict.json)，包含源码指纹。 |
-| 最终便携版后端 | 7/7 PASS；[工件](validation/20261016/packaged/verdict.json)。真实公网网页、私网拒绝、部分结果、重启不变、鉴权与七平台模块导入。 |
-| 构建 | 前端 TypeScript/Vite、Rust release、Python sidecar 与完整 portable 构建成功。依赖锁和引擎源码指纹校验通过。 |
-
-可运行目录为 `dist/desktop/`，入口 `mediacrawler-desktop.exe`；需保留同目录的 `backend.exe`、`_internal/` 和 `engine/`。本轮测试的后端 SHA-256 为 `618efba6fa5442a747d44c99f1c1de97db575db8544fc63502f1c5659af6d46d`。打包目录不上传 Git，源代码和构建脚本可用于复现。
-
-## 实际边界
-
-会话持久化表示成功登录后可跨任务和进程重启复用；平台过期、撤销或追加验证时仍需重新登录。受控站点验收不等于七个平台真实账号均已验证。
-
-Crawl4AI 当前只处理公开静态正文，不登录、不执行网页脚本。登录墙、纯 JavaScript 正文、私网地址、超限文档和非 HTML 内容明确失败；一部分成功时保留部分证据。
-
-模型验收使用受控的真实 HTTP 协议端点，验证应用调用、预算、错误和持久化；不证明任意真实提供商的可用性或模型答案质量。报告只针对有界采集样本；未知发布时间、范围外材料和输入截断均需说明，不能宣称完整覆盖。
-
-打包后端与桌面宿主构建、实际 Windows 安装/卸载和真实平台登录是不同的验证范围，逐项记录结果，不能互相替代。
+后续可按个人研究需求考虑网址发现、动态页面提取、更多第三方引擎安装方式，以及更清楚的逐工具执行展示。当前公开网页研究需要明确 URL，采集串行运行，适合本机小批量使用。历史数据保留兼容读取，本轮不删除原有任务和报告。

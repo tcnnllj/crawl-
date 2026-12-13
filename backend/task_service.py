@@ -566,9 +566,7 @@ class TaskService:
         request = get_platform_adapter(request.platform).create_task(request)
         await self._ensure_started()
         async with self.engine_change_lock:
-            selection = self.engine_registry.select(
-                request.platform, request.crawler_type, allowed_engine_ids
-            )
+            selection = self.engine_registry.select_for_request(request, allowed_engine_ids)
             now = utc_now()
             task_id = f"task_{uuid4().hex}"
             data_root = ensure_directory(self.data_root, self.data_root, create=True)
@@ -623,7 +621,11 @@ class TaskService:
             async with self.engine_change_lock:
                 task = self.repository.get(task_id)
                 if task.engine_id is None:
-                    selection = self.engine_registry.select(task.platform, task.crawler_type)
+                    if task.configuration.get("requiresRuntimeSecret") and not self.scheduler.has_runtime_config(task.id):
+                        # This task will fail below without executing; its secrets cannot be reconstructed.
+                        selection = self.engine_registry.select(task.platform, task.crawler_type)
+                    else:
+                        selection = self.engine_registry.select_for_request(self.scheduler._configuration(task))
                     task.engine_id = selection.engine_id
                     task.engine_version = selection.engine_version
                     task.engine_selection_reason = selection.reason

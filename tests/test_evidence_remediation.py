@@ -751,7 +751,7 @@ def test_fresh_database_is_schema_v15(tmp_path):
     repository = SQLiteTaskRepository(tmp_path / "app.db")
     connection = sqlite3.connect(repository.path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 15
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 16
         tables = {
             row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -783,10 +783,10 @@ def test_schema_v10_migrates_to_v15_preserving_tables(tmp_path):
     path = tmp_path / "app.db"
     materialize_historical_schema(path, 10)
     migrated = SQLiteTaskRepository(path)
-    assert migrated.SCHEMA_VERSION == 15
+    assert migrated.SCHEMA_VERSION == 16
     connection = sqlite3.connect(path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 15
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 16
         tables = {
             row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -876,7 +876,7 @@ def test_schema_v12_migrates_to_v15_adding_source_metadata(tmp_path):
     finally:
         connection.close()
     migrated = SQLiteTaskRepository(path)
-    assert migrated.SCHEMA_VERSION == 15
+    assert migrated.SCHEMA_VERSION == 16
     evidence = SQLiteEvidenceRepository(path)
     with sqlite3.connect(path) as connection:
         dataset_id = connection.execute(

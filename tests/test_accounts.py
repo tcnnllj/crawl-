@@ -24,7 +24,7 @@ class FakeAccountEngine(FakeEngine):
         self.resets = []
         self.cleared = []
 
-    async def start_account(self, platform, log_sink=None, reset=False):
+    async def start_account(self, platform, log_sink=None, reset=False, *, mode="login"):
         run_id = f"run-{len(self.started)}"
         self.started.append(platform)
         self.resets.append(reset)
@@ -63,19 +63,22 @@ def test_real_markers_drive_session_state_and_persist_no_secrets(tmp_path):
 
     async def scenario():
         await service.verify("xhs")
-        engine.emit(0, "[XiaoHongShuClient.pong] Login state result: False")
+        engine.emit(0, "ACCOUNT_LOGIN_REQUIRED")
+        engine.finish(0)
         assert (await wait_account(service, "xhs", AccountStatus.LOGGED_OUT)).last_verified_at
 
         await service.login("xhs")
         engine.emit(1, "waiting for scan code login")
         await wait_account(service, "xhs", AccountStatus.WAITING_LOGIN, idle=False)
         engine.emit(1, "Login successful then wait")
+        engine.emit(1, "MEDIACRAWLER_SESSION_SAVED")
         engine.finish(1)
         await wait_account(service, "xhs", AccountStatus.LOGGED_IN)
 
         await service.verify("xhs")
         engine.emit(2, "Cookie: super-secret")
-        engine.emit(2, "[XiaoHongShuClient.pong] Login state result: False")
+        engine.emit(2, "ACCOUNT_LOGIN_REQUIRED")
+        engine.finish(2)
         await wait_account(service, "xhs", AccountStatus.EXPIRED)
         await service.shutdown()
 
@@ -97,6 +100,8 @@ def test_relogin_resets_profile_logout_clears_it_and_operations_are_global(tmp_p
         with pytest.raises(AccountOperationError, match="busy"):
             await service.verify("xhs")
         engine.emit(0, "Use cache login state get web interface successfull!")
+        engine.emit(0, "MEDIACRAWLER_SESSION_SAVED")
+        engine.finish(0)
         await wait_account(service, "bili", AccountStatus.LOGGED_IN)
         session = await service.logout("bili")
         assert session.status == AccountStatus.LOGGED_OUT
@@ -106,7 +111,7 @@ def test_relogin_resets_profile_logout_clears_it_and_operations_are_global(tmp_p
     asyncio.run(scenario())
 
 
-def test_login_waits_for_profile_settle_before_stopping(tmp_path):
+def test_login_waits_for_saved_session_and_successful_exit(tmp_path):
     service, engine, _ = make_account_service(tmp_path)
     service.LOGIN_SETTLE_SECONDS = 0.05
 
@@ -115,6 +120,8 @@ def test_login_waits_for_profile_settle_before_stopping(tmp_path):
         engine.emit(0, "Use cache login state get web interface successfull!")
         await asyncio.sleep(0.01)
         assert service.is_busy and engine.active == 1
+        engine.emit(0, "MEDIACRAWLER_SESSION_SAVED")
+        engine.finish(0)
         await wait_account(service, "bili", AccountStatus.LOGGED_IN)
         assert engine.active == 0
         await service.shutdown()
@@ -122,14 +129,15 @@ def test_login_waits_for_profile_settle_before_stopping(tmp_path):
     asyncio.run(scenario())
 
 
-def test_authenticated_probe_stays_logged_in_when_probe_target_exits_nonzero(tmp_path):
+def test_authenticated_probe_rejects_nonzero_exit(tmp_path):
     service, engine, _ = make_account_service(tmp_path)
 
     async def scenario():
         await service.verify("ks")
         engine.emit(0, "[KuaiShouCrawler.get_creators_and_videos] Begin get kuaishou creators")
         engine.finish(0, exit_code=1)
-        await wait_account(service, "ks", AccountStatus.LOGGED_IN)
+        session = await wait_account(service, "ks", AccountStatus.ERROR)
+        assert session.error_code == "ACCOUNT_PROCESS_FAILED"
         await service.shutdown()
 
     asyncio.run(scenario())
@@ -173,7 +181,8 @@ def test_default_account_service_uses_the_registry_dispatcher(tmp_path):
     async def scenario():
         assert service.engine is task_service.dispatcher
         await service.verify("xhs")
-        engine.emit(0, "[XiaoHongShuClient.pong] Login state result: False")
+        engine.emit(0, "ACCOUNT_LOGIN_REQUIRED")
+        engine.finish(0)
         await wait_account(service, "xhs", AccountStatus.LOGGED_OUT)
         await service.shutdown()
 

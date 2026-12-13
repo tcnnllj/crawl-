@@ -142,6 +142,44 @@ def test_research_post_returns_immediately_and_persists_safe_projection(tmp_path
         assert SECRET.encode() not in repository.path.read_bytes()
 
 
+def test_research_persists_nested_analysis_and_report_calls_within_total_budget(tmp_path):
+    from tests.test_analysis_service import (
+        FakeModel, analysis_payload, dataset, record_id_of, report_payload,
+        response as analysis_response,
+    )
+
+    results, task, dataset_id = dataset(tmp_path)
+    record_id = record_id_of(results, dataset_id)
+    analyze = ToolCall(id="analysis", name="analyze_dataset", arguments={
+        "taskId": task.id, "datasetId": dataset_id, "analysisGoal": "Find patterns.",
+    })
+
+    def report_request(request):
+        return response(calls=[ToolCall(id="report", name="generate_report", arguments={
+            "analysis": request.messages[-1].tool_result.data,
+        })])
+
+    model = FakeModel(
+        response(calls=[analyze]), analysis_response(analysis_payload(record_id)),
+        report_request, analysis_response(report_payload(record_id)), response("Over budget."),
+    )
+    tasks = TaskService(results.task_repository, FakeEngine(), tmp_path / "data", result_service=results)
+    with TestClient(create_app(
+        tasks, TOKEN, credential_store=FakeCredentialStore(), model_adapter_factory=lambda _config: model,
+    )) as client:
+        profile(client)
+        created = client.post("/api/research", headers=AUTH, json={
+            "question": "Analyze selected data and create a report.", "depth": "standard",
+            "idempotencyKey": "nested-model-budget",
+        })
+        assert created.status_code == 202
+        final = wait_for(client, created.json()["researchId"], "partial")
+        assert final["errorCode"] == "RESEARCH_BUDGET_REACHED"
+        assert final["usage"]["modelCalls"] == final["attempts"][0]["modelCalls"] == len(model.requests) == 4
+        assert final["usage"]["toolCalls"] == 2
+        assert len(model.responses) == 1
+
+
 def test_research_idempotency_reuses_only_the_same_canonical_request(tmp_path):
     client, _repository = setup(tmp_path, SequenceFactory([response("first")]))
     with client:
@@ -272,7 +310,7 @@ def test_research_repository_failure_degrades_new_submissions(tmp_path):
         profile(client)
         research = client.app.state.research_service
 
-        def unavailable(*_args):
+        def unavailable(*_args, **_kwargs):
             raise sqlite3.OperationalError("database unavailable")
 
         research.repository.create_or_get = unavailable
@@ -501,6 +539,41 @@ def collection_call(call_id, keywords):
     return ToolCall(
         id=call_id, name="platform_search", arguments={"platform": "xhs", "keywords": keywords},
     )
+
+
+@pytest.mark.parametrize("requested,allowed,expected", [
+    ("engine-z", ["engine-a", "engine-z"], "engine-z"),
+    (None, ["engine-a", "engine-z"], "engine-a"),
+    ("engine-a", ["engine-z"], None),
+])
+def test_model_engine_choice_obeys_research_snapshot(tmp_path, requested, allowed, expected):
+    arguments = {"platform": "xhs", "keywords": "engine choice"}
+    if requested is not None:
+        arguments["engineId"] = requested
+    factory = SequenceFactory([
+        response(calls=[ToolCall(id="choose-engine", name="platform_search", arguments=arguments)]),
+        response("finished"),
+    ])
+    client, repository, registry = engine_research_setup(tmp_path, factory)
+    registry.set_enabled("engine-a", True)
+    with client:
+        profile(client)
+        created = client.post("/api/research", headers=AUTH, json={
+            "question": "Collect with the requested engine.", "allowedEngineIds": allowed,
+            "idempotencyKey": "model-engine-choice",
+        })
+        assert created.status_code == 202
+        finished = wait_for(client, created.json()["researchId"], "completed")
+        tool_result = factory.requests[1].messages[-1].tool_result
+        assert tool_result.success is (expected is not None)
+        tasks = repository.list_all()
+        assert [task.engine_id for task in tasks] == ([expected] if expected else [])
+        assert finished["usage"]["collectionTasks"] == len(tasks)
+        schema = next(tool for tool in factory.requests[0].tools if tool.name == "platform_search")
+        engines = schema.input_schema["properties"]["engineId"]
+        assert set(engines["enum"]) == {*allowed, None}
+        assert all(engine_id in engines["description"] for engine_id in allowed)
+        assert "engine-unhealthy" not in engines["description"]
 
 
 @pytest.mark.parametrize("allowed,code", [

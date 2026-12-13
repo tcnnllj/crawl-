@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .contract import redact_text, sanitize_recursive
 from .model_adapter import ModelAdapter, ModelAdapterError, ModelMessage, ModelRequest
 from .model_capabilities import ModelFinish
+from .model_dispatch import await_or_cancel as _await_or_cancel, complete_model, model_call_scope
 from .tool_registry import ToolCall, ToolRegistry, ToolResult
 
 
@@ -90,23 +91,6 @@ async def _call_observer(observer, method: str) -> None:
         await result
 
 
-async def _await_or_cancel(awaitable, cancel_event: asyncio.Event | None):
-    if cancel_event is None:
-        return await awaitable
-    operation = asyncio.create_task(awaitable)
-    cancellation = asyncio.create_task(cancel_event.wait())
-    try:
-        done, _ = await asyncio.wait({operation, cancellation}, return_when=asyncio.FIRST_COMPLETED)
-        if cancellation in done:
-            raise asyncio.CancelledError
-        return operation.result()
-    finally:
-        for child in (operation, cancellation):
-            if not child.done():
-                child.cancel()
-        await asyncio.gather(operation, cancellation, return_exceptions=True)
-
-
 class AgentRuntime:
     """One in-memory run; the bound adapter and registry own all external actions."""
 
@@ -138,7 +122,9 @@ class AgentRuntime:
         model_error_code = None
         try:
             deadline = asyncio.get_running_loop().time() + request.timeout_seconds
-            async with asyncio.timeout_at(deadline):
+            async with asyncio.timeout_at(deadline), model_call_scope(
+                lambda: _call_observer(observer, "before_model_call"), cancel_event,
+            ):
                 messages = []
                 if request.system_instruction:
                     messages.append(ModelMessage(
@@ -154,9 +140,13 @@ class AgentRuntime:
                         messages=list(messages), tools=tools, max_tokens=self.MAX_OUTPUT_TOKENS
                     )
                     await _checkpoint(deadline, cancel_event)
-                    await _call_observer(observer, "before_model_call")
                     steps += 1
-                    response = await _await_or_cancel(self.model.complete(model_request), cancel_event)
+                    try:
+                        response = await complete_model(self.model, model_request)
+                    except Exception as exc:
+                        if exc.__dict__.get("code") == "RESEARCH_BUDGET_REACHED":
+                            steps -= 1
+                        raise
                     await _checkpoint(deadline, cancel_event)
                     if len(response.text) > self.MAX_CONTEXT_CHARS:
                         raise AgentRuntimeError("AGENT_CONTEXT_LIMIT")

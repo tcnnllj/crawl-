@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .contract import redact_text
 from .model_adapter import ModelAdapterError, ModelMessage, ModelRequest, ModelUsage
 from .model_capabilities import ModelFinish
+from .model_dispatch import complete_model
 from .safe_serializer import SafePolicy, project
 
 
@@ -170,7 +171,9 @@ class AnalysisService:
             raise AnalysisServiceError("ANALYSIS_MODEL_ERROR") from None
         except (KeyError, ValidationError):
             raise AnalysisServiceError("ANALYSIS_INVALID_INPUT") from None
-        except Exception:
+        except Exception as exc:
+            if getattr(exc, "code", None) == "RESEARCH_BUDGET_REACHED":
+                raise
             raise AnalysisServiceError("ANALYSIS_INVALID_INPUT") from None
 
     async def generate_report(self, analysis: AnalysisResult, timeout_seconds: float = 120) -> ReportResult:
@@ -190,7 +193,9 @@ class AnalysisService:
             raise AnalysisServiceError("REPORT_MODEL_ERROR") from None
         except (ValidationError, ValueError, TypeError):
             raise AnalysisServiceError("REPORT_RESPONSE_INVALID") from None
-        except Exception:
+        except Exception as exc:
+            if getattr(exc, "code", None) == "RESEARCH_BUDGET_REACHED":
+                raise
             raise AnalysisServiceError("REPORT_MODEL_ERROR") from None
 
     async def _analyze(self, request: AnalysisRequest) -> AnalysisResult:
@@ -312,7 +317,7 @@ class AnalysisService:
         return chunks
 
     async def _complete(self, request: ModelRequest, response_error: str):
-        response = await self.model.complete(request)
+        response = await complete_model(self.model, request)
         if (
             response.finish is not ModelFinish.COMPLETE
             or response.tool_calls

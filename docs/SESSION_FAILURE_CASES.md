@@ -1,32 +1,24 @@
-# Managed browser session failure cases
+# 平台会话与故障处理
 
-Defined before implementation, 2026-10-12. These are E2E acceptance conditions,
-not claims that the real platforms have been tested. No unit tests are added.
+个人研究者在账号管理中完成一次登录后，采集任务会复用该平台的应用专用浏览器目录。Cookie 和 LocalStorage 保存在浏览器目录中，账号数据库记录状态。
 
-The product reuses a per-platform browser profile after a successful interactive
-login. It cannot promise that a website will keep a session valid indefinitely.
-Cookie and LocalStorage values stay in the product-owned browser profile; SQLite,
-logs, HTTP responses, diagnostics, exports and verification artifacts contain only
-status, safe error codes and non-secret hashes.
+| 情况 | 当前行为与处理方式 |
+| --- | --- |
+| 首次登录 | 打开应用托管浏览器，完成扫码后等待子进程成功结束 |
+| 应用重启 | 保留平台目录，显示本次启动的会话验证状态 |
+| 会话过期或平台要求再次验证 | 任务显示需要登录，用户在账号管理完成登录后新建任务 |
+| 登录成功提示后浏览器关闭失败 | 账号仍显示错误或未知，重新验证后确认状态 |
+| 采集时发起登录、退出或重新登录 | 账号与任务互斥规则返回占用提示 |
+| 浏览器目录被占用 | 返回浏览器或目录占用错误，关闭占用程序后再试 |
+| 重启丢失任务临时 Cookie | 返回 `MISSING_RUNTIME_SECRET`，重新提供后新建任务 |
+| 用户选择退出登录或重新登录 | 清理所选平台的应用托管会话，再执行相应操作 |
 
-| ID | Failure to exercise | Required result |
-| --- | --- | --- |
-| S-01 | Login reports success before the browser flushes its profile | The account remains unconfirmed until the owned browser closes successfully and the child exits successfully. No timed sleep followed by a forced kill counts as a saved login. |
-| S-02 | Login, two collection tasks and backend restart use different profile roots | All three child processes receive the same product-owned platform profile; the second and post-restart task reuse the session without another login. Source checkout paths and current directory do not select credentials. |
-| S-03 | An expired profile or a new platform has no valid authenticated session | Verification does not initiate QR login. Collection ends with a stable login-required error; explicit account login may request interaction. A directory or old SQLite logged-in row never proves current validity. |
-| S-04 | CDP launch fails and falls back to Playwright | The fallback uses the same platform profile, or safely rejects a profile lock; it never silently starts another account or imports an external browser profile. |
-| S-05 | Login confirms, but the child crashes, times out, is killed or fails during browser close | Account status is error/unknown, never logged-in merely because a success log appeared. Restart requires a fresh verification; it does not erase the profile. |
-| S-06 | Logout or relogin overlaps collection, or profile path is replaced by a reparse point | Existing account/task exclusivity and contained-path validation reject unsafe deletion. Only explicitly requested logout/relogin removes the owned profile. |
-| S-07 | Task output indicates login required after a previously successful account session | Account UI receives a safe expired/login-required state through the existing account projection; no credential bytes enter task logs or errors. |
-| S-08 | A runtime Cookie was explicitly supplied to a task | It remains memory-only; restart does not fabricate it from SQLite, and missing runtime credentials fail with the existing safe error. |
-| S-09 | CDP connects to an external user browser outside the owned profile | Product account operations never select this mode; cleanup must not close or adopt external browser resources. |
-| S-10 | Secrets appear in browser state and a benign crawler error | Scan HTTP trace, SQLite, task snapshots, logs and exported artifacts for fixture canaries; the profile is excluded from artifacts and Git. |
+会话是否持续有效由平台决定。验证操作会检查现有登录状态，扫码登录由账号管理中的登录动作发起。
 
-The controlled E2E must use independent backend/child OS processes, real HTTP,
-isolated SQLite and a real browser against a loopback fixture site, with two
-platform identities, two sequential tasks, a backend restart, session expiry and
-a forced close failure. Save the command, source hash, process IDs, API trace,
-safe status assertions and a JSON verdict manifest. Do not retain raw profile
-files or cookie/localStorage values. A controlled site proves profile persistence
-and product behavior only; real platform QR login and installed-desktop behavior
-remain separately reported acceptance scopes.
+开发模式的平台浏览器资料默认位于 `data/browser_profiles/browser_data/`，桌面版使用当前用户的应用数据目录。分享任务结果时使用结果中心导出功能，浏览器目录包含账号资料。
+
+2026-12-07 已隔离复制现有哔哩哔哩登录资料，验证显示已登录，随后完成一条视频详情采集，原登录资料保持不变。本地运行摘要 `data/social-live-20261207/summary.json` 记录了实际状态和结果数量，不随仓库提供；验证摘要见[项目审查](REFACTOR_REPORT.md)。这次没有验证新扫码登录、连续采集、重启后的会话复用或其他平台。
+
+现有本地受控站点脚本用于定位保存与关闭问题。账号界面的旧成功状态仅代表当时的检查结果。
+
+平台支持范围见 [平台能力](PLATFORMS.md)，队列与恢复见 [任务运行](TASK_RUNTIME.md)。

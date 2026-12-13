@@ -117,7 +117,7 @@ def test_runtime_resolution_working_directory_and_shell_safety(monkeypatch, tmp_
     command = build_command(CrawlerRequest(platform="xhs", crawlerType="search", input=dangerous))
     process_spec = gateway._spec(command)
 
-    assert runtime.engine_root == Path(__file__).parents[2] / "MediaCrawler-main"
+    assert runtime.engine_root == Path(__file__).parents[1] / "vendor" / "mediacrawler"
     assert process_spec.cwd == runtime.engine_root
     assert process_spec.argv[process_spec.argv.index("--keywords") + 1] == dangerous
 

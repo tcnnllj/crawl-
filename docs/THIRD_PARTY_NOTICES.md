@@ -2,7 +2,7 @@
 
 [架构入口](ARCHITECTURE.md)
 
-Updated: 2026-10-13.
+Updated 2026-12-03.
 
 This file records the current `yt-dlp` catalog target and its runtime.
 Trusted older installed versions are defined in [engine.py](../backend/engine.py).
@@ -25,8 +25,8 @@ It is an engineering notice inventory, not commercial-release approval.
   `1d57897e94c6665a0a6f9bc54b34e584284e32c034ffab3a7df25d8f7b24eedf`.
 - License: `Unlicense`, from the authoritative wheel `License-Expression`
   and upstream project license.
-- License copy retained: YES,
-  `runtime/yt-dlp-LICENSE.txt`.
+- The installer retains the license under the application data directory at
+  `engines/yt-dlp/<version>/runtime/yt-dlp-LICENSE.txt`.
 - Retained license SHA-256:
   `7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c`.
 - Extra dependencies: NOT_DISTRIBUTED. The wheel metadata lists optional
@@ -42,8 +42,8 @@ It is an engineering notice inventory, not commercial-release approval.
 - SHA-256:
   `d1f04d990aee1253d8569e8e5104e30fa9f5fa830899f14843448872d936a2cf`.
 - License: PSF / included Python license stack.
-- Full license copy retained: YES,
-  `runtime/LICENSE.txt`.
+- The installer retains the full license under the application data directory at
+  `engines/yt-dlp/<version>/runtime/LICENSE.txt`.
 - Retained license SHA-256:
   `62bec384df47b0328307db41455ff6ea2559e5546b394ac69148561b21703120`.
 
